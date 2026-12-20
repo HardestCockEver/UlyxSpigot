@@ -48,16 +48,51 @@
 +                );
              }
          }
-@@ -257,4 +274,8 @@
-                             || this.level().clipDirect(this.position(), itemEntity.position(), CollisionContext.of(this)) != Type.BLOCK
-                     )) {
-+                    if (!UlyxItemMergeLimiter.tryAcquireMerge(this.level())) {
-+                        break;
-+                    }
+@@ -244,4 +261,8 @@
+     private void mergeWithNeighbours() {
+         if (this.isMergable()) {
++            if (UlyxConfig.isSkipExhaustedMergeScansEnabled() && !UlyxItemMergeLimiter.hasMergeBudget(this.level())) {
++                return;
++            }
 +
-                     this.tryToMerge(itemEntity);
-                     if (this.isRemoved()) {
-@@ -397,4 +418,23 @@
+             double radius = this.level().spigotConfig.itemMerge;
+ 
+@@ -252,14 +273,26 @@
+                     neighbour -> neighbour != this && neighbour.isMergable()
+                 )) {
+-                if (itemEntity.isMergable()
+-                    && (
+-                        !this.level().paperConfig().fixes.fixItemsMergingThroughWalls
+-                            || this.level().clipDirect(this.position(), itemEntity.position(), CollisionContext.of(this)) != Type.BLOCK
+-                    )) {
+-                    this.tryToMerge(itemEntity);
+-                    if (this.isRemoved()) {
+-                        break;
++                if (!itemEntity.isMergable()) {
++                    continue;
++                }
++                if (this.level().paperConfig().fixes.fixItemsMergingThroughWalls) {
++                    // Finite budgets count even incompatible pairs if the path is clear.
++                    // Read live targets and stacks: earlier merge events may have changed either item.
++                    if (UlyxConfig.isItemMergePrefilterEnabled() && UlyxConfig.getLimitersItemMaxMergeAttemptsPerTick() < 0
++                        && (!Objects.equals(this.target, itemEntity.target) || !areMergable(this.getItem(), itemEntity.getItem()))) {
++                        continue;
++                    }
++                    if (this.level().clipDirect(this.position(), itemEntity.position(), CollisionContext.of(this)) == Type.BLOCK) {
++                        continue;
+                     }
+                 }
++                if (!UlyxItemMergeLimiter.tryAcquireMerge(this.level())) {
++                    break;
++                }
++
++                this.tryToMerge(itemEntity);
++                if (this.isRemoved()) {
++                    break;
++                }
+             }
+         }
+@@ -397,4 +430,23 @@
              int count = item.getCount();
              int canHold = entity.getInventory().canHold(item);
 +            if (UlyxDebug.itemEntitiesEnabled()) {
@@ -81,7 +116,7 @@
 +
              int remaining = count - canHold;
              boolean flyAtPlayer = false;
-@@ -408,4 +448,14 @@
+@@ -408,4 +460,14 @@
                      if (flyAtPlayer) {
                          entity.take(this, count);
 +                    }
@@ -96,7 +131,7 @@
 +                        );
                      }
  
-@@ -428,4 +478,14 @@
+@@ -428,4 +490,14 @@
                      }
  
 +                    if (UlyxDebug.itemEntitiesEnabled()) {
@@ -111,7 +146,7 @@
 +
                      return;
                  }
-@@ -438,4 +498,8 @@
+@@ -438,4 +510,8 @@
                  if (entityEvent.isCancelled()) {
                      item.setCount(count);
 +                    if (UlyxDebug.itemEntitiesEnabled()) {
@@ -120,7 +155,7 @@
 +
                      return;
                  }
-@@ -451,4 +515,7 @@
+@@ -451,4 +527,7 @@
              } else if (this.pickupDelay == 0) {
                  this.pickupDelay = -1;
 +                if (UlyxDebug.itemEntitiesEnabled()) {
@@ -128,7 +163,7 @@
 +                }
              }
  
-@@ -461,4 +528,8 @@
+@@ -461,4 +540,8 @@
                      this.discard(Cause.PICKUP);
                      item.setCount(count);
 +                }

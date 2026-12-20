@@ -10,12 +10,31 @@ import net.minecraft.world.ticks.LevelChunkTicks;
 import net.minecraft.world.ticks.LevelTicks;
 import net.minecraft.world.ticks.ScheduledTick;
 import net.minecraft.world.ticks.TickPriority;
+import org.ulyxspigot.ulyxspigot.UlyxConfig.ParticlePolicy;
 
 /** Run on the rebuilt server classpath with its normal runtime libraries. */
 public final class WorldTickRegression {
     public static void main(String[] args) {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
+        var standard = new ParticlePolicy(false, false, 24);
+        var reduced = new ParticlePolicy(true, true, 24);
+        if (standard.range("smoke", false, false) != 32 || reduced.range("smoke", false, false) != 24
+            || reduced.range("smoke", true, false) != 512 || reduced.range("smoke", false, true) != 32
+            || reduced.range("crit", false, false) != 32 || reduced.range("damage_indicator", false, false) != 32) {
+            throw new AssertionError("incorrect particle radius");
+        }
+        var random = new java.util.Random(9724L);
+        for (int radius : new int[]{4, 24, 32, 512}) {
+            for (int i = 0; i < 5000; i++) {
+                BlockPos player = new BlockPos(random.nextInt(60000000)-30000000, 64, -321);
+                double x = player.getX() + 0.5 + (i % 3 == 0 ? radius : random.nextDouble(-radius, radius));
+                double z = player.getZ() + 0.5 + (i % 3 == 0 ? 0 : random.nextDouble(-radius, radius));
+                boolean original = player.closerToCenterThan(new net.minecraft.world.phys.Vec3(x, 64.5, z), radius);
+                if (ParticlePolicy.inRange(player, x, 64.5, z, radius) != original) throw new AssertionError("distance mismatch");
+            }
+        }
+        System.out.println("PASS: 20000 Paper distance comparisons, forced and ambient range policies");
         int cap = ServerLevel.ulyxNextTickBudget(4, 40_000_000L, 5_000_000L);
         if (cap != 1 || ServerLevel.ulyxNextTickBudget(1, 100_000_000L, 5_000_000L) < 1
             || ServerLevel.ulyxNextTickBudget(4, 1_000_000L, 5_000_000L) <= cap) {

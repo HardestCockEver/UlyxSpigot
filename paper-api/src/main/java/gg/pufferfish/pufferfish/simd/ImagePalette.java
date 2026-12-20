@@ -12,6 +12,7 @@ public final class ImagePalette {
     private ImagePalette() {}
 
     public static void setEnabled(boolean value) { enabled = value; }
+    public static boolean isEnabled() { return enabled; }
 
     public static boolean tryConvert(int[] pixels, byte[] result) {
         if (!enabled || pixels.length < 1024) return false;

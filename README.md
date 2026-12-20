@@ -20,6 +20,10 @@ Run the built JAR in a dedicated directory with `java --add-modules jdk.incubato
 
 ## Checks
 
+The following `performance` switches are independent. `particle-broadcast.early-cull` checks the world and squared distance before Bukkit visibility, and creates the broadcast packet only for a valid recipient. `particle-broadcast.limit-ambient` is opt-in: the default `ambient-radius` of 24 applies to selected smoke, ash, leaves and spores. Forced particles, always-visible particles and targeted sends retain their original range.
+
+`fast-packet-filters` checks packet types before looking up sound and particle options. `item-merge-prefilter` avoids wall raycasts for incompatible item stacks when Paper's wall protection is on and the merge budget is unlimited. `skip-exhausted-merge-scans` avoids neighbour queries after the configured per-world merge budget is spent. With the default unlimited budget the latter does not impose a cap.
+
 Run `python3 test.py` after building. It checks ordered save jobs, item scheduling, real scheduled tick queues, limiter recovery, and map output against scalar results. Palette timings measure 128x128 synthetic images, not overall TPS. JVM verification and named-class symbol checks run during the build. Test your plugins, backups and workload separately before deploying.
 
 ## Upstream

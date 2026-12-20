@@ -154,6 +154,37 @@ public final class UlyxConfig {
    private static volatile boolean efficientTickLimiter, hopperOptimization, virtualBukkit, virtualChat, optimiseChunkWriting;
    private static volatile int fullTargetCooldown = -1, itemStuckInterval = 1;
    private static volatile int fluidInterval = 1, blockInterval = 1, eventInterval = 1;
+   private static volatile boolean itemMergePrefilter, skipExhaustedMergeScans, fastPacketFilters;
+   private static volatile ParticlePolicy particlePolicy = new ParticlePolicy(true, false, 24);
+
+   public static boolean isItemMergePrefilterEnabled() { return itemMergePrefilter; }
+   public static boolean isSkipExhaustedMergeScansEnabled() { return skipExhaustedMergeScans; }
+   public static boolean useFastPacketFilters() { return fastPacketFilters; }
+   public static ParticlePolicy particlePolicy() { return particlePolicy; }
+
+   public record ParticlePolicy(boolean earlyCull, boolean limitAmbient, int radius) {
+      public ParticlePolicy {
+         radius = Math.clamp(radius, 4, 32);
+      }
+
+      public int range(String name, boolean forced, boolean alwaysShow) {
+         if (forced) return 512;
+         if (!limitAmbient || alwaysShow) return 32;
+         return switch (name) {
+            case "smoke", "large_smoke", "campfire_cosy_smoke", "ash", "white_ash",
+                 "spore_blossom_air", "falling_spore_blossom", "cherry_leaves", "pale_oak_leaves" -> radius;
+            default -> 32;
+         };
+      }
+
+      // Same strict comparison and block center as Paper's closerToCenterThan.
+      public static boolean inRange(net.minecraft.core.BlockPos pos, double x, double y, double z, int range) {
+         double dx = pos.getX() + 0.5 - x;
+         double dy = pos.getY() + 0.5 - y;
+         double dz = pos.getZ() + 0.5 - z;
+         return dx * dx + dy * dy + dz * dz < (double) range * range;
+      }
+   }
 
    public static boolean isVirtualBukkitScheduler() { return virtualBukkit; }
    public static boolean isVirtualChatScheduler() { return virtualChat; }
@@ -512,6 +543,14 @@ public final class UlyxConfig {
       blockInterval = Math.clamp(getInt("performance.ticking.world.ticksBetweenBlockTicking", 1), 1, 20);
       eventInterval = Math.clamp(getInt("performance.ticking.world.ticksBetweenBlockEvents", 1), 1, 20);
       gg.pufferfish.pufferfish.simd.ImagePalette.setEnabled(getBoolean("performance.map-palette-deduplication", false));
+      itemMergePrefilter = getBoolean("performance.item-merge-prefilter", true);
+      skipExhaustedMergeScans = getBoolean("performance.skip-exhausted-merge-scans", true);
+      fastPacketFilters = getBoolean("performance.fast-packet-filters", true);
+      particlePolicy = new ParticlePolicy(
+         getBoolean("performance.particle-broadcast.early-cull", true),
+         getBoolean("performance.particle-broadcast.limit-ambient", false),
+         getInt("performance.particle-broadcast.ambient-radius", 24)
+      );
       performanceOptimiseBlockEntities = getBoolean("performance.optimiseBlockEntities", performanceOptimiseBlockEntities);
       performanceVirtualThreadsEnabled = getBoolean("performance.virtual-threads.enabled", performanceVirtualThreadsEnabled);
       performanceVirtualThreadsCommandLogging = getBoolean("performance.virtual-threads.command-logging", performanceVirtualThreadsCommandLogging);

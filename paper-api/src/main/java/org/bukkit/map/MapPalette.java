@@ -397,11 +397,27 @@ public final class MapPalette {
         temp.getRGB(0, 0, temp.getWidth(), temp.getHeight(), pixels, 0, temp.getWidth());
 
         byte[] result = new byte[pixels.length];
-        // Give Paper's cache a chance to load or start building before using SIMD.
-        if (mapColorCache == null && gg.pufferfish.pufferfish.simd.ImagePalette.tryConvert(pixels, result)) {
+        // The built-in cache is registered at startup but may still be building.
+        boolean cached = mapColorCache != null && mapColorCache.isCached();
+        if (cached && gg.pufferfish.pufferfish.simd.ImagePalette.isEnabled()) {
+            // Cache hits are already inexpensive. Reuse only consecutive identical ARGB
+            // values here; preserve custom cache matching and the transparency threshold.
+            int previous = 0;
+            byte match = 0;
+            for (int i = 0; i < pixels.length; i++) {
+                int pixel = pixels[i];
+                if (pixel != previous) {
+                    match = pixel < 0 ? mapColorCache.matchColor(new Color(pixel, true)) : 0;
+                    previous = pixel;
+                }
+                result[i] = match;
+            }
             return result;
         }
-        if (SIMDDetection.isEnabled && (mapColorCache == null || !mapColorCache.isCached())) {
+        if (!cached && gg.pufferfish.pufferfish.simd.ImagePalette.tryConvert(pixels, result)) {
+            return result;
+        }
+        if (SIMDDetection.isEnabled && !cached) {
             VectorMapPalette.matchColorVectorized(pixels, result);
             return result;
         }

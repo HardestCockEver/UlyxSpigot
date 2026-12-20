@@ -40,5 +40,27 @@ public class PaletteTest {
                 System.out.printf(Locale.ROOT,"colors=%d SIMD=%b median micros off=%.1f on=%.1f ratio=%.2f%n",colors,vector,off[10]/1e3,on[10]/1e3,off[10]/(double)on[10]);
             }
         }
+        BufferedImage stripes = new BufferedImage(128, 128, BufferedImage.TYPE_INT_ARGB);
+        for (int i = 0; i < 16384; i++) stripes.setRGB(i%128, i/128, i%128 < 64 ? 0xff0000ff : 0x7f00ff00);
+        ImagePalette.setEnabled(false);
+        byte[] reference = MapPalette.imageToBytes(stripes);
+        class CountingCache implements MapPalette.MapColorCache {
+            boolean ready;
+            int calls;
+            public boolean isCached() { return ready; }
+            public byte matchColor(java.awt.Color color) { calls++; return 89; }
+        }
+        CountingCache cache = new CountingCache();
+        MapPalette.setMapColorCache(cache);
+        measure(stripes, true, reference);
+        if (cache.calls != 0) throw new AssertionError("cache not ready");
+        cache.ready = true;
+        ImagePalette.setEnabled(false);
+        byte[] cached = MapPalette.imageToBytes(stripes);
+        if (cache.calls != 8192 || cached[0] != 89 || cached[64] != 0) throw new AssertionError("cache baseline");
+        cache.calls = 0;
+        measure(stripes, true, cached);
+        if (cache.calls != 128) throw new AssertionError("expected one cache lookup per run: " + cache.calls);
+        System.out.println("PASS: warming and ready map caches; 8192 to 128 lookups on stripes");
     }
 }

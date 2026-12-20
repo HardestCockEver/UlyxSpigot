@@ -346,6 +346,19 @@ sounds:
 
 
 performance:
+  # Skip impossible merge pairs before expensive line-of-sight checks.
+  item-merge-prefilter: true
+  # Skip neighbour scans once the world's configured merge attempt budget is spent.
+  skip-exhausted-merge-scans: true
+  # Avoid reflection and unrelated packet checks; never load chunks to inspect particles.
+  fast-packet-filters: true
+  particle-broadcast:
+    # Discard distant recipients before Bukkit visibility checks and allocate the packet lazily.
+    early-cull: true
+    # Opt in to reduced range for decorative smoke, ash and falling leaves only.
+    limit-ambient: false
+    # Blocks (4..32). Forced and always-visible particles keep the Paper range.
+    ambient-radius: 24
   # Record per-world timing on the tick thread.
   collect-world-mspt: false
   # Deduplicate repeated colors per map image. High-entropy images fall back automatically.

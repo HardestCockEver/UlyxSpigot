@@ -247,7 +247,7 @@
 +        player.remove(reason, (org.bukkit.event.entity.EntityRemoveEvent.Cause)null);
      }
  
-@@ -2014,18 +2102,43 @@
+@@ -2014,18 +2102,48 @@
          double speed
      ) {
 -        ClientboundLevelParticlesPacket clientboundLevelParticlesPacket = new ClientboundLevelParticlesPacket(
@@ -280,19 +280,24 @@
 +                if (!UlyxConfig.isParticlesDisableBlockBreakParticles()
 +                    || !(sender instanceof Player)
 +                    || !"block".equals(ulyxParticleName) && !"block_crumble".equals(ulyxParticleName)) {
-+                    ClientboundLevelParticlesPacket clientboundLevelParticlesPacket = new ClientboundLevelParticlesPacket(
-+                        options, overrideLimiter, alwaysShow, x, y, z, (float)xDist, (float)yDist, (float)zDist, (float)speed, count
-+                    );
++                    UlyxConfig.ParticlePolicy policy = UlyxConfig.particlePolicy();
++                    int radius = policy.range(ulyxParticleName, overrideLimiter, alwaysShow);
++                    ClientboundLevelParticlesPacket packet = null;
 +                    int i = 0;
-+
-+                    for (int i1 = 0; i1 < receivers.size(); i1++) {
-+                        ServerPlayer serverPlayer = receivers.get(i1);
-+                        if ((sender == null || serverPlayer.getBukkitEntity().canSee(sender.getBukkitEntity()))
-+                            && this.sendParticles(serverPlayer, overrideLimiter, x, y, z, clientboundLevelParticlesPacket)) {
-+                            i++;
++                    for (int index = 0; index < receivers.size(); index++) {
++                        ServerPlayer receiver = receivers.get(index);
++                        if (policy.earlyCull() && (receiver.level() != this
++                            || !UlyxConfig.ParticlePolicy.inRange(receiver.blockPosition(), x, y, z, radius))) continue;
++                        if (sender != null && !receiver.getBukkitEntity().canSee(sender.getBukkitEntity())) continue;
++                        if (!policy.earlyCull() && (receiver.level() != this
++                            || !UlyxConfig.ParticlePolicy.inRange(receiver.blockPosition(), x, y, z, radius))) continue;
++                        if (packet == null) {
++                            packet = new ClientboundLevelParticlesPacket(options, overrideLimiter, alwaysShow,
++                                x, y, z, (float)xDist, (float)yDist, (float)zDist, (float)speed, count);
 +                        }
++                        receiver.connection.send(packet);
++                        i++;
 +                    }
-+
 +                    return i;
 +                } else {
 +                    return 0;
@@ -305,7 +310,7 @@
 +        }
      }
  
-@@ -2146,5 +2259,6 @@
+@@ -2146,5 +2264,6 @@
      @Override
      public boolean noSave() {
 -        return this.noSave;
@@ -313,7 +318,7 @@
 +        return this.noSave || UlyxConfig.isBehaviorDisableWorldDataSaving();
      }
  
-@@ -2437,5 +2551,5 @@
+@@ -2437,5 +2556,5 @@
              return map.object2IntEntrySet()
                  .stream()
 -                .sorted(Comparator.comparing(Entry::getIntValue).reversed())

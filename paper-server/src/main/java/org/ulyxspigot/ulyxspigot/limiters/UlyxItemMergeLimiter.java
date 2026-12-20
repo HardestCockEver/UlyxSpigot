@@ -12,32 +12,41 @@ public final class UlyxItemMergeLimiter {
    private UlyxItemMergeLimiter() {
    }
 
+   // Advisory only: each candidate must still acquire an attempt after its wall check.
+   public static boolean hasMergeBudget(Level level) {
+      return checkMergeBudget(level, false);
+   }
+
    public static boolean tryAcquireMerge(Level level) {
-      if (level != null && !level.isClientSide()) {
-         int limit = UlyxConfig.getLimitersItemMaxMergeAttemptsPerTick();
-         if (limit < 0) {
-            return true;
-         } else {
-            UlyxItemMergeLimiter.TickState state;
-            synchronized (STATES) {
-               state = STATES.computeIfAbsent(level, ignored -> new UlyxItemMergeLimiter.TickState());
-            }
+      return checkMergeBudget(level, true);
+   }
 
-            synchronized (state) {
-               long currentTick = level.getGameTime();
-               if (state.tick != currentTick) {
-                  state.reset(currentTick);
-               }
+   private static boolean checkMergeBudget(Level level, boolean acquire) {
+      if (level == null || level.isClientSide()) {
+         return true;
+      }
 
-               if (state.attempts >= limit) {
-                  return false;
-               } else {
-                  state.attempts++;
-                  return true;
-               }
-            }
+      int limit = UlyxConfig.getLimitersItemMaxMergeAttemptsPerTick();
+      if (limit <= 0) {
+         return limit < 0;
+      }
+
+      TickState state = acquire ? STATES.computeIfAbsent(level, ignored -> new TickState()) : STATES.get(level);
+      if (state == null) {
+         return true;
+      }
+
+      synchronized (state) {
+         long currentTick = level.getGameTime();
+         if (state.tick != currentTick) {
+            state.reset(currentTick);
          }
-      } else {
+         if (state.attempts >= limit) {
+            return false;
+         }
+         if (acquire) {
+            state.attempts++;
+         }
          return true;
       }
    }
