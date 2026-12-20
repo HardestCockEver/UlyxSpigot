@@ -1,0 +1,17 @@
+--- a/net/minecraft/world/item/EndCrystalItem.java
++++ b/net/minecraft/world/item/EndCrystalItem.java
+@@ -1,4 +1,5 @@
+ package net.minecraft.world.item;
+ 
++import gg.pufferfish.pufferfish.PufferfishConfig;
+ import java.util.List;
+ import net.minecraft.core.BlockPos;
+@@ -54,6 +55,6 @@
+                         level.gameEvent(context.getPlayer(), GameEvent.ENTITY_PLACE, blockPos);
+                         EndDragonFight dragonFight = ((ServerLevel)level).getDragonFight();
+-                        if (dragonFight != null) {
+-                            dragonFight.tryRespawn(blockPos);
++                        if (dragonFight != null && PufferfishConfig.isAllowEndCrystalRespawn()) {
++                            dragonFight.tryRespawn();
+                         }
+                     }

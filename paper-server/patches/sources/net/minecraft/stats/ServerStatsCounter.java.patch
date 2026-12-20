@@ -1,0 +1,32 @@
+--- a/net/minecraft/stats/ServerStatsCounter.java
++++ b/net/minecraft/stats/ServerStatsCounter.java
+@@ -42,4 +42,5 @@
+ import org.slf4j.Logger;
+ import org.spigotmc.SpigotConfig;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class ServerStatsCounter extends StatsCounter {
+@@ -62,5 +63,5 @@
+             type::get,
+             stat -> stat.getType() == type
+-                ? DataResult.success(stat.getValue())
++                ? DataResult.success((T)stat.getValue())
+                 : DataResult.error(() -> "Expected type " + type + ", but got " + stat.getType())
+         );
+@@ -88,5 +89,5 @@
+ 
+     public void save() {
+-        if (!SpigotConfig.disableStatSaving) {
++        if (!SpigotConfig.disableStatSaving && !UlyxConfig.isBehaviorDisablePlayerStats()) {
+             try {
+                 FileUtil.createDirectoriesSafe(this.file.getParent());
+@@ -102,7 +103,8 @@
+ 
+     public void setValue(Player player, Stat<?> stat, int value) {
+-        if (!SpigotConfig.disableStatSaving) {
++        if (!SpigotConfig.disableStatSaving && !UlyxConfig.isBehaviorDisablePlayerStats()) {
+             if (stat.getType() != Stats.CUSTOM || !(stat.getValue() instanceof Identifier key && SpigotConfig.forcedStats.get(key) != null)) {
+                 super.setValue(player, stat, value);
++                // REQUEST_STATS can arrive on any tick. The set coalesces repeated writes until then.
+                 this.dirty.add(stat);
+             }

@@ -1,0 +1,17 @@
+--- a/net/minecraft/world/level/block/DropperBlock.java
++++ b/net/minecraft/world/level/block/DropperBlock.java
+@@ -26,4 +26,5 @@
+ import org.bukkit.inventory.Inventory;
+ import org.slf4j.Logger;
++import org.ulyxspigot.ulyxspigot.limiters.UlyxRedstoneLimiter;
+ 
+ public class DropperBlock extends DispenserBlock {
+@@ -57,4 +58,8 @@
+             LOGGER.warn("Ignoring dispensing attempt for Dropper without matching block entity at {}", pos);
+         } else {
++            if (!UlyxRedstoneLimiter.tryAcquireDropper(level)) {
++                return;
++            }
++
+             BlockSource blockSource = new BlockSource(level, pos, state, dispenserBlockEntity);
+             int randomSlot = dispenserBlockEntity.getRandomSlot(level.random);

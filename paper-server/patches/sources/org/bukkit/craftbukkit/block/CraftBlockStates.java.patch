@@ -1,0 +1,14 @@
+--- a/org/bukkit/craftbukkit/block/CraftBlockStates.java
++++ b/org/bukkit/craftbukkit/block/CraftBlockStates.java
+@@ -19,4 +19,5 @@
+ import org.bukkit.craftbukkit.CraftRegistry;
+ import org.bukkit.craftbukkit.CraftWorld;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public final class CraftBlockStates {
+@@ -83,4 +84,5 @@
+     public static org.bukkit.block.BlockState getBlockState(org.bukkit.block.Block block, boolean useSnapshot) {
+         Preconditions.checkNotNull(block, "block is null");
++        useSnapshot = useSnapshot && !UlyxConfig.isPerformanceDisableBlockSnapshotCreation();
+         CraftBlock craftBlock = (CraftBlock)block;
+         CraftWorld world = (CraftWorld)block.getWorld();

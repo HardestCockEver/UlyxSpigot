@@ -1,0 +1,9 @@
+--- a/com/destroystokyo/paper/console/PaperConsole.java
++++ b/com/destroystokyo/paper/console/PaperConsole.java
+@@ -21,5 +21,5 @@
+ 
+     protected LineReader buildReader(LineReaderBuilder builder) {
+-        builder.appName("Paper")
++        builder.appName("UlyxSpigot")
+             .variable("history-file", Paths.get(".console_history"))
+             .completer(new ConsoleCommandCompleter(this.server))

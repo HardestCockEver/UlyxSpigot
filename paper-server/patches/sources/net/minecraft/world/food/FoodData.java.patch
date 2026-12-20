@@ -1,0 +1,15 @@
+--- a/net/minecraft/world/food/FoodData.java
++++ b/net/minecraft/world/food/FoodData.java
+@@ -14,4 +14,5 @@
+ import org.bukkit.event.entity.EntityExhaustionEvent.ExhaustionReason;
+ import org.bukkit.event.entity.EntityRegainHealthEvent.RegainReason;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class FoodData {
+@@ -67,5 +68,5 @@
+ 
+         boolean flag = (Boolean)serverLevel.getGameRules().get(GameRules.NATURAL_HEALTH_REGENERATION);
+-        if (flag && this.saturationLevel > 0.0F && player.isHurt() && this.foodLevel >= 20) {
++        if (!UlyxConfig.isBehaviorRevertFoodRegeneration() && flag && this.saturationLevel > 0.0F && player.isHurt() && this.foodLevel >= 20) {
+             this.tickTimer++;
+             if (this.tickTimer >= this.saturatedRegenRate) {

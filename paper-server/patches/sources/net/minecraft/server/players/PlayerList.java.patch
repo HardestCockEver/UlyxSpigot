@@ -1,0 +1,55 @@
+--- a/net/minecraft/server/players/PlayerList.java
++++ b/net/minecraft/server/players/PlayerList.java
+@@ -153,4 +153,6 @@
+ import org.slf4j.Logger;
+ import org.spigotmc.SpigotConfig;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
++import org.ulyxspigot.ulyxspigot.async.UlyxAsyncDataSaving;
+ 
+ public abstract class PlayerList {
+@@ -279,5 +281,5 @@
+         if (player.connection.isAcceptingMessages()) {
+             net.kyori.adventure.text.Component jm = playerJoinEvent.joinMessage();
+-            if (jm != null && !jm.equals(net.kyori.adventure.text.Component.empty())) {
++            if (!UlyxConfig.isMiscDisableJoinMessage() && jm != null && !jm.equals(net.kyori.adventure.text.Component.empty())) {
+                 Component joinMessage = PaperAdventure.asVanilla(jm);
+                 this.server.getPlayerList().broadcastSystemMessage(joinMessage, false);
+@@ -413,4 +415,5 @@
+             return Optional.of(loadedPlayerTag);
+         } else {
++            UlyxAsyncDataSaving.awaitSave(nameAndId.id());
+             return this.playerIo.load(nameAndId);
+         }
+@@ -420,5 +423,10 @@
+         if (player.getBukkitEntity().isPersistent()) {
+             player.lastSave = MinecraftServer.currentTick;
+-            this.playerIo.save(player);
++            if (UlyxConfig.isAsyncDataSavingEnabled()) {
++                UlyxAsyncDataSaving.savePlayerData(this.playerIo, player);
++            } else {
++                this.playerIo.save(player);
++            }
++
+             ServerStatsCounter serverStatsCounter = player.getStats();
+             if (serverStatsCounter != null) {
+@@ -433,5 +441,5 @@
+     }
+ 
+-    public @Nullable Component remove(ServerPlayer player) {
++    public net.kyori.adventure.text.@Nullable Component remove(ServerPlayer player) {
+         return this.remove(
+             player,
+@@ -448,5 +456,5 @@
+     }
+ 
+-    public @Nullable Component remove(ServerPlayer player, net.kyori.adventure.text.Component leaveMessage) {
++    public net.kyori.adventure.text.@Nullable Component remove(ServerPlayer player, net.kyori.adventure.text.Component leaveMessage) {
+         ServerLevel serverLevel = player.level();
+         player.awardStat(Stats.LEAVE_GAME);
+@@ -528,5 +536,5 @@
+ 
+         this.cserver.getScoreboardManager().removePlayer(player.getBukkitEntity());
+-        return playerQuitEvent.quitMessage();
++        return UlyxConfig.isMiscDisableQuitMessage() ? null : playerQuitEvent.quitMessage();
+     }
+ 

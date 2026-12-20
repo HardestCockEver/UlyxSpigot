@@ -1,0 +1,51 @@
+--- a/net/minecraft/world/level/block/SugarCaneBlock.java
++++ b/net/minecraft/world/level/block/SugarCaneBlock.java
+@@ -18,8 +18,8 @@
+ import net.minecraft.world.level.block.state.properties.IntegerProperty;
+ import net.minecraft.world.level.block.state.properties.Property;
+-import net.minecraft.world.level.material.FluidState;
+ import net.minecraft.world.phys.shapes.CollisionContext;
+ import net.minecraft.world.phys.shapes.VoxelShape;
+ import org.bukkit.craftbukkit.event.CraftEventFactory;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class SugarCaneBlock extends Block {
+@@ -88,22 +88,23 @@
+ 
+     protected boolean canSurvive(BlockState state, LevelReader level, BlockPos pos) {
+-        BlockState blockState = level.getBlockState(pos.below());
+-        if (blockState.is(this)) {
++        BlockPos below = pos.below();
++        BlockState support = level.getBlockState(below);
++        if (support.is(this)) {
+             return true;
+-        } else {
+-            if (blockState.is(BlockTags.DIRT) || blockState.is(BlockTags.SAND)) {
+-                BlockPos blockPos = pos.below();
+-
+-                for (Direction direction : Plane.HORIZONTAL) {
+-                    BlockState blockState1 = level.getBlockState(blockPos.relative(direction));
+-                    FluidState fluidState = level.getFluidState(blockPos.relative(direction));
+-                    if (fluidState.is(FluidTags.WATER) || blockState1.is(Blocks.FROSTED_ICE)) {
+-                        return true;
+-                    }
+-                }
+-            }
+-
++        }
++        if (!support.is(BlockTags.DIRT) && !support.is(BlockTags.SAND)) {
+             return false;
+         }
++        if (UlyxConfig.isPerformanceAlwaysMoistSugarcane()) {
++            return true;
++        }
++
++        for (Direction direction : Plane.HORIZONTAL) {
++            BlockState neighbor = level.getBlockState(below.relative(direction));
++            if (neighbor.getFluidState().is(FluidTags.WATER) || neighbor.is(Blocks.FROSTED_ICE)) {
++                return true;
++            }
++        }
++        return false;
+     }
+ 

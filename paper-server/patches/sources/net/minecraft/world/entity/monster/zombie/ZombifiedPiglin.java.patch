@@ -1,0 +1,17 @@
+--- a/net/minecraft/world/entity/monster/zombie/ZombifiedPiglin.java
++++ b/net/minecraft/world/entity/monster/zombie/ZombifiedPiglin.java
+@@ -48,4 +48,5 @@
+ import org.bukkit.event.entity.EntityTargetEvent.TargetReason;
+ import org.jspecify.annotations.Nullable;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class ZombifiedPiglin extends Zombie implements NeutralMob {
+@@ -146,5 +147,7 @@
+ 
+     private void playAngerSound() {
+-        this.playSound(SoundEvents.ZOMBIFIED_PIGLIN_ANGRY, this.getSoundVolume() * 2.0F, this.getVoicePitch() * 1.8F);
++        if (!UlyxConfig.isSoundsDisablePiglinAngerSound()) {
++            this.playSound(SoundEvents.ZOMBIFIED_PIGLIN_ANGRY, this.getSoundVolume() * 2.0F, this.getVoicePitch() * 1.8F);
++        }
+     }
+ 

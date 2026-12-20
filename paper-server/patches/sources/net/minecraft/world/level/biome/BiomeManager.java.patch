@@ -1,0 +1,35 @@
+--- a/net/minecraft/world/level/biome/BiomeManager.java
++++ b/net/minecraft/world/level/biome/BiomeManager.java
+@@ -2,4 +2,7 @@
+ 
+ import com.google.common.hash.Hashing;
++import java.nio.ByteBuffer;
++import net.jpountz.xxhash.XXHash64;
++import net.jpountz.xxhash.XXHashFactory;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.core.Holder;
+@@ -7,4 +10,5 @@
+ import net.minecraft.util.LinearCongruentialGenerator;
+ import net.minecraft.util.Mth;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class BiomeManager {
+@@ -15,4 +19,5 @@
+     private final BiomeManager.NoiseBiomeSource noiseBiomeSource;
+     private final long biomeZoomSeed;
++    private static final XXHash64 XXHASH = XXHashFactory.fastestInstance().hash64();
+ 
+     public BiomeManager(BiomeManager.NoiseBiomeSource noiseBiomeSource, long biomeZoomSeed) {
+@@ -22,5 +27,11 @@
+ 
+     public static long obfuscateSeed(long seed) {
+-        return Hashing.sha256().hashLong(seed).asLong();
++        if (UlyxConfig.isPerformanceBiomeSeedEnabled()) {
++            ByteBuffer buf = ByteBuffer.allocate(8);
++            buf.putLong(0, seed);
++            return XXHASH.hash(buf, UlyxConfig.getPerformanceBiomeSeedObfuscationKey());
++        } else {
++            return Hashing.sha256().hashLong(seed).asLong();
++        }
+     }
+ 

@@ -1,0 +1,64 @@
+--- a/net/minecraft/world/item/crafting/ShapelessRecipe.java
++++ b/net/minecraft/world/item/crafting/ShapelessRecipe.java
+@@ -1,4 +1,5 @@
+ package net.minecraft.world.item.crafting;
+ 
++import com.google.common.collect.Lists;
+ import com.mojang.serialization.Codec;
+ import com.mojang.serialization.MapCodec;
+@@ -28,6 +29,12 @@
+     final List<Ingredient> ingredients;
+     private @Nullable PlacementInfo placementInfo;
++    private final boolean isBukkit;
+ 
+     public ShapelessRecipe(String group, CraftingBookCategory category, ItemStack result, List<Ingredient> ingredients) {
++        this(group, category, result, ingredients, false);
++    }
++
++    public ShapelessRecipe(String group, CraftingBookCategory category, ItemStack result, List<Ingredient> ingredients, boolean isBukkit) {
++        this.isBukkit = isBukkit;
+         this.group = group;
+         this.category = category;
+@@ -70,13 +77,34 @@
+ 
+     public boolean matches(CraftingInput input, Level level) {
+-        if (input.ingredientCount() != this.ingredients.size()) {
+-            return false;
+-        } else if (input.size() == 1 && this.ingredients.size() == 1) {
+-            return this.ingredients.getFirst().test(input.getItem(0));
++        if (this.isBukkit) {
++            if (input.ingredientCount() != this.ingredients.size()) {
++                return false;
++            } else if (input.size() == 1 && this.ingredients.size() == 1) {
++                return this.ingredients.getFirst().test(input.getItem(0));
++            } else {
++                input.stackedContents().initializeExtras(this, input);
++                boolean canCraft = input.stackedContents().canCraft(this, null);
++                input.stackedContents().resetExtras();
++                return canCraft;
++            }
+         } else {
+-            input.stackedContents().initializeExtras(this, input);
+-            boolean canCraft = input.stackedContents().canCraft(this, null);
+-            input.stackedContents().resetExtras();
+-            return canCraft;
++            List<Ingredient> ingredients = Lists.newArrayList((Ingredient[])this.ingredients.toArray(new Ingredient[0]));
++
++            label41:
++            for (int index = 0; index < input.size(); index++) {
++                ItemStack itemStack = input.getItem(index);
++                if (!itemStack.isEmpty()) {
++                    for (int i = 0; i < ingredients.size(); i++) {
++                        if (ingredients.get(i).test(itemStack)) {
++                            ingredients.remove(i);
++                            continue label41;
++                        }
++                    }
++
++                    return false;
++                }
++            }
++
++            return ingredients.isEmpty();
+         }
+     }

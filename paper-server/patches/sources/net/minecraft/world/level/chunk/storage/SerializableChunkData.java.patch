@@ -1,0 +1,15 @@
+--- a/net/minecraft/world/level/chunk/storage/SerializableChunkData.java
++++ b/net/minecraft/world/level/chunk/storage/SerializableChunkData.java
+@@ -86,4 +86,5 @@
+ import org.jspecify.annotations.Nullable;
+ import org.slf4j.Logger;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public record SerializableChunkData(
+@@ -152,5 +153,5 @@
+                 .ifPresent(
+                     dataVersion -> {
+-                        if (!JUST_CORRUPT_IT && dataVersion > CURRENT_DATA_VERSION) {
++                        if (!JUST_CORRUPT_IT && !UlyxConfig.isExperimentalDisableChunkNewerVersionLoadCheck() && dataVersion > CURRENT_DATA_VERSION) {
+                             new RuntimeException(
+                                     "Server attempted to load chunk saved with newer version of minecraft! " + dataVersion + " > " + CURRENT_DATA_VERSION

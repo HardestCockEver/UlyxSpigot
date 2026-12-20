@@ -1,0 +1,139 @@
+--- a/net/minecraft/world/entity/item/ItemEntity.java
++++ b/net/minecraft/world/entity/item/ItemEntity.java
+@@ -46,4 +46,7 @@
+ import org.bukkit.event.player.PlayerPickupItemEvent;
+ import org.jspecify.annotations.Nullable;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
++import org.ulyxspigot.ulyxspigot.debug.UlyxDebug;
++import org.ulyxspigot.ulyxspigot.limiters.UlyxItemMergeLimiter;
+ 
+ public class ItemEntity extends Entity implements TraceableEntity {
+@@ -148,4 +151,5 @@
+             this.discard(Cause.DESPAWN);
+         } else {
++            boolean firstTick = this.firstTick;
+             super.tick();
+             if (this.pickupDelay > 0 && this.pickupDelay != 32767) {
+@@ -168,5 +172,9 @@
+                 super.noPhysics = false;
+             } else {
+-                super.noPhysics = !this.level().noCollision(this, this.getBoundingBox().deflate(1.0E-7));
++                int interval = UlyxConfig.getTicksBetweenItemStuck();
++                // Only defer checks for resting items. Never carry noPhysics past an escape without rechecking.
++                boolean checkStuck = interval <= 1 || firstTick || super.noPhysics || !this.onGround()
++                    || this.getDeltaMovement().horizontalDistanceSqr() > 1.0E-5F || (super.tickCount + this.getId()) % interval == 0;
++                super.noPhysics = checkStuck && !this.level().noCollision(this, this.getBoundingBox().deflate(1.0E-7));
+                 if (super.noPhysics) {
+                     this.moveTowardsClosestSpace(this.getX(), (this.getBoundingBox().minY + this.getBoundingBox().maxY) / 2.0, this.getZ());
+@@ -196,6 +204,5 @@
+                 || Mth.floor(super.yo) != Mth.floor(this.getY())
+                 || Mth.floor(super.zo) != Mth.floor(this.getZ());
+-            int i = flag ? 2 : 40;
+-            if (super.tickCount % i == 0 && !this.level().isClientSide() && this.isMergable()) {
++            if (!this.level().isClientSide() && UlyxConfig.itemMergeSchedule().due(flag, super.tickCount, this.getId()) && this.isMergable()) {
+                 this.mergeWithNeighbours();
+             }
+@@ -220,4 +227,14 @@
+ 
+                 this.discard(Cause.DESPAWN);
++            }
++
++            if (!this.level().isClientSide() && UlyxDebug.itemEntitiesEnabled()) {
++                UlyxDebug.item(
++                    this,
++                    "tick",
++                    this.age,
++                    this.pickupDelay,
++                    "despawnRate=" + this.despawnRate + " needsSync=" + super.needsSync + " noPhysics=" + super.noPhysics
++                );
+             }
+         }
+@@ -257,4 +274,8 @@
+                             || this.level().clipDirect(this.position(), itemEntity.position(), CollisionContext.of(this)) != Type.BLOCK
+                     )) {
++                    if (!UlyxItemMergeLimiter.tryAcquireMerge(this.level())) {
++                        break;
++                    }
++
+                     this.tryToMerge(itemEntity);
+                     if (this.isRemoved()) {
+@@ -397,4 +418,23 @@
+             int count = item.getCount();
+             int canHold = entity.getInventory().canHold(item);
++            if (UlyxDebug.itemEntitiesEnabled()) {
++                UlyxDebug.item(
++                    this,
++                    "pickup-attempt",
++                    this.age,
++                    this.pickupDelay,
++                    "player=" + entity.getScoreboardName() + " canHold=" + canHold + " stackCount=" + count + " target=" + this.target
++                );
++            }
++
++            if (UlyxConfig.isPerformanceOptimisePlayerPickup() && this.pickupDelay == 0 && canHold <= 0) {
++                this.pickupDelay = 2;
++                if (UlyxDebug.itemEntitiesEnabled()) {
++                    UlyxDebug.item(this, "pickup-delayed-full-inventory", this.age, this.pickupDelay, "player=" + entity.getScoreboardName());
++                }
++
++                return;
++            }
++
+             int remaining = count - canHold;
+             boolean flyAtPlayer = false;
+@@ -408,4 +448,14 @@
+                     if (flyAtPlayer) {
+                         entity.take(this, count);
++                    }
++
++                    if (UlyxDebug.itemEntitiesEnabled()) {
++                        UlyxDebug.item(
++                            this,
++                            "pickup-cancelled-attempt-event",
++                            this.age,
++                            this.pickupDelay,
++                            "player=" + entity.getScoreboardName() + " flyAtPlayer=" + flyAtPlayer
++                        );
+                     }
+ 
+@@ -428,4 +478,14 @@
+                     }
+ 
++                    if (UlyxDebug.itemEntitiesEnabled()) {
++                        UlyxDebug.item(
++                            this,
++                            "pickup-cancelled-player-event",
++                            this.age,
++                            this.pickupDelay,
++                            "player=" + entity.getScoreboardName() + " flyAtPlayer=" + flyAtPlayer
++                        );
++                    }
++
+                     return;
+                 }
+@@ -438,4 +498,8 @@
+                 if (entityEvent.isCancelled()) {
+                     item.setCount(count);
++                    if (UlyxDebug.itemEntitiesEnabled()) {
++                        UlyxDebug.item(this, "pickup-cancelled-entity-event", this.age, this.pickupDelay, "player=" + entity.getScoreboardName());
++                    }
++
+                     return;
+                 }
+@@ -451,4 +515,7 @@
+             } else if (this.pickupDelay == 0) {
+                 this.pickupDelay = -1;
++                if (UlyxDebug.itemEntitiesEnabled()) {
++                    UlyxDebug.item(this, "pickup-no-capacity", this.age, this.pickupDelay, "player=" + entity.getScoreboardName() + " canHold=" + canHold);
++                }
+             }
+ 
+@@ -461,4 +528,8 @@
+                     this.discard(Cause.PICKUP);
+                     item.setCount(count);
++                }
++
++                if (UlyxDebug.itemEntitiesEnabled()) {
++                    UlyxDebug.item(this, "pickup-success", this.age, this.pickupDelay, "player=" + entity.getScoreboardName() + " originalCount=" + count);
+                 }
+ 

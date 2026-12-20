@@ -1,0 +1,17 @@
+--- a/net/minecraft/world/entity/projectile/FireworkRocketEntity.java
++++ b/net/minecraft/world/entity/projectile/FireworkRocketEntity.java
+@@ -41,4 +41,5 @@
+ import org.bukkit.event.entity.EntityRemoveEvent.Cause;
+ import org.jspecify.annotations.Nullable;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class FireworkRocketEntity extends Projectile implements ItemSupplier {
+@@ -340,3 +341,8 @@
+         return DoubleDoubleImmutablePair.of(d, d1);
+     }
++
++    @Override
++    public boolean shouldBeSaved() {
++        return !UlyxConfig.isFixesDisableSavingFireworks() && super.shouldBeSaved();
++    }
+ }

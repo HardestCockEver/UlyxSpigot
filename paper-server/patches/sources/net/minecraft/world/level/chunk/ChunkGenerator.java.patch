@@ -1,0 +1,11 @@
+--- a/net/minecraft/world/level/chunk/ChunkGenerator.java
++++ b/net/minecraft/world/level/chunk/ChunkGenerator.java
+@@ -636,4 +636,8 @@
+         ResourceKey<Level> level
+     ) {
++        if (org.ulyxspigot.ulyxspigot.UlyxConfig.disableTrialChambers()
++            && structureSelectionEntry.structure().is(net.minecraft.world.level.levelgen.structure.BuiltinStructures.TRIAL_CHAMBERS)) {
++            return false;
++        }
+         Structure structure = (Structure)structureSelectionEntry.structure().value();
+         int i = fetchReferences(structureManager, chunk, sectionPos, structure);

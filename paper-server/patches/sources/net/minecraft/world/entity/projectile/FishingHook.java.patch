@@ -1,0 +1,45 @@
+--- a/net/minecraft/world/entity/projectile/FishingHook.java
++++ b/net/minecraft/world/entity/projectile/FishingHook.java
+@@ -30,4 +30,5 @@
+ import net.minecraft.world.entity.ExperienceOrb;
+ import net.minecraft.world.entity.InterpolationHandler;
++import net.minecraft.world.entity.LivingEntity;
+ import net.minecraft.world.entity.MoverType;
+ import net.minecraft.world.entity.item.ItemEntity;
+@@ -59,4 +60,5 @@
+ import org.jspecify.annotations.Nullable;
+ import org.slf4j.Logger;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class FishingHook extends Projectile {
+@@ -304,5 +306,16 @@
+         super.onHitEntity(result);
+         if (!this.level().isClientSide()) {
+-            this.setHookedEntity(result.getEntity());
++            Entity target = result.getEntity();
++            this.setHookedEntity(target);
++            if (UlyxConfig.isCombatFishingHooksDoKnockback() && target instanceof LivingEntity livingEntity) {
++                Player owner = this.getPlayerOwner();
++                if (owner != null && (!(target instanceof Player player) || player.canHarmPlayer(owner))) {
++                    livingEntity.knockback(
++                        0.35, owner.getX() - target.getX(), owner.getZ() - target.getZ(), owner,
++                        io.papermc.paper.event.entity.EntityKnockbackEvent.Cause.ENTITY_ATTACK
++                    );
++                    livingEntity.hurtMarked = true;
++                }
++            }
+         }
+     }
+@@ -524,7 +537,10 @@
+ 
+                 if (this.hookedIn != null) {
+-                    this.pullEntity(this.hookedIn);
++                    if (UlyxConfig.isCombatFishingHooksPullEntities()) {
++                        this.pullEntity(this.hookedIn);
++                        this.level().broadcastEntityEvent(this, (byte)31);
++                    }
++
+                     CriteriaTriggers.FISHING_ROD_HOOKED.trigger((ServerPlayer)playerOwner, stack, this, Collections.emptyList());
+-                    this.level().broadcastEntityEvent(this, (byte)31);
+                     i = this.hookedIn instanceof ItemEntity ? 3 : 5;
+                 }

@@ -1,0 +1,19 @@
+--- a/net/minecraft/world/level/chunk/Strategy.java
++++ b/net/minecraft/world/level/chunk/Strategy.java
+@@ -6,6 +6,8 @@
+ import net.minecraft.world.level.chunk.Configuration.Simple;
+ import net.minecraft.world.level.chunk.Palette.Factory;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public abstract class Strategy<T> {
++    private static final Configuration HASH_4BIT = new Simple(HashMapPalette::create, 4);
+     public static final Factory SINGLE_VALUE_PALETTE_FACTORY = SingleValuePalette::create;
+     private static final Factory LINEAR_PALETTE_FACTORY = LinearPalette::create;
+@@ -40,5 +42,6 @@
+                 return (Configuration)(switch (bits) {
+                     case 0 -> Strategy.ZERO_BITS;
+-                    case 1, 2, 3, 4 -> Strategy.FOUR_BITS_LINEAR;
++                    case 1, 2 -> Strategy.FOUR_BITS_LINEAR;
++                    case 3, 4 -> UlyxConfig.isExperimentalCompactPalettes() ? Strategy.HASH_4BIT : Strategy.FOUR_BITS_LINEAR;
+                     case 5 -> Strategy.FIVE_BITS_HASHMAP;
+                     case 6 -> Strategy.SIX_BITS_HASHMAP;

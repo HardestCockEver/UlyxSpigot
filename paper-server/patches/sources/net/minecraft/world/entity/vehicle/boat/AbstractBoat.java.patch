@@ -1,0 +1,17 @@
+--- a/net/minecraft/world/entity/vehicle/boat/AbstractBoat.java
++++ b/net/minecraft/world/entity/vehicle/boat/AbstractBoat.java
+@@ -61,4 +61,5 @@
+ import org.bukkit.event.vehicle.VehicleUpdateEvent;
+ import org.jspecify.annotations.Nullable;
++import org.ulyxspigot.ulyxspigot.limiters.UlyxVehicleLimiter;
+ 
+ public abstract class AbstractBoat extends VehicleEntity implements Leashable {
+@@ -196,4 +197,8 @@
+             || entity instanceof Player) {
+             if (entity instanceof AbstractBoat) {
++                if (UlyxVehicleLimiter.tryCullExcessBoat(this, (AbstractBoat)entity)) {
++                    return;
++                }
++
+                 if (entity.getBoundingBox().minY < this.getBoundingBox().maxY) {
+                     if (!this.isPassengerOfSameVehicle(entity)) {

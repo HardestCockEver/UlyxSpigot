@@ -1,0 +1,25 @@
+--- a/org/spigotmc/TicksPerSecondCommand.java
++++ b/org/spigotmc/TicksPerSecondCommand.java
+@@ -10,4 +10,5 @@
+ import org.bukkit.command.Command;
+ import org.bukkit.command.CommandSender;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class TicksPerSecondCommand extends Command {
+@@ -34,4 +35,16 @@
+             return true;
+         } else {
++            if (UlyxConfig.isUseSparkTpsAtTpsCommand()) {
++                Command sparkCommand = sender.getServer().getCommandMap().getCommand("spark");
++                if (sparkCommand != null) {
++                    try {
++                        if (sparkCommand.execute(sender, "spark", new String[]{"tps"})) {
++                            return true;
++                        }
++                    } catch (Throwable var7) {
++                    }
++                }
++            }
++
+             double[] tps = Bukkit.getTPS();
+             Component[] tpsAvg = new Component[tps.length];

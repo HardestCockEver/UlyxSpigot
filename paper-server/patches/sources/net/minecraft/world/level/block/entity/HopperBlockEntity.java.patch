@@ -1,0 +1,182 @@
+--- a/net/minecraft/world/level/block/entity/HopperBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/HopperBlockEntity.java
+@@ -5,5 +5,4 @@
+ import java.util.List;
+ import java.util.function.BiPredicate;
+-import java.util.function.BooleanSupplier;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.core.Direction;
+@@ -43,4 +42,6 @@
+ import org.bukkit.inventory.Inventory;
+ import org.jspecify.annotations.Nullable;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
++import org.ulyxspigot.ulyxspigot.limiters.UlyxRedstoneLimiter;
+ 
+ public class HopperBlockEntity extends RandomizableContainerBlockEntity implements Hopper {
+@@ -48,4 +49,5 @@
+     public static final int HOPPER_CONTAINER_SIZE = 5;
+     private static final int[][] CACHED_SLOTS = new int[54][];
++    private static final int[] DOUBLE_CHEST_SLOTS = createFlatSlots(54);
+     private static final int NO_COOLDOWN_TIME = -1;
+     private static final Component DEFAULT_NAME = Component.translatable("container.hopper");
+@@ -140,9 +142,8 @@
+         blockEntity.cooldownTime--;
+         blockEntity.tickedGameTime = level.getGameTime();
+-        if (!blockEntity.isOnCooldown()) {
+-            blockEntity.setCooldown(0);
+-            boolean result = tryMoveItems(level, pos, state, blockEntity, () -> suckInItems(level, blockEntity));
+-            if (!result && blockEntity.level.spigotConfig.hopperCheck > 1) {
+-                blockEntity.setCooldown(blockEntity.level.spigotConfig.hopperCheck);
++        if (UlyxRedstoneLimiter.tryAcquireHopper(level)) {
++            if (!blockEntity.isOnCooldown()) {
++                blockEntity.setCooldown(0);
++                tryMoveItems(level, pos, state, blockEntity, null);
+             }
+         }
+@@ -175,27 +176,33 @@
+     }
+ 
+-    private static boolean tryMoveItems(Level level, BlockPos pos, BlockState state, HopperBlockEntity blockEntity, BooleanSupplier validator) {
+-        if (level.isClientSide()) {
+-            return false;
+-        } else {
+-            if (!blockEntity.isOnCooldown() && (Boolean)state.getValue(HopperBlock.ENABLED)) {
+-                boolean flag = false;
+-                int fullState = getFullState(blockEntity);
+-                if (fullState != 0) {
+-                    flag = ejectItems(level, pos, blockEntity);
+-                }
+-
+-                if (fullState != 2 || flag) {
+-                    flag |= validator.getAsBoolean();
+-                }
+-
+-                if (flag) {
+-                    blockEntity.setCooldown(level.spigotConfig.hopperTransfer);
+-                    setChanged(level, pos, state);
+-                    return true;
+-                }
+-            }
+-
+-            return false;
++    private enum PushResult { SKIPPED, MOVED, FULL_TARGET }
++
++    private static void tryMoveItems(Level level, BlockPos pos, BlockState state, HopperBlockEntity blockEntity, @Nullable ItemEntity pickup) {
++        PushResult push = PushResult.SKIPPED;
++        if (!level.isClientSide() && !blockEntity.isOnCooldown() && (Boolean)state.getValue(HopperBlock.ENABLED)) {
++            int fullState = getFullState(blockEntity);
++            if (fullState != HOPPER_EMPTY) {
++                push = ejectItems(level, pos, blockEntity);
++            }
++
++            boolean moved = push == PushResult.MOVED;
++            if (fullState != HOPPER_IS_FULL || moved) {
++                moved |= pickup == null ? suckInItems(level, blockEntity) : addItem(blockEntity, pickup);
++            }
++            if (moved) {
++                blockEntity.setCooldown(level.spigotConfig.hopperTransfer);
++                setChanged(level, pos, state);
++                return;
++            }
++        }
++
++        // A full output must not prevent this tick's pull or replace a successful transfer's cooldown.
++        int check = pickup == null ? blockEntity.level.spigotConfig.hopperCheck : 0;
++        int throttle = push == PushResult.FULL_TARGET && UlyxConfig.isHopperOptimizationEnabled()
++            ? UlyxConfig.getThrottleFullTargetContainer() : 0;
++        if (throttle > 0) {
++            blockEntity.setCooldown(Math.max(blockEntity.cooldownTime, Math.max(check, throttle)));
++        } else if (check > 1) {
++            blockEntity.setCooldown(check);
+         }
+     }
+@@ -390,12 +397,18 @@
+     }
+ 
+-    private static boolean ejectItems(Level level, BlockPos pos, HopperBlockEntity blockEntity) {
++    private static PushResult ejectItems(Level level, BlockPos pos, HopperBlockEntity blockEntity) {
+         Container attachedContainer = getAttachedContainer(level, pos, blockEntity);
+         if (attachedContainer == null) {
+-            return false;
+-        } else {
+-            Direction opposite = blockEntity.facing.getOpposite();
+-            return isFullContainer(attachedContainer, opposite) ? false : hopperPush(level, attachedContainer, opposite, blockEntity);
+-        }
++            return PushResult.SKIPPED;
++        }
++        Direction opposite = blockEntity.facing.getOpposite();
++        int[] slots = getSlots(attachedContainer, opposite);
++        if (slots.length == 0) {
++            return PushResult.SKIPPED; // This face exposes no slots; it isn't a full inventory.
++        }
++        if (isFullContainer(attachedContainer, slots)) {
++            return PushResult.FULL_TARGET;
++        }
++        return hopperPush(level, attachedContainer, opposite, blockEntity) ? PushResult.MOVED : PushResult.SKIPPED;
+     }
+ 
+@@ -414,4 +427,6 @@
+                     return ints1;
+                 }
++            } else if (containerSize == DOUBLE_CHEST_SLOTS.length && UlyxConfig.isHopperOptimizationEnabled()) {
++                return DOUBLE_CHEST_SLOTS;
+             } else {
+                 return createFlatSlots(containerSize);
+@@ -431,7 +446,5 @@
+     }
+ 
+-    private static boolean isFullContainer(Container container, Direction direction) {
+-        int[] slots = getSlots(container, direction);
+-
++    private static boolean isFullContainer(Container container, int[] slots) {
+         for (int i : slots) {
+             ItemStack item = container.getItem(i);
+@@ -501,9 +514,10 @@
+ 
+     public static ItemStack addItem(@Nullable Container source, Container destination, ItemStack stack, @Nullable Direction direction) {
++        boolean optimize = UlyxConfig.isHopperOptimizationEnabled();
+         if (destination instanceof WorldlyContainer worldlyContainer && direction != null) {
+             int[] slotsForFace = worldlyContainer.getSlotsForFace(direction);
+ 
+             for (int i = 0; i < slotsForFace.length && !stack.isEmpty(); i++) {
+-                stack = tryMoveInItem(source, destination, stack, slotsForFace[i], direction);
++                stack = tryMoveInItem(source, destination, stack, slotsForFace[i], direction, optimize);
+             }
+         } else {
+@@ -511,5 +525,5 @@
+ 
+             for (int i = 0; i < containerSize && !stack.isEmpty(); i++) {
+-                stack = tryMoveInItem(source, destination, stack, i, direction);
++                stack = tryMoveInItem(source, destination, stack, i, direction, optimize);
+             }
+         }
+@@ -528,9 +542,10 @@
+     }
+ 
+-    private static ItemStack tryMoveInItem(@Nullable Container source, Container destination, ItemStack stack, int slot, @Nullable Direction direction) {
++    private static ItemStack tryMoveInItem(@Nullable Container source, Container destination, ItemStack stack, int slot, @Nullable Direction direction, boolean optimize) {
+         ItemStack item = destination.getItem(slot);
+         if (canPlaceItemInContainer(destination, stack, slot, direction)) {
+             boolean flag = false;
+-            boolean isEmpty = destination.isEmpty();
++            // Only inserting into a previously empty hopper needs the receiving hopper cooldown.
++            boolean isEmpty = (!optimize || (destination instanceof HopperBlockEntity && item.isEmpty())) && destination.isEmpty();
+             if (item.isEmpty()) {
+                 ItemStack leftover = ItemStack.EMPTY;
+@@ -646,6 +661,8 @@
+ 
+     private static @Nullable Container getEntityContainer(Level level, double x, double y, double z) {
++        // Entity lookup accepts interfaces as class filters, even though its generic signature requires an Entity subtype.
++        @SuppressWarnings({"rawtypes", "unchecked"})
+         List<Entity> entities = level.getEntitiesOfClass(
+-            Container.class, new AABB(x - 0.5, y - 0.5, z - 0.5, x + 0.5, y + 0.5, z + 0.5), EntitySelector.CONTAINER_ENTITY_SELECTOR
++            (Class)Container.class, new AABB(x - 0.5, y - 0.5, z - 0.5, x + 0.5, y + 0.5, z + 0.5), EntitySelector.CONTAINER_ENTITY_SELECTOR
+         );
+         return !entities.isEmpty() ? (Container)entities.get(level.random.nextInt(entities.size())) : null;
+@@ -696,5 +713,5 @@
+             && !itemEntity.getItem().isEmpty()
+             && entity.getBoundingBox().move(-pos.getX(), -pos.getY(), -pos.getZ()).intersects(blockEntity.getSuckAabb())) {
+-            tryMoveItems(level, pos, state, blockEntity, () -> addItem(blockEntity, itemEntity));
++            tryMoveItems(level, pos, state, blockEntity, itemEntity);
+         }
+     }

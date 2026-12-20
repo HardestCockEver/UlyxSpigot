@@ -1,0 +1,60 @@
+--- a/net/minecraft/world/level/block/piston/PistonMovingBlockEntity.java
++++ b/net/minecraft/world/level/block/piston/PistonMovingBlockEntity.java
+@@ -33,4 +33,5 @@
+ import net.minecraft.world.phys.shapes.Shapes;
+ import net.minecraft.world.phys.shapes.VoxelShape;
++import org.ulyxspigot.ulyxspigot.debug.UlyxDebug;
+ 
+ public class PistonMovingBlockEntity extends BlockEntity {
+@@ -270,4 +271,24 @@
+ 
+     public void finalTick() {
++        if (super.level != null && UlyxDebug.pistonsEnabled()) {
++            UlyxDebug.piston(
++                super.level,
++                super.worldPosition,
++                "moving-forced-final-tick",
++                "progress="
++                    + this.progress
++                    + " progressO="
++                    + this.progressO
++                    + " extending="
++                    + this.extending
++                    + " source="
++                    + this.isSourcePiston
++                    + " direction="
++                    + this.direction
++                    + " movedState="
++                    + this.movedState
++            );
++        }
++
+         if (super.level != null && (this.progressO < 1.0F || super.level.isClientSide())) {
+             this.progress = 1.0F;
+@@ -301,4 +322,26 @@
+ 
+     public static void tick(Level level, BlockPos pos, BlockState state, PistonMovingBlockEntity blockEntity) {
++        if (!level.isClientSide() && UlyxDebug.pistonsEnabled()) {
++            UlyxDebug.piston(
++                level,
++                pos,
++                blockEntity.progressO >= 1.0F ? "moving-complete" : "moving-progress",
++                "progress="
++                    + blockEntity.progress
++                    + " progressO="
++                    + blockEntity.progressO
++                    + " extending="
++                    + blockEntity.extending
++                    + " source="
++                    + blockEntity.isSourcePiston
++                    + " direction="
++                    + blockEntity.direction
++                    + " movedState="
++                    + blockEntity.movedState
++                    + " worldState="
++                    + state
++            );
++        }
++
+         blockEntity.lastTicked = level.getGameTime();
+         blockEntity.progressO = blockEntity.progress;

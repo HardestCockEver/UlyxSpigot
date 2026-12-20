@@ -1,0 +1,9 @@
+--- a/net/minecraft/world/level/levelgen/feature/OreFeature.java
++++ b/net/minecraft/world/level/levelgen/feature/OreFeature.java
+@@ -149,4 +149,6 @@
+ 
+                                                         for (TargetBlockState targetBlockState : config.targetStates) {
++                                                            if (org.ulyxspigot.ulyxspigot.UlyxConfig.disableAncientDebris()
++                                                                && targetBlockState.state.is(net.minecraft.world.level.block.Blocks.ANCIENT_DEBRIS)) continue;
+                                                             if (canPlaceOre(
+                                                                 blockState, bulkSectionAccess::getBlockState, random, config, targetBlockState, mutableBlockPos

@@ -1,0 +1,40 @@
+--- a/net/minecraft/world/level/block/entity/AbstractFurnaceBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/AbstractFurnaceBlockEntity.java
+@@ -55,4 +55,5 @@
+ import org.bukkit.inventory.CookingRecipe;
+ import org.jspecify.annotations.Nullable;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public abstract class AbstractFurnaceBlockEntity extends BaseContainerBlockEntity implements WorldlyContainer, RecipeCraftingHolder, StackedContentsCompatible {
+@@ -202,4 +203,5 @@
+ 
+             int maxStackSize = furnace.getMaxStackSize();
++            furnace.cookSpeedMultiplier = Math.max(0.01, UlyxConfig.getBehaviorCookSpeedMultiplier());
+             if (!furnace.isLit() && canBurn(level.registryAccess(), recipeHolder, singleRecipeInput, furnace.items, maxStackSize)) {
+                 CraftItemStack fuel = CraftItemStack.asCraftMirror(itemStack);
+@@ -443,19 +445,19 @@
+     ) {
+         List<RecipeHolder<?>> list = Lists.newArrayList();
+-        ObjectIterator var8 = this.recipesUsed.reference2IntEntrySet().iterator();
++        ObjectIterator<Entry<ResourceKey<Recipe<?>>>> var8 = this.recipesUsed.reference2IntEntrySet().iterator();
+ 
+         while (var8.hasNext()) {
+-            Entry<ResourceKey<Recipe<?>>> entry = (Entry<ResourceKey<Recipe<?>>>)var8.next();
++            Entry<ResourceKey<Recipe<?>>> entry = var8.next();
+             level.recipeAccess()
+-                .byKey((ResourceKey)entry.getKey())
++                .byKey(entry.getKey())
+                 .ifPresent(
+                     recipeHolder -> {
+-                        if (recipeHolder.value() instanceof AbstractCookingRecipe) {
+-                            list.add((RecipeHolder<?>)recipeHolder);
++                        if (recipeHolder.value() instanceof AbstractCookingRecipe cookingRecipe) {
++                            list.add(recipeHolder);
+                             createExperience(
+                                 level,
+                                 popVec,
+                                 entry.getIntValue(),
+-                                ((AbstractCookingRecipe)recipeHolder.value()).experience(),
++                                cookingRecipe.experience(),
+                                 blockPos,
+                                 serverPlayer,

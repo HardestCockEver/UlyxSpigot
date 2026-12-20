@@ -1,0 +1,9 @@
+/work/
+/smoke/
+*.jar
+*.part
+*.class
+*.log
+__pycache__/
+/logs/
+/ulyxspigot/

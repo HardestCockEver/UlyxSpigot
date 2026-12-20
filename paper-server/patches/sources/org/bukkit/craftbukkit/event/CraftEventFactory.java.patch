@@ -1,0 +1,107 @@
+--- a/org/bukkit/craftbukkit/event/CraftEventFactory.java
++++ b/org/bukkit/craftbukkit/event/CraftEventFactory.java
+@@ -73,4 +73,5 @@
+ import net.minecraft.world.damagesource.DamageTypes;
+ import net.minecraft.world.effect.MobEffectInstance;
++import net.minecraft.world.effect.MobEffects;
+ import net.minecraft.world.entity.AreaEffectCloud;
+ import net.minecraft.world.entity.ExperienceOrb;
+@@ -334,4 +335,5 @@
+ import org.jetbrains.annotations.NotNull;
+ import org.jetbrains.annotations.Nullable;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class CraftEventFactory {
+@@ -1085,4 +1087,35 @@
+     }
+ 
++    private static void applyUlyxRaidBehaviorConfig(
++        net.minecraft.world.entity.LivingEntity victim, DamageSource damageSource, List<net.minecraft.world.entity.Entity.DefaultDrop> drops
++    ) {
++        if (victim instanceof Raider raider) {
++            boolean oldRaidBehavior = UlyxConfig.isAlternativeFarmsRaidsOldBehavior();
++            boolean allowOminousBottleDrops = !oldRaidBehavior && UlyxConfig.isAlternativeFarmsRaidsDropOminousBottles();
++            if (!allowOminousBottleDrops) {
++                drops.removeIf(defaultDrop -> {
++                    if (defaultDrop == null) {
++                        return false;
++                    } else {
++                        org.bukkit.inventory.ItemStack stack = defaultDrop.stack();
++                        return stack != null && stack.getType() == Material.OMINOUS_BOTTLE;
++                    }
++                });
++            }
++
++            if (oldRaidBehavior && raider.isPatrolLeader() && !raider.hasActiveRaid()) {
++                if (damageSource.getEntity() instanceof ServerPlayer killer) {
++                    MobEffectInstance var9 = killer.getEffect(MobEffects.BAD_OMEN);
++                    int amplifier = Math.min(4, var9 == null ? 0 : var9.getAmplifier() + 1);
++                    killer.addEffect(
++                        new MobEffectInstance(MobEffects.BAD_OMEN, 120000, amplifier, false, false, true),
++                        raider,
++                        org.bukkit.event.entity.EntityPotionEffectEvent.Cause.UNKNOWN
++                    );
++                }
++            }
++        }
++    }
++
+     public static EntityDeathEvent callEntityDeathEvent(
+         net.minecraft.world.entity.LivingEntity victim,
+@@ -1091,4 +1124,5 @@
+         Runnable lootCheck
+     ) {
++        applyUlyxRaidBehaviorConfig(victim, damageSource, drops);
+         CraftLivingEntity entity = (CraftLivingEntity)victim.getBukkitEntity();
+         CraftDamageSource bukkitDamageSource = new CraftDamageSource(damageSource);
+@@ -1097,5 +1131,5 @@
+             entity,
+             bukkitDamageSource,
+-            new TransformingRandomAccessList(drops, net.minecraft.world.entity.Entity.DefaultDrop::stack, FROM_FUNCTION),
++            new TransformingRandomAccessList<>(drops, net.minecraft.world.entity.Entity.DefaultDrop::stack, FROM_FUNCTION),
+             victim.getExpReward(world.getHandle(), damageSource.getEntity())
+         );
+@@ -1135,5 +1169,5 @@
+             entity,
+             bukkitDamageSource,
+-            new TransformingRandomAccessList(drops, net.minecraft.world.entity.Entity.DefaultDrop::stack, FROM_FUNCTION),
++            new TransformingRandomAccessList<>(drops, net.minecraft.world.entity.Entity.DefaultDrop::stack, FROM_FUNCTION),
+             victim.getExpReward(victim.level(), damageSource.getEntity()),
+             0,
+@@ -1653,5 +1687,5 @@
+     }
+ 
+-    public static Pair<@Nullable Component, @Nullable AbstractContainerMenu> callInventoryOpenEventWithTitle(
++    public static Pair<net.kyori.adventure.text.@Nullable Component, @Nullable AbstractContainerMenu> callInventoryOpenEventWithTitle(
+         ServerPlayer player, AbstractContainerMenu container
+     ) {
+@@ -1659,5 +1693,5 @@
+     }
+ 
+-    public static Pair<@Nullable Component, @Nullable AbstractContainerMenu> callInventoryOpenEventWithTitle(
++    public static Pair<net.kyori.adventure.text.@Nullable Component, @Nullable AbstractContainerMenu> callInventoryOpenEventWithTitle(
+         ServerPlayer player, AbstractContainerMenu container, boolean cancelled
+     ) {
+@@ -2017,5 +2051,7 @@
+                         event = new PlayerStatisticIncrementEvent(player, stat, current, newValue);
+                     } else if (stat.getType() == org.bukkit.Statistic.Type.ENTITY) {
+-                        EntityType entityType = CraftStatistic.getEntityTypeFromStatistic(statistic);
++                        @SuppressWarnings("unchecked")
++                        Stat<net.minecraft.world.entity.EntityType<?>> entityStatistic = (Stat<net.minecraft.world.entity.EntityType<?>>)statistic;
++                        EntityType entityType = CraftStatistic.getEntityTypeFromStatistic(entityStatistic);
+                         event = new PlayerStatisticIncrementEvent(player, stat, current, newValue, entityType);
+                     } else {
+@@ -2232,5 +2268,5 @@
+ 
+     public static boolean handleBlockFormEvent(
+-        Level world, BlockPos pos, net.minecraft.world.level.block.state.BlockState state, @UpdateFlags int flags, @Nullable Entity entity
++        Level world, BlockPos pos, net.minecraft.world.level.block.state.BlockState state, @UpdateFlags int flags, net.minecraft.world.entity.@Nullable Entity entity
+     ) {
+         return handleBlockFormEvent(world, pos, state, flags, entity, false);
+@@ -2242,5 +2278,5 @@
+         net.minecraft.world.level.block.state.BlockState state,
+         @UpdateFlags int flags,
+-        @Nullable Entity entity,
++        net.minecraft.world.entity.@Nullable Entity entity,
+         boolean checkSetResult
+     ) {

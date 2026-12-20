@@ -1,0 +1,27 @@
+--- a/net/minecraft/world/entity/animal/allay/Allay.java
++++ b/net/minecraft/world/entity/animal/allay/Allay.java
+@@ -122,4 +122,5 @@
+     private float spinningAnimationTicks0;
+     public boolean forceDancing = false;
++    private int behaviorTick = 0;
+ 
+     public Allay(EntityType<? extends Allay> type, Level level) {
+@@ -147,6 +148,7 @@
+     }
+ 
++    @SuppressWarnings("unchecked")
+     public Brain<Allay> getBrain() {
+-        return super.getBrain();
++        return (Brain<Allay>)super.getBrain();
+     }
+ 
+@@ -219,5 +221,8 @@
+         ProfilerFiller profilerFiller = Profiler.get();
+         profilerFiller.push("allayBrain");
+-        this.getBrain().tick(level, this);
++        if (this.isBrainTickEnabled() && this.behaviorTick++ % Math.max(1, super.activatedPriority) == 0) {
++            this.getBrain().tick(level, this);
++        }
++
+         profilerFiller.pop();
+         profilerFiller.push("allayActivityUpdate");

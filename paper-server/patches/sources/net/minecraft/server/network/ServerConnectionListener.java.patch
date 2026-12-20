@@ -1,0 +1,125 @@
+--- a/net/minecraft/server/network/ServerConnectionListener.java
++++ b/net/minecraft/server/network/ServerConnectionListener.java
+@@ -48,4 +48,5 @@
+ import org.slf4j.Logger;
+ import org.spigotmc.SpigotConfig;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class ServerConnectionListener {
+@@ -86,60 +87,62 @@
+             this.channels
+                 .add(
+-                    ((ServerBootstrap)((ServerBootstrap)((ServerBootstrap)new ServerBootstrap().channel(eventLoopGroupHolder.serverChannelCls()))
+-                                .childHandler(
+-                                    new ChannelInitializer<Channel>() {
+-                                        protected void initChannel(final Channel channel) {
+-                                            try {
+-                                                channel.config().setOption(ChannelOption.TCP_NODELAY, true);
+-                                            } catch (ChannelException var5) {
++                    ((ServerBootstrap)((ServerBootstrap)((ServerBootstrap)((ServerBootstrap)new ServerBootstrap()
++                                        .channel(eventLoopGroupHolder.serverChannelCls()))
++                                    .childHandler(
++                                        new ChannelInitializer<Channel>() {
++                                            protected void initChannel(final Channel channel) {
++                                                try {
++                                                    channel.config().setOption(ChannelOption.TCP_NODELAY, true);
++                                                } catch (ChannelException var5) {
++                                                }
++
++                                                if (!ServerConnectionListener.disableFlushConsolidation) {
++                                                    channel.pipeline().addFirst(new ChannelHandler[]{new FlushConsolidationHandler()});
++                                                }
++
++                                                ChannelPipeline channelPipeline = channel.pipeline().addLast("timeout", new ReadTimeoutHandler(30));
++                                                if (ServerConnectionListener.this.server.repliesToStatus()) {
++                                                    channelPipeline.addLast("legacy_query", new LegacyQueryHandler(ServerConnectionListener.this.getServer()));
++                                                }
++
++                                                Connection.configureSerialization(channelPipeline, PacketFlow.SERVERBOUND, false, null);
++                                                int rateLimitPacketsPerSecond = ServerConnectionListener.this.server.getRateLimitPacketsPerSecond();
++                                                Connection connection = (Connection)(rateLimitPacketsPerSecond > 0
++                                                    ? new RateKickingConnection(rateLimitPacketsPerSecond)
++                                                    : new Connection(PacketFlow.SERVERBOUND));
++                                                if (GlobalConfiguration.get().proxies.proxyProtocol) {
++                                                    channel.pipeline().addAfter("timeout", "haproxy-decoder", new HAProxyMessageDecoder());
++                                                    channel.pipeline().addAfter("haproxy-decoder", "haproxy-handler", new ChannelInboundHandlerAdapter() {
++                                                        public void channelRead(ChannelHandlerContext ctx, Object msg) throws Exception {
++                                                            if (msg instanceof HAProxyMessage message) {
++                                                                if (message.command() == HAProxyCommand.PROXY) {
++                                                                    String realaddress = message.sourceAddress();
++                                                                    int realport = message.sourcePort();
++                                                                    SocketAddress socketaddr = new InetSocketAddress(realaddress, realport);
++                                                                    Connection connectionx = (Connection)channel.pipeline().get("packet_handler");
++                                                                    connectionx.address = socketaddr;
++                                                                    String proxyAddress = message.destinationAddress();
++                                                                    int proxyPort = message.destinationPort();
++                                                                    connectionx.haProxyAddress = new InetSocketAddress(proxyAddress, proxyPort);
++                                                                }
++                                                            } else {
++                                                                super.channelRead(ctx, msg);
++                                                            }
++                                                        }
++                                                    });
++                                                }
++
++                                                ServerConnectionListener.this.pending.add(connection);
++                                                connection.configurePacketHandler(channelPipeline);
++                                                connection.setListenerForServerboundHandshake(
++                                                    new ServerHandshakePacketListenerImpl(ServerConnectionListener.this.server, connection)
++                                                );
++                                                ChannelInitializeListenerHolder.callListeners(channel);
+                                             }
+-
+-                                            if (!ServerConnectionListener.disableFlushConsolidation) {
+-                                                channel.pipeline().addFirst(new ChannelHandler[]{new FlushConsolidationHandler()});
+-                                            }
+-
+-                                            ChannelPipeline channelPipeline = channel.pipeline().addLast("timeout", new ReadTimeoutHandler(30));
+-                                            if (ServerConnectionListener.this.server.repliesToStatus()) {
+-                                                channelPipeline.addLast("legacy_query", new LegacyQueryHandler(ServerConnectionListener.this.getServer()));
+-                                            }
+-
+-                                            Connection.configureSerialization(channelPipeline, PacketFlow.SERVERBOUND, false, null);
+-                                            int rateLimitPacketsPerSecond = ServerConnectionListener.this.server.getRateLimitPacketsPerSecond();
+-                                            Connection connection = (Connection)(rateLimitPacketsPerSecond > 0
+-                                                ? new RateKickingConnection(rateLimitPacketsPerSecond)
+-                                                : new Connection(PacketFlow.SERVERBOUND));
+-                                            if (GlobalConfiguration.get().proxies.proxyProtocol) {
+-                                                channel.pipeline().addAfter("timeout", "haproxy-decoder", new HAProxyMessageDecoder());
+-                                                channel.pipeline().addAfter("haproxy-decoder", "haproxy-handler", new ChannelInboundHandlerAdapter() {
+-                                                    public void channelRead(ChannelHandlerContext ctx, Object msg) throws Exception {
+-                                                        if (msg instanceof HAProxyMessage message) {
+-                                                            if (message.command() == HAProxyCommand.PROXY) {
+-                                                                String realaddress = message.sourceAddress();
+-                                                                int realport = message.sourcePort();
+-                                                                SocketAddress socketaddr = new InetSocketAddress(realaddress, realport);
+-                                                                Connection connectionx = (Connection)channel.pipeline().get("packet_handler");
+-                                                                connectionx.address = socketaddr;
+-                                                                String proxyAddress = message.destinationAddress();
+-                                                                int proxyPort = message.destinationPort();
+-                                                                connectionx.haProxyAddress = new InetSocketAddress(proxyAddress, proxyPort);
+-                                                            }
+-                                                        } else {
+-                                                            super.channelRead(ctx, msg);
+-                                                        }
+-                                                    }
+-                                                });
+-                                            }
+-
+-                                            ServerConnectionListener.this.pending.add(connection);
+-                                            connection.configurePacketHandler(channelPipeline);
+-                                            connection.setListenerForServerboundHandshake(
+-                                                new ServerHandshakePacketListenerImpl(ServerConnectionListener.this.server, connection)
+-                                            );
+-                                            ChannelInitializeListenerHolder.callListeners(channel);
+                                         }
+-                                    }
+-                                )
+-                                .group(eventLoopGroupHolder.eventLoopGroup())
+-                                .localAddress(address))
++                                    )
++                                    .group(eventLoopGroupHolder.eventLoopGroup())
++                                    .localAddress(address))
++                                .option(ChannelOption.TCP_FASTOPEN, UlyxConfig.isNetworkTcpFastOpen() ? 3 : 0))
+                             .option(ChannelOption.AUTO_READ, false))
+                         .bind()

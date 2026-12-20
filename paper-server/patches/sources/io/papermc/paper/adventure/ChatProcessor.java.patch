@@ -1,0 +1,73 @@
+--- a/io/papermc/paper/adventure/ChatProcessor.java
++++ b/io/papermc/paper/adventure/ChatProcessor.java
+@@ -13,4 +13,5 @@
+ import java.util.HashMap;
+ import java.util.HashSet;
++import java.util.IllegalFormatException;
+ import java.util.Map;
+ import java.util.Objects;
+@@ -50,4 +51,5 @@
+ import org.checkerframework.checker.nullness.qual.Nullable;
+ import org.checkerframework.framework.qual.DefaultQualifier;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ @DefaultQualifier(NonNull.class)
+@@ -242,5 +244,57 @@
+ 
+     static String legacyFormat(String format, Player player, String message) {
+-        return String.format(format, legacyDisplayName((CraftPlayer)player), message);
++        String playerDisplayName = legacyDisplayName((CraftPlayer)player);
++        String targetFormat = UlyxConfig.isFixesFixPluginPlaceholderExploits() ? sanitizeLegacyChatFormat(format) : format;
++
++        try {
++            return String.format(targetFormat, playerDisplayName, message);
++        } catch (IllegalFormatException var6) {
++            if (!UlyxConfig.isFixesFixPluginPlaceholderExploits()) {
++                throw var6;
++            } else {
++                return String.format(sanitizeLegacyChatFormat(format), playerDisplayName, message);
++            }
++        }
++    }
++
++    private static String sanitizeLegacyChatFormat(String format) {
++        StringBuilder sanitized = new StringBuilder(format.length() + 8);
++
++        for (int i = 0; i < format.length(); i++) {
++            char c = format.charAt(i);
++            if (c != '%') {
++                sanitized.append(c);
++            } else if (i + 1 >= format.length()) {
++                sanitized.append("%%");
++            } else {
++                char next = format.charAt(i + 1);
++                if (next == '%') {
++                    sanitized.append("%%");
++                    i++;
++                } else {
++                    int j = i + 1;
++
++                    while (j < format.length() && Character.isDigit(format.charAt(j))) {
++                        j++;
++                    }
++
++                    if (j > i + 1 && j < format.length() && format.charAt(j) == '$') {
++                        j++;
++                    } else if (j > i + 1) {
++                        sanitized.append("%%");
++                        continue;
++                    }
++
++                    if (j < format.length() && format.charAt(j) == 's') {
++                        sanitized.append(format, i, j + 1);
++                        i = j;
++                    } else {
++                        sanitized.append("%%");
++                    }
++                }
++            }
++        }
++
++        return sanitized.toString();
+     }
+ 

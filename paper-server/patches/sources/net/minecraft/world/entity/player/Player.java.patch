@@ -1,0 +1,201 @@
+--- a/net/minecraft/world/entity/player/Player.java
++++ b/net/minecraft/world/entity/player/Player.java
+@@ -111,4 +111,6 @@
+ import net.minecraft.world.item.enchantment.EnchantmentEffectComponents;
+ import net.minecraft.world.item.enchantment.EnchantmentHelper;
++import net.minecraft.world.item.enchantment.Enchantments;
++import net.minecraft.world.item.enchantment.ItemEnchantments;
+ import net.minecraft.world.item.equipment.Equippable;
+ import net.minecraft.world.item.trading.MerchantOffers;
+@@ -143,4 +145,5 @@
+ import org.bukkit.event.entity.EntityExhaustionEvent.ExhaustionReason;
+ import org.bukkit.event.entity.EntityPotionEffectEvent.Cause;
++import org.bukkit.event.entity.EntityRemoveEvent;
+ import org.bukkit.event.inventory.InventoryCloseEvent.Reason;
+ import org.bukkit.event.player.PlayerVelocityEvent;
+@@ -148,4 +151,5 @@
+ import org.bukkit.util.Vector;
+ import org.jspecify.annotations.Nullable;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public abstract class Player extends Avatar implements ContainerUser {
+@@ -360,5 +364,7 @@
+ 
+     private void turtleHelmetTick() {
+-        this.addEffect(new MobEffectInstance(MobEffects.WATER_BREATHING, 200, 0, false, false, true), Cause.TURTLE_HELMET);
++        if (!UlyxConfig.isBehaviorDisableTurtleHelmetTicking()) {
++            this.addEffect(new MobEffectInstance(MobEffects.WATER_BREATHING, 200, 0, false, false, true), Cause.TURTLE_HELMET);
++        }
+     }
+ 
+@@ -971,7 +977,19 @@
+             float attackStrengthScale = this.getAttackStrengthScale(0.5F);
+             float f1 = attackStrengthScale * (this.getEnchantedDamage(target, f, damageSource) - f);
++            if (UlyxConfig.isCombatOldSharpnessDamageBuff()) {
++                for (var entry : weaponItem.getOrDefault(DataComponents.ENCHANTMENTS, ItemEnchantments.EMPTY).entrySet()) {
++                    if (entry.getKey().is(Enchantments.SHARPNESS)) {
++                        int level = entry.getIntValue();
++                        // Replace only vanilla Sharpness, preserving other enchantments and attack cooldown.
++                        f1 += attackStrengthScale * (1.25F * level - (0.5F * level + 0.5F));
++                        break;
++                    }
++                }
++            }
+             f *= this.baseDamageScaleFactor();
+             this.onAttack();
+-            if (!this.deflectProjectile(target, () -> !CraftEventFactory.handleNonLivingEntityDamageEvent(target, damageSource, f1, false))) {
++            DamageSource deflectionDamageSource = damageSource;
++            float deflectionDamage = f1;
++            if (!this.deflectProjectile(target, () -> !CraftEventFactory.handleNonLivingEntityDamageEvent(target, deflectionDamageSource, deflectionDamage, false))) {
+                 if (f > 0.0F || f1 > 0.0F) {
+                     boolean flag = attackStrengthScale > 0.9F;
+@@ -985,9 +1003,63 @@
+ 
+                     f += weaponItem.getItem().getAttackDamageBonus(target, f, damageSource);
++                    if (UlyxConfig.isCombatOldToolAttackDamage() && !this.isAutoSpinAttack()) {
++                        Item ulyxItem = weaponItem.getItem();
++                        if (ulyxItem == Items.WOODEN_SWORD || ulyxItem == Items.GOLDEN_SWORD) {
++                            f = 4.0F;
++                        } else if (ulyxItem == Items.STONE_SWORD) {
++                            f = 5.0F;
++                        } else if (ulyxItem == Items.IRON_SWORD) {
++                            f = 6.0F;
++                        } else if (ulyxItem == Items.DIAMOND_SWORD) {
++                            f = 7.0F;
++                        } else if (ulyxItem == Items.NETHERITE_SWORD) {
++                            f = 8.0F;
++                        } else if (ulyxItem == Items.WOODEN_AXE || ulyxItem == Items.GOLDEN_AXE) {
++                            f = 3.0F;
++                        } else if (ulyxItem == Items.STONE_AXE) {
++                            f = 4.0F;
++                        } else if (ulyxItem == Items.IRON_AXE) {
++                            f = 5.0F;
++                        } else if (ulyxItem == Items.DIAMOND_AXE) {
++                            f = 6.0F;
++                        } else if (ulyxItem == Items.NETHERITE_AXE) {
++                            f = 7.0F;
++                        } else if (ulyxItem == Items.WOODEN_PICKAXE || ulyxItem == Items.GOLDEN_PICKAXE) {
++                            f = 2.0F;
++                        } else if (ulyxItem == Items.STONE_PICKAXE) {
++                            f = 3.0F;
++                        } else if (ulyxItem == Items.IRON_PICKAXE) {
++                            f = 4.0F;
++                        } else if (ulyxItem == Items.DIAMOND_PICKAXE) {
++                            f = 5.0F;
++                        } else if (ulyxItem == Items.NETHERITE_PICKAXE) {
++                            f = 6.0F;
++                        } else if (ulyxItem == Items.WOODEN_SHOVEL || ulyxItem == Items.GOLDEN_SHOVEL) {
++                            f = 1.0F;
++                        } else if (ulyxItem == Items.STONE_SHOVEL) {
++                            f = 2.0F;
++                        } else if (ulyxItem == Items.IRON_SHOVEL) {
++                            f = 3.0F;
++                        } else if (ulyxItem == Items.DIAMOND_SHOVEL) {
++                            f = 4.0F;
++                        } else if (ulyxItem == Items.NETHERITE_SHOVEL) {
++                            f = 5.0F;
++                        } else if (ulyxItem == Items.WOODEN_HOE
++                            || ulyxItem == Items.GOLDEN_HOE
++                            || ulyxItem == Items.STONE_HOE
++                            || ulyxItem == Items.IRON_HOE
++                            || ulyxItem == Items.DIAMOND_HOE
++                            || ulyxItem == Items.NETHERITE_HOE) {
++                            f = 1.0F;
++                        }
++                    }
++
+                     boolean flag2 = flag && this.canCriticalAttack(target);
+                     flag2 = flag2 && !this.level().paperConfig().entities.behavior.disablePlayerCrits;
++
+                     if (flag2) {
+                         damageSource = damageSource.critical();
+-                        f *= 1.5F;
++                        float ulyxCriticalModifier = (float)UlyxConfig.getCombatCriticalModifier();
++                        f *= ulyxCriticalModifier;
+                     }
+ 
+@@ -1023,5 +1095,7 @@
+ 
+     private void playServerSideSound(SoundEvent sound) {
+-        sendSoundEffect(this, this.getX(), this.getY(), this.getZ(), sound, this.getSoundSource(), 1.0F, 1.0F);
++        if (!UlyxConfig.isSoundsDisableNewCombatSounds()) {
++            sendSoundEffect(this, this.getX(), this.getY(), this.getZ(), sound, this.getSoundSource(), 1.0F, 1.0F);
++        }
+     }
+ 
+@@ -1039,5 +1113,8 @@
+             && callEvent.getAsBoolean()
+             && projectile.deflect(ProjectileDeflection.AIM_DEFLECT, this, EntityReference.of(this), true)) {
+-            this.makeSound(SoundEvents.PLAYER_ATTACK_NODAMAGE);
++            if (!UlyxConfig.isSoundsDisableNewCombatSounds()) {
++                this.makeSound(SoundEvents.PLAYER_ATTACK_NODAMAGE);
++            }
++
+             return true;
+         } else {
+@@ -1054,5 +1131,5 @@
+             && !this.isPassenger()
+             && target instanceof LivingEntity
+-            && !this.isSprinting();
++            && (!this.isSprinting() || !UlyxConfig.isCombatPreventCriticalsIfSprinting());
+     }
+ 
+@@ -1131,11 +1208,35 @@
+         if (strength > 0.0F) {
+             if (target instanceof LivingEntity livingEntity) {
+-                livingEntity.knockback(
+-                    strength,
+-                    Mth.sin(this.getYRot() * (float) (Math.PI / 180.0)),
+-                    -Mth.cos(this.getYRot() * (float) (Math.PI / 180.0)),
+-                    this,
+-                    io.papermc.paper.event.entity.EntityKnockbackEvent.Cause.ENTITY_ATTACK
+-                );
++                if (UlyxConfig.isCombatKnockbackOldKnockback()) {
++                    double ulyxHorizontal = UlyxConfig.getCombatKnockbackHorizontal();
++                    double ulyxVertical = UlyxConfig.getCombatKnockbackVertical();
++                    double ulyxFriction = Math.max(1.0, UlyxConfig.getCombatKnockbackFriction());
++                    double ulyxVerticalLimit = UlyxConfig.getCombatKnockbackVerticalLimit();
++                    Vec3 ulyxMotion = livingEntity.getDeltaMovement();
++                    double ulyxSin = Mth.sin(this.getYRot() * (float) (Math.PI / 180.0));
++                    double ulyxCos = Mth.cos(this.getYRot() * (float) (Math.PI / 180.0));
++                    livingEntity.setDeltaMovement(
++                        ulyxMotion.x / ulyxFriction - ulyxSin * ulyxHorizontal,
++                        Math.min(ulyxVerticalLimit, ulyxMotion.y / ulyxFriction + ulyxVertical),
++                        ulyxMotion.z / ulyxFriction + ulyxCos * ulyxHorizontal
++                    );
++                    livingEntity.hurtMarked = true;
++                } else if (UlyxConfig.isCombatDisableKnockbackScaling()) {
++                    Vec3 ulyxMotion = livingEntity.getDeltaMovement();
++                    double ulyxSin = Mth.sin(this.getYRot() * (float) (Math.PI / 180.0));
++                    double ulyxCos = Mth.cos(this.getYRot() * (float) (Math.PI / 180.0));
++                    livingEntity.setDeltaMovement(
++                        ulyxMotion.x * 0.5 - ulyxSin * strength, Math.min(0.4, ulyxMotion.y * 0.5 + 0.4), ulyxMotion.z * 0.5 + ulyxCos * strength
++                    );
++                    livingEntity.hurtMarked = true;
++                } else {
++                    livingEntity.knockback(
++                        strength,
++                        Mth.sin(this.getYRot() * (float) (Math.PI / 180.0)),
++                        -Mth.cos(this.getYRot() * (float) (Math.PI / 180.0)),
++                        this,
++                        io.papermc.paper.event.entity.EntityKnockbackEvent.Cause.ENTITY_ATTACK
++                    );
++                }
+             } else {
+                 target.push(
+@@ -1184,5 +1285,6 @@
+                     && !this.isAlliedTo(livingEntity)
+                     && !(livingEntity instanceof ArmorStand armorStand && armorStand.isMarker())
+-                    && this.distanceToSqr(livingEntity) < 9.0) {
++                    && this.distanceToSqr(livingEntity) < 9.0
++                    && !UlyxConfig.isCombatDisableSweepingEdge()) {
+                     float f1 = this.getEnchantedDamage(livingEntity, var12, damageSource) * strengthScale;
+                     livingEntity.lastDamageCancelled = false;
+@@ -1279,5 +1381,6 @@
+     }
+ 
+-    public void remove(Entity.RemovalReason reason, @Nullable Cause eventCause) {
++    @Override
++    public void remove(Entity.RemovalReason reason, EntityRemoveEvent.@Nullable Cause eventCause) {
+         super.remove(reason, eventCause);
+         this.inventoryMenu.removed(this);

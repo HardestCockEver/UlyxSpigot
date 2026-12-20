@@ -1,0 +1,15 @@
+--- a/ca/spottedleaf/moonrise/common/misc/SingleUserAreaMap.java
++++ b/ca/spottedleaf/moonrise/common/misc/SingleUserAreaMap.java
+@@ -1,3 +1,5 @@
+ package ca.spottedleaf.moonrise.common.misc;
++
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public abstract class SingleUserAreaMap<T> {
+@@ -81,4 +83,6 @@
+             if (fromX == Integer.MIN_VALUE) {
+                 return false;
++            } else if (UlyxConfig.isPerformanceOptimisePlayerMovement() && fromX == toX && fromZ == toZ && oldViewDistance == newViewDistance) {
++                return true;
+             } else {
+                 this.lastChunkX = toX;

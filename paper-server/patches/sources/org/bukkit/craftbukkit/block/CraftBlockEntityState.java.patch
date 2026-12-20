@@ -1,0 +1,19 @@
+--- a/org/bukkit/craftbukkit/block/CraftBlockEntityState.java
++++ b/org/bukkit/craftbukkit/block/CraftBlockEntityState.java
+@@ -26,4 +26,5 @@
+ import org.jetbrains.annotations.Nullable;
+ import org.slf4j.Logger;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public abstract class CraftBlockEntityState<T extends BlockEntity> extends CraftBlockState implements TileState {
+@@ -39,6 +40,8 @@
+ 
+         try {
+-            this.snapshotDisabled = DISABLE_SNAPSHOT;
+-            if (DISABLE_SNAPSHOT) {
++            this.snapshotDisabled = DISABLE_SNAPSHOT
++                || UlyxConfig.isPerformanceDisableTileSnapshotCreation()
++                || UlyxConfig.isPerformanceOptimiseBlockEntities();
++            if (this.snapshotDisabled) {
+                 this.snapshot = this.blockEntity;
+             } else {

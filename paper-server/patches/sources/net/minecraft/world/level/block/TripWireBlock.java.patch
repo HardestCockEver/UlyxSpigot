@@ -1,0 +1,15 @@
+--- a/net/minecraft/world/level/block/TripWireBlock.java
++++ b/net/minecraft/world/level/block/TripWireBlock.java
+@@ -36,4 +36,5 @@
+ import org.bukkit.event.entity.EntityInteractEvent;
+ import org.bukkit.plugin.PluginManager;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class TripWireBlock extends Block {
+@@ -128,5 +129,5 @@
+ 
+     public BlockState playerWillDestroy(Level level, BlockPos pos, BlockState state, Player player) {
+-        if (GlobalConfiguration.get().blockUpdates.disableTripwireUpdates) {
++        if (GlobalConfiguration.get().blockUpdates.disableTripwireUpdates && !UlyxConfig.isFixesAllowTripwireDisarmingExploit()) {
+             return state;
+         } else {

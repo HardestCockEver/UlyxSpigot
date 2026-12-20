@@ -1,0 +1,17 @@
+--- a/net/minecraft/world/entity/vehicle/minecart/AbstractMinecart.java
++++ b/net/minecraft/world/entity/vehicle/minecart/AbstractMinecart.java
+@@ -60,4 +60,5 @@
+ import org.bukkit.util.Vector;
+ import org.jspecify.annotations.Nullable;
++import org.ulyxspigot.ulyxspigot.limiters.UlyxVehicleLimiter;
+ 
+ public abstract class AbstractMinecart extends VehicleEntity {
+@@ -526,4 +527,8 @@
+ 
+             if (!this.hasPassenger(entity)) {
++                if (entity instanceof AbstractMinecart minecart && UlyxVehicleLimiter.tryCullExcessMinecart(this, minecart)) {
++                    return;
++                }
++
+                 VehicleEntityCollisionEvent collisionEvent = new VehicleEntityCollisionEvent((Vehicle)this.getBukkitEntity(), entity.getBukkitEntity());
+                 if (!collisionEvent.callEvent()) {

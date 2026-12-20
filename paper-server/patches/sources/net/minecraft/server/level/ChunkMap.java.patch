@@ -1,0 +1,102 @@
+--- a/net/minecraft/server/level/ChunkMap.java
++++ b/net/minecraft/server/level/ChunkMap.java
+@@ -36,4 +36,5 @@
+ import java.util.HashMap;
+ import java.util.List;
++import java.util.Locale;
+ import java.util.Map;
+ import java.util.Objects;
+@@ -59,4 +60,5 @@
+ import net.minecraft.core.RegistryAccess;
+ import net.minecraft.core.SectionPos;
++import net.minecraft.core.registries.BuiltInRegistries;
+ import net.minecraft.core.registries.Registries;
+ import net.minecraft.nbt.CompoundTag;
+@@ -109,4 +111,5 @@
+ import net.minecraft.world.level.storage.LevelStorageSource;
+ import net.minecraft.world.phys.Vec3;
++import org.bukkit.Bukkit;
+ import org.bukkit.craftbukkit.generator.CustomChunkGenerator;
+ import org.jspecify.annotations.Nullable;
+@@ -114,4 +117,6 @@
+ import org.spigotmc.AsyncCatcher;
+ import org.spigotmc.TrackingRange;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
++import org.ulyxspigot.ulyxspigot.async.UlyxAsyncTracker;
+ 
+ public class ChunkMap extends SimpleRegionStorage implements PlayerProvider, GeneratingChunkMap, ChunkSystemChunkMap {
+@@ -896,4 +901,6 @@
+                 if (i != 0) {
+                     int updateInterval = type.updateInterval();
++                    String entityTypeName = BuiltInRegistries.ENTITY_TYPE.getKey(type).getPath().toUpperCase(Locale.ROOT);
++                    updateInterval = UlyxConfig.getEntityUpdateIntervalFor(entityTypeName, updateInterval);
+                     if (this.entityMap.containsKey(entity.getId())) {
+                         throw (IllegalStateException)Util.pauseInIde(new IllegalStateException("Entity is already tracked!"));
+@@ -910,8 +917,8 @@
+                     if (entity instanceof ServerPlayer serverPlayer) {
+                         this.updatePlayerStatus(serverPlayer, true);
+-                        ObjectIterator var7 = this.entityMap.values().iterator();
+-
+-                        while (var7.hasNext()) {
+-                            ChunkMap.TrackedEntity trackedEntity1 = (ChunkMap.TrackedEntity)var7.next();
++                        ObjectIterator var8 = this.entityMap.values().iterator();
++
++                        while (var8.hasNext()) {
++                            ChunkMap.TrackedEntity trackedEntity1 = (ChunkMap.TrackedEntity)var8.next();
+                             if (trackedEntity1.entity != serverPlayer) {
+                                 trackedEntity1.updatePlayer(serverPlayer);
+@@ -963,5 +970,9 @@
+ 
+     protected void tick() {
+-        this.newTrackerTick();
++        if (UlyxConfig.isAsyncTrackerEnabled() && UlyxAsyncTracker.isEnabled()) {
++            UlyxAsyncTracker.tick(this.level);
++        } else {
++            this.newTrackerTick();
++        }
+     }
+ 
+@@ -1209,4 +1220,5 @@
+         public void removePlayer(ServerPlayer player) {
+             AsyncCatcher.catchOp("player tracker clear");
++
+             if (this.seenBy.remove(player.connection)) {
+                 this.serverEntity.removePairing(player);
+@@ -1219,4 +1231,5 @@
+         public void updatePlayer(ServerPlayer player) {
+             AsyncCatcher.catchOp("player tracker update");
++
+             if (player != this.entity) {
+                 double vec3_dx = player.getX() - this.entity.getX();
+@@ -1244,14 +1257,15 @@
+                 if (flag) {
+                     if (this.seenBy.add(player.connection)) {
+-                        if (PlayerTrackEntityEvent.getHandlerList().getRegisteredListeners().length == 0
+-                            || new PlayerTrackEntityEvent(player.getBukkitEntity(), this.entity.getBukkitEntity()).callEvent()) {
+-                            this.serverEntity.addPairing(player);
+-                            if (this.seenBy.size() == 1) {
+-                                ChunkMap.this.level.debugSynchronizers().registerEntity(this.entity);
+-                            }
+-
+-                            ChunkMap.this.level.debugSynchronizers().startTrackingEntity(player, this.entity);
++                        if (PlayerTrackEntityEvent.getHandlerList().getRegisteredListeners().length != 0
++                            && !new PlayerTrackEntityEvent(player.getBukkitEntity(), this.entity.getBukkitEntity()).callEvent()) {
++                            this.seenBy.remove(player.connection);
++                            return;
+                         }
+-
++                        if (!this.seenBy.contains(player.connection)) return;
++                        this.serverEntity.addPairing(player);
++                        if (this.seenBy.size() == 1) {
++                            ChunkMap.this.level.debugSynchronizers().registerEntity(this.entity);
++                        }
++                        ChunkMap.this.level.debugSynchronizers().startTrackingEntity(player, this.entity);
+                         this.serverEntity.onPlayerAdd();
+                     }
+@@ -1269,5 +1283,5 @@
+             Entity entity = this.entity;
+             int range = this.range;
+-            if (entity.getPassengers() == ImmutableList.of()) {
++            if (entity.getPassengers() == ImmutableList.<Entity>of()) {
+                 return this.scaledRange(range);
+             } else {

@@ -1,0 +1,9 @@
+--- a/net/minecraft/nbt/SnbtGrammar.java
++++ b/net/minecraft/nbt/SnbtGrammar.java
+@@ -874,5 +874,5 @@
+                 return null;
+             } else {
+-                return value.create(JavaOps.INSTANCE, typeSuffix, parseState);
++                return (Number)value.create(JavaOps.INSTANCE, typeSuffix, parseState);
+             }
+         }

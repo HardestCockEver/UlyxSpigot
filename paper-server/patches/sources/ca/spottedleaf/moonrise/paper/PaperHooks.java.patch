@@ -1,0 +1,24 @@
+--- a/ca/spottedleaf/moonrise/paper/PaperHooks.java
++++ b/ca/spottedleaf/moonrise/paper/PaperHooks.java
+@@ -10,5 +10,4 @@
+ import com.mojang.serialization.Dynamic;
+ import io.papermc.paper.configuration.GlobalConfiguration;
+-import it.unimi.dsi.fastutil.longs.LongArrayList;
+ import java.util.Collection;
+ import java.util.List;
+@@ -130,14 +129,5 @@
+ 
+     public long[] getCounterTypesUncached(TicketType type) {
+-        LongArrayList ret = new LongArrayList();
+-        if (type == TicketType.FORCED) {
+-            ret.add(0L);
+-        }
+-
+-        if (type.shouldKeepDimensionActive()) {
+-            ret.add(1L);
+-        }
+-
+-        return ret.toLongArray();
++        return new long[0];
+     }
+ 

@@ -1,0 +1,20 @@
+--- a/io/papermc/paper/configuration/WorldConfiguration.java
++++ b/io/papermc/paper/configuration/WorldConfiguration.java
+@@ -528,5 +528,5 @@
+         public boolean updatePathfindingOnBlockUpdate = true;
+         public boolean showSignClickCommandFailureMsgsToPlayer = false;
+-        public WorldConfiguration.Misc.RedstoneImplementation redstoneImplementation = WorldConfiguration.Misc.RedstoneImplementation.VANILLA;
++        public WorldConfiguration.Misc.RedstoneImplementation redstoneImplementation = WorldConfiguration.Misc.RedstoneImplementation.ALTERNATE_CURRENT;
+         public WorldConfiguration.Misc.AlternateCurrentUpdateOrder alternateCurrentUpdateOrder = WorldConfiguration.Misc.AlternateCurrentUpdateOrder.HORIZONTAL_FIRST_OUTWARD;
+         public boolean disableEndCredits = false;
+@@ -566,8 +566,8 @@
+         public int wetFarmland = 1;
+         public int dryFarmland = 1;
+-        public Table<EntityType<?>, String, Integer> sensor = (Table<EntityType<?>, String, Integer>)Util.make(
++        public Table<EntityType<?>, String, Integer> sensor = Util.make(
+             HashBasedTable.create(), table -> table.put(EntityType.VILLAGER, "secondarypoisensor", 40)
+         );
+-        public Table<EntityType<?>, String, Integer> behavior = (Table<EntityType<?>, String, Integer>)Util.make(
++        public Table<EntityType<?>, String, Integer> behavior = Util.make(
+             HashBasedTable.create(), table -> table.put(EntityType.VILLAGER, "validatenearbypoi", -1)
+         );

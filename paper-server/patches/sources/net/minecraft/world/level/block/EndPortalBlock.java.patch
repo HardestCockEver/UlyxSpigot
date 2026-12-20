@@ -1,0 +1,15 @@
+--- a/net/minecraft/world/level/block/EndPortalBlock.java
++++ b/net/minecraft/world/level/block/EndPortalBlock.java
+@@ -41,4 +41,5 @@
+ import org.bukkit.event.player.PlayerTeleportEvent.TeleportCause;
+ import org.jspecify.annotations.Nullable;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class EndPortalBlock extends BaseEntityBlock implements Portal {
+@@ -68,5 +69,5 @@
+     protected void entityInside(BlockState state, Level level, BlockPos pos, Entity entity, InsideBlockEffectApplier effectApplier, boolean pastEdges) {
+         if (new EntityInsideBlockEvent(entity.getBukkitEntity(), CraftBlock.at(level, pos)).callEvent()) {
+-            if (entity.canUsePortal(false)) {
++            if (!UlyxConfig.isBehaviorDisablePortalHandling() && entity.canUsePortal(false)) {
+                 EntityPortalEnterEvent event = new EntityPortalEnterEvent(entity.getBukkitEntity(), CraftLocation.toBukkit(pos, level), PortalType.ENDER);
+                 level.getCraftServer().getPluginManager().callEvent(event);

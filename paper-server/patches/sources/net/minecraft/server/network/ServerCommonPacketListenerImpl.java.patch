@@ -1,0 +1,51 @@
+--- a/net/minecraft/server/network/ServerCommonPacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerCommonPacketListenerImpl.java
+@@ -71,4 +71,6 @@
+ import org.jspecify.annotations.Nullable;
+ import org.slf4j.Logger;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
++import org.ulyxspigot.ulyxspigot.network.UlyxPacketFilters;
+ 
+ public abstract class ServerCommonPacketListenerImpl implements ServerCommonPacketListener {
+@@ -126,5 +128,5 @@
+ 
+     public void onPacketError(Packet packet, Exception exception) throws ReportedException {
+-        super.onPacketError(packet, exception);
++        ServerCommonPacketListener.super.onPacketError(packet, exception);
+         this.server.reportPacketHandlingException(exception, packet.type());
+     }
+@@ -231,5 +233,5 @@
+ 
+     public void handleResourcePackResponse(ServerboundResourcePackPacket packet) {
+-        PacketUtils.ensureRunningOnSameThread(packet, (PacketListener)this, ((ServerCommonPacketListenerImpl)this).server.packetProcessor());
++        PacketUtils.ensureRunningOnSameThread(packet, this, this.server.packetProcessor());
+         if (packet.action() == Action.DECLINED && ((ServerCommonPacketListenerImpl)this).server.isResourcePackRequired()) {
+             LOGGER.info("Disconnecting {} due to resource pack {} rejection", ((ServerCommonPacketListenerImpl)this).playerProfile().name(), packet.id());
+@@ -316,4 +318,27 @@
+                     defaultSpawnPositionPacket.respawnData().pos(), serverGamePacketListener.getPlayer().level()
+                 );
++            }
++
++            if (this instanceof ServerGamePacketListenerImpl serverGamePacketListener) {
++                if (UlyxConfig.isSoundsDisableFootStepSounds() && UlyxPacketFilters.shouldBlockFootstepSound(packet)) {
++                    return;
++                }
++
++                if (UlyxConfig.isSoundsDisableShieldSounds() && UlyxPacketFilters.shouldBlockShieldSound(packet)) {
++                    return;
++                }
++
++                if (UlyxConfig.isParticlesDisableSpawnerParticles()
++                    && UlyxPacketFilters.shouldBlockSpawnerParticles(serverGamePacketListener.player.level(), packet)) {
++                    return;
++                }
++
++                if (UlyxConfig.isPerformancePacketReducerEnabled()
++                    && UlyxConfig.isPerformancePacketReducerFirePacketsEnabled()
++                    && UlyxPacketFilters.shouldBlockFirePackets(
++                        serverGamePacketListener.player.level(), packet, UlyxConfig.isPerformancePacketReducerFirePacketsIgnoreInvisible()
++                    )) {
++                    return;
++                }
+             }
+ 

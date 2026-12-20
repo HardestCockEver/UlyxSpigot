@@ -1,0 +1,18 @@
+--- a/net/minecraft/world/entity/raid/Raid.java
++++ b/net/minecraft/world/entity/raid/Raid.java
+@@ -72,4 +72,5 @@
+ import org.bukkit.event.raid.RaidStopEvent.Reason;
+ import org.jspecify.annotations.Nullable;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class Raid {
+@@ -291,4 +292,9 @@
+         if (!this.isStopped()) {
+             if (this.status == Raid.RaidStatus.ONGOING) {
++                int ulyxRaidTickInterval = UlyxConfig.getPerformanceTickingWorldTicksBetweenRaidTicking();
++                if (ulyxRaidTickInterval > 1 && level.getGameTime() % ulyxRaidTickInterval != 0L) {
++                    return;
++                }
++
+                 boolean flag = this.active;
+                 this.active = level.hasChunkAt(this.center);

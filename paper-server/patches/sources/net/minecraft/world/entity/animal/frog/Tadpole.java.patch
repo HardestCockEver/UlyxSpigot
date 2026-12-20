@@ -1,0 +1,27 @@
+--- a/net/minecraft/world/entity/animal/frog/Tadpole.java
++++ b/net/minecraft/world/entity/animal/frog/Tadpole.java
+@@ -69,4 +69,5 @@
+     );
+     public boolean ageLocked;
++    private int behaviorTick = 0;
+ 
+     public Tadpole(EntityType<? extends AbstractFish> type, Level level) {
+@@ -88,6 +89,7 @@
+     }
+ 
++    @SuppressWarnings("unchecked")
+     public Brain<Tadpole> getBrain() {
+-        return super.getBrain();
++        return (Brain<Tadpole>)super.getBrain();
+     }
+ 
+@@ -99,5 +101,8 @@
+         ProfilerFiller profilerFiller = Profiler.get();
+         profilerFiller.push("tadpoleBrain");
+-        this.getBrain().tick(level, this);
++        if (this.isBrainTickEnabled() && this.behaviorTick++ % Math.max(1, super.activatedPriority) == 0) {
++            this.getBrain().tick(level, this);
++        }
++
+         profilerFiller.pop();
+         profilerFiller.push("tadpoleActivityUpdate");

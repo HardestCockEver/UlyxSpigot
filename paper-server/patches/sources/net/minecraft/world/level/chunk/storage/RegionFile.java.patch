@@ -1,0 +1,151 @@
+--- a/net/minecraft/world/level/chunk/storage/RegionFile.java
++++ b/net/minecraft/world/level/chunk/storage/RegionFile.java
+@@ -29,4 +29,5 @@
+ import java.util.zip.InflaterInputStream;
+ import net.minecraft.nbt.CompoundTag;
++import net.minecraft.nbt.IntTag;
+ import net.minecraft.nbt.NbtIo;
+ import net.minecraft.resources.Identifier;
+@@ -37,4 +38,5 @@
+ import org.jspecify.annotations.Nullable;
+ import org.slf4j.Logger;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class RegionFile implements AutoCloseable, ChunkSystemRegionFile {
+@@ -42,4 +44,5 @@
+     public static final int MAX_CHUNK_SIZE = 524288000;
+     private static final int SECTOR_BYTES = 4096;
++    private static final int DEFAULT_CHUNK_BUFFER_SIZE = 8096;
+     @VisibleForTesting
+     protected static final int SECTOR_INTS = 1024;
+@@ -66,4 +69,6 @@
+     private final byte[] oversized = new byte[1024];
+     private int oversizedCount;
++    // Moonrise can compress the next chunk on another thread. Share only a bounded size hint.
++    private volatile int chunkBufferSizeHint = DEFAULT_CHUNK_BUFFER_SIZE;
+ 
+     private static long roundToSectors(long bytes) {
+@@ -169,51 +174,58 @@
+                             ChunkPos chunkPos = SerializableChunkData.getChunkCoordinate(compound);
+                             if (!inSameRegionfile(ourLowerLeftPosition, chunkPos)) {
+-                                LOGGER.error(
+-                                    "Ignoring absolute chunk "
+-                                        + chunkPos
+-                                        + " in regionfile as it is not contained in the bounds of the regionfile '"
+-                                        + this.path.toAbsolutePath()
+-                                        + "'. It should be in regionfile ("
+-                                        + (chunkPos.x >> 5)
+-                                        + ","
+-                                        + (chunkPos.z >> 5)
+-                                        + ")"
+-                                );
+-                            } else {
+-                                int location = chunkPos.x & 31 | (chunkPos.z & 31) << 5;
+-                                CompoundTag otherCompound = compounds[location];
+-                                if (otherCompound == null
+-                                    || SerializableChunkData.getLastWorldSaveTime(otherCompound) <= SerializableChunkData.getLastWorldSaveTime(compound)) {
+-                                    Path aikarOversizedFile = this.getOversizedFile(chunkPos.x, chunkPos.z);
+-                                    boolean isAikarOversized = false;
+-                                    if (Files.exists(aikarOversizedFile)) {
+-                                        try {
+-                                            CompoundTag aikarOversizedCompound = this.getOversizedData(chunkPos.x, chunkPos.z);
+-                                            if (SerializableChunkData.getLastWorldSaveTime(compound)
+-                                                == SerializableChunkData.getLastWorldSaveTime(aikarOversizedCompound)) {
+-                                                isAikarOversized = true;
+-                                            }
+-                                        } catch (Exception var35) {
+-                                            LOGGER.error(
+-                                                "Failed to read aikar oversized data for absolute chunk ("
+-                                                    + chunkPos.x
+-                                                    + ","
+-                                                    + chunkPos.z
+-                                                    + ") in regionfile "
+-                                                    + this.path.toAbsolutePath()
+-                                                    + ", oversized data for this chunk will be lost",
+-                                                var35
+-                                            );
++                                if (!UlyxConfig.isDeveloperRecalculateChunksOutOfBounds()) {
++                                    LOGGER.error(
++                                        "Ignoring absolute chunk "
++                                            + chunkPos
++                                            + " in regionfile as it is not contained in the bounds of the regionfile '"
++                                            + this.path.toAbsolutePath()
++                                            + "'. It should be in regionfile ("
++                                            + (chunkPos.x >> 5)
++                                            + ","
++                                            + (chunkPos.z >> 5)
++                                            + ")"
++                                    );
++                                    continue;
++                                }
++
++                                chunkPos = new ChunkPos(ourLowerLeftPosition.x + (chunkPos.x & 31), ourLowerLeftPosition.z + (chunkPos.z & 31));
++                                compound.put("xPos", IntTag.valueOf(chunkPos.x));
++                                compound.put("zPos", IntTag.valueOf(chunkPos.z));
++                            }
++
++                            int location = chunkPos.x & 31 | (chunkPos.z & 31) << 5;
++                            CompoundTag otherCompound = compounds[location];
++                            if (otherCompound == null
++                                || SerializableChunkData.getLastWorldSaveTime(otherCompound) <= SerializableChunkData.getLastWorldSaveTime(compound)) {
++                                Path aikarOversizedFile = this.getOversizedFile(chunkPos.x, chunkPos.z);
++                                boolean isAikarOversized = false;
++                                if (Files.exists(aikarOversizedFile)) {
++                                    try {
++                                        CompoundTag aikarOversizedCompound = this.getOversizedData(chunkPos.x, chunkPos.z);
++                                        if (SerializableChunkData.getLastWorldSaveTime(compound)
++                                            == SerializableChunkData.getLastWorldSaveTime(aikarOversizedCompound)) {
++                                            isAikarOversized = true;
+                                         }
++                                    } catch (Exception var35) {
++                                        LOGGER.error(
++                                            "Failed to read aikar oversized data for absolute chunk ("
++                                                + chunkPos.x
++                                                + ","
++                                                + chunkPos.z
++                                                + ") in regionfile "
++                                                + this.path.toAbsolutePath()
++                                                + ", oversized data for this chunk will be lost",
++                                            var35
++                                        );
+                                     }
+-
+-                                    hasAikarOversized[location] = isAikarOversized;
+-                                    compounds[location] = compound;
+-                                    rawLengths[location] = chunkDataLength + 4;
+-                                    sectorOffsets[location] = (int)i;
+-                                    int chunkSectorLength = (int)roundToSectors(rawLengths[location]);
+-                                    i += chunkSectorLength;
+-                                    i--;
+                                 }
++
++                                hasAikarOversized[location] = isAikarOversized;
++                                compounds[location] = compound;
++                                rawLengths[location] = chunkDataLength + 4;
++                                sectorOffsets[location] = (int)i;
++                                int chunkSectorLength = (int)roundToSectors(rawLengths[location]);
++                                i += chunkSectorLength;
++                                i--;
+                             }
+                         }
+@@ -424,5 +436,5 @@
+ 
+     public final WriteData moonrise$startWrite(CompoundTag data, ChunkPos pos) throws IOException {
+-        RegionFile.ChunkBuffer buffer = (RegionFile)this.new ChunkBuffer(pos);
++        RegionFile.ChunkBuffer buffer = new ChunkBuffer(pos);
+         buffer.moonrise$setWriteOnClose(false);
+         DataOutputStream out = new DataOutputStream(this.version.wrap(buffer));
+@@ -794,4 +806,6 @@
+         this.writeHeader();
+         commitOp.run();
++        // Use the committed sector count to reduce array growth on similar writes, capped at 32 KiB.
++        this.chunkBufferSizeHint = Math.max(DEFAULT_CHUNK_BUFFER_SIZE, Math.min(i2, 8) * SECTOR_BYTES);
+         if (sectorNumber != 0) {
+             this.usedSectors.free(sectorNumber, numSectors);
+@@ -954,5 +968,5 @@
+ 
+         public ChunkBuffer(final ChunkPos pos) {
+-            super(8096);
++            super(UlyxConfig.isOptimiseChunkWriting() ? RegionFile.this.chunkBufferSizeHint : DEFAULT_CHUNK_BUFFER_SIZE);
+             super.write(0);
+             super.write(0);

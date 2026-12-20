@@ -1,0 +1,50 @@
+--- a/net/minecraft/world/entity/animal/axolotl/Axolotl.java
++++ b/net/minecraft/world/entity/animal/axolotl/Axolotl.java
+@@ -94,14 +94,12 @@
+         MemoryModuleType.ATTACK_COOLING_DOWN,
+         MemoryModuleType.NEAREST_VISIBLE_ADULT,
+-        new MemoryModuleType[]{
+-            MemoryModuleType.HURT_BY_ENTITY,
+-            MemoryModuleType.PLAY_DEAD_TICKS,
+-            MemoryModuleType.NEAREST_ATTACKABLE,
+-            MemoryModuleType.TEMPTING_PLAYER,
+-            MemoryModuleType.TEMPTATION_COOLDOWN_TICKS,
+-            MemoryModuleType.IS_TEMPTED,
+-            MemoryModuleType.HAS_HUNTING_COOLDOWN,
+-            MemoryModuleType.IS_PANICKING
+-        }
++        MemoryModuleType.HURT_BY_ENTITY,
++        MemoryModuleType.PLAY_DEAD_TICKS,
++        MemoryModuleType.NEAREST_ATTACKABLE,
++        MemoryModuleType.TEMPTING_PLAYER,
++        MemoryModuleType.TEMPTATION_COOLDOWN_TICKS,
++        MemoryModuleType.IS_TEMPTED,
++        MemoryModuleType.HAS_HUNTING_COOLDOWN,
++        MemoryModuleType.IS_PANICKING
+     );
+     private static final EntityDataAccessor<Integer> DATA_VARIANT = SynchedEntityData.defineId(Axolotl.class, EntityDataSerializers.INT);
+@@ -120,4 +118,5 @@
+     public final BinaryAnimator movingAnimator = new BinaryAnimator(10, EasingType.IN_OUT_SINE);
+     private static final int REGEN_BUFF_BASE_DURATION = 100;
++    private int behaviorTick = 0;
+ 
+     public Axolotl(EntityType<? extends Axolotl> type, Level level) {
+@@ -316,5 +315,8 @@
+         ProfilerFiller profilerFiller = Profiler.get();
+         profilerFiller.push("axolotlBrain");
+-        this.getBrain().tick(level, this);
++        if (this.isBrainTickEnabled() && this.behaviorTick++ % Math.max(1, super.activatedPriority) == 0) {
++            this.getBrain().tick(level, this);
++        }
++
+         profilerFiller.pop();
+         profilerFiller.push("axolotlActivityUpdate");
+@@ -463,6 +465,7 @@
+     }
+ 
++    @SuppressWarnings("unchecked")
+     public Brain<Axolotl> getBrain() {
+-        return super.getBrain();
++        return (Brain<Axolotl>)super.getBrain();
+     }
+ 

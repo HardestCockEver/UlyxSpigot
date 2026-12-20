@@ -1,0 +1,17 @@
+--- a/net/minecraft/world/level/levelgen/structure/structures/MineshaftStructure.java
++++ b/net/minecraft/world/level/levelgen/structure/structures/MineshaftStructure.java
+@@ -26,4 +26,5 @@
+ import net.minecraft.world.level.levelgen.structure.pieces.StructurePiecesBuilder;
+ import net.minecraft.world.level.levelgen.structure.structures.MineshaftPieces.MineShaftRoom;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class MineshaftStructure extends Structure {
+@@ -64,5 +65,7 @@
+             return i1;
+         } else {
+-            return builder.moveBelowSeaLevel(seaLevel, chunkGenerator.getMinY(), worldgenRandom, 10);
++            return UlyxConfig.getBehaviorStructuresMineshaftMinYLevel() != -65
++                ? builder.moveBelowSeaLevel(seaLevel, UlyxConfig.getBehaviorStructuresMineshaftMinYLevel(), worldgenRandom, 10)
++                : builder.moveBelowSeaLevel(seaLevel, chunkGenerator.getMinY(), worldgenRandom, 10);
+         }
+     }

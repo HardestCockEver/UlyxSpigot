@@ -1,0 +1,19 @@
+--- a/net/minecraft/world/level/storage/LevelStorageSource.java
++++ b/net/minecraft/world/level/storage/LevelStorageSource.java
+@@ -79,4 +79,5 @@
+ import org.jspecify.annotations.Nullable;
+ import org.slf4j.Logger;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class LevelStorageSource {
+@@ -481,6 +482,8 @@
+ 
+         private void checkLock() {
+-            if (!this.lock.isValid()) {
+-                throw new IllegalStateException("Lock is no longer valid");
++            if (!UlyxConfig.isDeveloperDisableSessionLockFile()) {
++                if (!this.lock.isValid()) {
++                    throw new IllegalStateException("Lock is no longer valid");
++                }
+             }
+         }

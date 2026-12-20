@@ -1,0 +1,55 @@
+--- a/net/minecraft/world/entity/monster/hoglin/Hoglin.java
++++ b/net/minecraft/world/entity/monster/hoglin/Hoglin.java
+@@ -85,15 +85,14 @@
+         MemoryModuleType.ATTACK_COOLING_DOWN,
+         MemoryModuleType.NEAREST_VISIBLE_ADULT_PIGLIN,
+-        new MemoryModuleType[]{
+-            MemoryModuleType.AVOID_TARGET,
+-            MemoryModuleType.VISIBLE_ADULT_PIGLIN_COUNT,
+-            MemoryModuleType.VISIBLE_ADULT_HOGLIN_COUNT,
+-            MemoryModuleType.NEAREST_VISIBLE_ADULT_HOGLINS,
+-            MemoryModuleType.NEAREST_VISIBLE_ADULT,
+-            MemoryModuleType.NEAREST_REPELLENT,
+-            MemoryModuleType.PACIFIED,
+-            MemoryModuleType.IS_PANICKING
+-        }
++        MemoryModuleType.AVOID_TARGET,
++        MemoryModuleType.VISIBLE_ADULT_PIGLIN_COUNT,
++        MemoryModuleType.VISIBLE_ADULT_HOGLIN_COUNT,
++        MemoryModuleType.NEAREST_VISIBLE_ADULT_HOGLINS,
++        MemoryModuleType.NEAREST_VISIBLE_ADULT,
++        MemoryModuleType.NEAREST_REPELLENT,
++        MemoryModuleType.PACIFIED,
++        MemoryModuleType.IS_PANICKING
+     );
++    private int behaviorTick;
+ 
+     public Hoglin(EntityType<? extends Hoglin> type, Level level) {
+@@ -155,6 +154,7 @@
+     }
+ 
++    @SuppressWarnings("unchecked")
+     public Brain<Hoglin> getBrain() {
+-        return super.getBrain();
++        return (Brain<Hoglin>)super.getBrain();
+     }
+ 
+@@ -162,5 +162,8 @@
+         ProfilerFiller profilerFiller = Profiler.get();
+         profilerFiller.push("hoglinBrain");
+-        this.getBrain().tick(level, this);
++        if (this.isBrainTickEnabled() && this.behaviorTick++ % Math.max(1, super.activatedPriority) == 0) {
++            this.getBrain().tick(level, this);
++        }
++
+         profilerFiller.pop();
+         HoglinAi.updateActivity(this);
+@@ -256,5 +259,7 @@
+             EntityType.ZOGLIN,
+             ConversionParams.single(this, true, false),
+-            mob -> mob.addEffect(new MobEffectInstance(MobEffects.NAUSEA, 200, 0)),
++            mob -> {
++                mob.addEffect(new MobEffectInstance(MobEffects.NAUSEA, 200, 0));
++            },
+             TransformReason.PIGLIN_ZOMBIFIED,
+             SpawnReason.PIGLIN_ZOMBIFIED

@@ -1,0 +1,74 @@
+--- a/io/papermc/paper/configuration/PaperConfigurations.java
++++ b/io/papermc/paper/configuration/PaperConfigurations.java
+@@ -51,5 +51,4 @@
+ import java.io.File;
+ import java.io.IOException;
+-import java.lang.annotation.Annotation;
+ import java.lang.reflect.Type;
+ import java.nio.file.Files;
+@@ -57,4 +56,6 @@
+ import java.nio.file.StandardCopyOption;
+ import java.util.List;
++import java.util.Map;
++import java.util.concurrent.ConcurrentHashMap;
+ import java.util.function.Function;
+ import java.util.function.Supplier;
+@@ -89,4 +90,5 @@
+ import org.spongepowered.configurate.yaml.YamlConfigurationLoader;
+ import org.spongepowered.configurate.yaml.YamlConfigurationLoader.Builder;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class PaperConfigurations extends Configurations<GlobalConfiguration, WorldConfiguration> {
+@@ -122,4 +124,5 @@
+     );
+     private static final List<DefaultsAware> DEFAULT_AWARE_TRANSFORMATIONS = List.of(FeatureSeedsGeneration::apply);
++    private final Map<String, WorldConfiguration> ulyxWorldConfigCache = new ConcurrentHashMap<>();
+ 
+     public PaperConfigurations(Path globalFolder) {
+@@ -212,8 +215,8 @@
+                     .serializers(
+                         serializers -> serializers.register(
+-                                new TypeToken<Reference2IntMap<?>>() {}, new SomethingToPrimitive(Reference2IntOpenHashMap::new, int.class)
++                                new TypeToken<Reference2IntMap<?>>() {}, new SomethingToPrimitive<Reference2IntMap<?>>(Reference2IntOpenHashMap::new, int.class)
+                             )
+-                            .register(new TypeToken<Reference2LongMap<?>>() {}, new SomethingToPrimitive(Reference2LongOpenHashMap::new, long.class))
+-                            .register(new TypeToken<Reference2ObjectMap<?, ?>>() {}, new SomethingToSomething(Reference2ObjectOpenHashMap::new))
++                            .register(new TypeToken<Reference2LongMap<?>>() {}, new SomethingToPrimitive<Reference2LongMap<?>>(Reference2LongOpenHashMap::new, long.class))
++                            .register(new TypeToken<Reference2ObjectMap<?, ?>>() {}, new SomethingToSomething<Reference2ObjectMap<?, ?>>(Reference2ObjectOpenHashMap::new))
+                             .register(new TypeToken<Table<?, ?, ?>>() {}, new TableSerializer())
+                             .register(DespawnRange.class, DespawnRange.SERIALIZER)
+@@ -272,7 +275,18 @@
+ 
+         try {
+-            return (WorldConfiguration)super.createWorldConfig(contextMap);
+-        } catch (IOException var4) {
+-            throw new RuntimeException("Could not create world config for " + levelName, var4);
++            if (UlyxConfig.isPerformanceCacheWorldConfigurations()) {
++                WorldConfiguration cached = this.ulyxWorldConfigCache.get(levelName);
++                if (cached != null) {
++                    return cached;
++                } else {
++                    WorldConfiguration created = (WorldConfiguration)super.createWorldConfig(contextMap);
++                    this.ulyxWorldConfigCache.put(levelName, created);
++                    return created;
++                }
++            } else {
++                return (WorldConfiguration)super.createWorldConfig(contextMap);
++            }
++        } catch (IOException var5) {
++            throw new RuntimeException("Could not create world config for " + levelName, var5);
+         }
+     }
+@@ -284,4 +298,5 @@
+     public void reloadConfigs(MinecraftServer server) {
+         try {
++            this.ulyxWorldConfigCache.clear();
+             this.initializeGlobalConfiguration(server.registryAccess(), reloader(super.globalConfigClass, GlobalConfiguration.get()));
+             this.initializeWorldDefaultsConfiguration(server.registryAccess());
+@@ -295,5 +310,5 @@
+     }
+ 
+-    private static List<Definition<? extends Annotation, ?, ? extends io.papermc.paper.configuration.mapping.FieldProcessor.Factory<?, ?>>> defaultFieldProcessors() {
++    private static List<Definition<?, ?, ? extends io.papermc.paper.configuration.mapping.FieldProcessor.Factory<?, ?>>> defaultFieldProcessors() {
+         return List.of(MergeMap.DEFINITION);
+     }

@@ -1,0 +1,282 @@
+--- a/net/minecraft/world/level/pathfinder/PathFinder.java
++++ b/net/minecraft/world/level/pathfinder/PathFinder.java
+@@ -1,12 +1,10 @@
+ package net.minecraft.world.level.pathfinder;
+ 
+-import com.google.common.collect.Lists;
+-import com.google.common.collect.Sets;
+-import java.util.Comparator;
++import ca.spottedleaf.moonrise.common.util.TickThread;
++import java.util.ArrayList;
++import java.util.Collections;
+ import java.util.HashSet;
+ import java.util.List;
+ import java.util.Set;
+-import java.util.AbstractMap.SimpleEntry;
+-import java.util.Map.Entry;
+ import java.util.function.BooleanSupplier;
+ import net.minecraft.core.BlockPos;
+@@ -40,111 +38,102 @@
+ 
+     public @Nullable Path findPath(PathNavigationRegion region, Mob mob, Set<BlockPos> targets, float maxRange, int reachRange, float maxVisitedNodesMultiplier) {
++        if (targets.isEmpty()) {
++            return null;
++        }
++
++        // ticksBetweenGeneralPathCreation is unsupported here: even an identical request may
++        // follow a block or mob state change. Callers need a fresh, mutable path synchronously.
++        TickThread.ensureTickThread(mob, "Cannot run live-world pathfinding asynchronously");
+         this.openSet.clear();
+         this.nodeEvaluator.prepare(region, mob);
+-        Node start = this.nodeEvaluator.getStart();
+-        if (start == null) {
+-            return null;
+-        } else {
+-            List<Entry<Target, BlockPos>> map = Lists.newArrayList();
+-
+-            for (BlockPos pos : targets) {
+-                map.add(new SimpleEntry<>(this.nodeEvaluator.getTarget(pos.getX(), pos.getY(), pos.getZ()), pos));
++        try {
++            Node start = this.nodeEvaluator.getStart();
++            if (start == null) {
++                return null;
+             }
+ 
+-            Path path = this.findPath(start, map, maxRange, reachRange, maxVisitedNodesMultiplier);
++            // Preserve iteration order and distinct positions even when they map to the same target node.
++            BlockPos[] positions = targets.toArray(BlockPos[]::new);
++            Target[] goals = new Target[positions.length];
++            for (int i = 0; i < positions.length; i++) {
++                BlockPos pos = positions[i];
++                goals[i] = this.nodeEvaluator.getTarget(pos.getX(), pos.getY(), pos.getZ());
++            }
++
++            ProfilerFiller profiler = Profiler.get();
++            profiler.push("find_path");
++            try {
++                profiler.markForCharting(MetricCategory.PATH_FINDING);
++                return this.findPath(start, goals, positions, maxRange, reachRange, maxVisitedNodesMultiplier);
++            } finally {
++                profiler.pop();
++            }
++        } finally {
+             this.nodeEvaluator.done();
+-            return path;
+         }
+     }
+ 
+-    private @Nullable Path findPath(Node node, List<Entry<Target, BlockPos>> positions, float maxRange, int reachRange, float maxVisitedNodesMultiplier) {
+-        ProfilerFiller profilerFiller = Profiler.get();
+-        profilerFiller.push("find_path");
+-        profilerFiller.markForCharting(MetricCategory.PATH_FINDING);
+-        node.g = 0.0F;
+-        node.h = this.getBestH(node, positions);
+-        node.f = node.h;
+-        this.openSet.clear();
+-        this.openSet.insert(node);
+-        boolean asBoolean = this.captureDebug.getAsBoolean();
+-        Set<Node> set1 = (Set<Node>)(asBoolean ? new HashSet<>() : Set.of());
+-        int i = 0;
+-        List<Entry<Target, BlockPos>> entryList = Lists.newArrayListWithExpectedSize(positions.size());
+-        int i1 = (int)(this.maxVisitedNodes * maxVisitedNodesMultiplier);
++    private Path findPath(Node start, Target[] goals, BlockPos[] positions, float maxRange, int reachRange, float maxVisitedNodesMultiplier) {
++        start.g = 0.0F;
++        start.h = getBestH(start, goals);
++        start.f = start.h;
++        this.openSet.insert(start);
++        Set<Node> closed = this.captureDebug.getAsBoolean() ? new HashSet<>() : null;
++        int limit = (int)(this.maxVisitedNodes * maxVisitedNodesMultiplier);
++        boolean reached = false;
+ 
+-        while (!this.openSet.isEmpty()) {
+-            if (++i >= i1) {
++        for (int visited = 1; visited < limit && !this.openSet.isEmpty(); visited++) {
++            Node current = this.openSet.pop();
++            current.closed = true;
++            for (Target goal : goals) {
++                if (current.distanceManhattan(goal) <= reachRange) {
++                    goal.setReached();
++                    reached = true;
++                }
++            }
++            if (reached) {
+                 break;
+             }
+-
+-            Node node1 = this.openSet.pop();
+-            node1.closed = true;
+-            int positionIndex = 0;
+-
+-            for (int size = positions.size(); positionIndex < size; positionIndex++) {
+-                Entry<Target, BlockPos> entry = positions.get(positionIndex);
+-                Target target = entry.getKey();
+-                if (node1.distanceManhattan(target) <= reachRange) {
+-                    target.setReached();
+-                    entryList.add(entry);
+-                }
++            if (closed != null) {
++                closed.add(current);
++            }
++            if (current.distanceTo(start) >= maxRange) {
++                continue;
+             }
+ 
+-            if (!entryList.isEmpty()) {
+-                break;
+-            }
+-
+-            if (asBoolean) {
+-                set1.add(node1);
+-            }
+-
+-            if (!(node1.distanceTo(node) >= maxRange)) {
+-                positionIndex = this.nodeEvaluator.getNeighbors(this.neighbors, node1);
+-
+-                for (int i2 = 0; i2 < positionIndex; i2++) {
+-                    Node node2 = this.neighbors[i2];
+-                    float f = this.distance(node1, node2);
+-                    node2.walkedDistance = node1.walkedDistance + f;
+-                    float f1 = node1.g + f + node2.costMalus;
+-                    if (node2.walkedDistance < maxRange && (!node2.inOpenSet() || f1 < node2.g)) {
+-                        node2.cameFrom = node1;
+-                        node2.g = f1;
+-                        node2.h = this.getBestH(node2, positions) * 1.5F;
+-                        if (node2.inOpenSet()) {
+-                            this.openSet.changeCost(node2, node2.g + node2.h);
+-                        } else {
+-                            node2.f = node2.g + node2.h;
+-                            this.openSet.insert(node2);
+-                        }
+-                    }
++            int count = this.nodeEvaluator.getNeighbors(this.neighbors, current);
++            for (int i = 0; i < count; i++) {
++                Node neighbor = this.neighbors[i];
++                float distance = this.distance(current, neighbor);
++                neighbor.walkedDistance = current.walkedDistance + distance;
++                if (!(neighbor.walkedDistance < maxRange)) {
++                    continue;
++                }
++                float cost = current.g + distance + neighbor.costMalus;
++                boolean open = neighbor.inOpenSet();
++                if (open && !(cost < neighbor.g)) {
++                    continue;
++                }
++                neighbor.cameFrom = current;
++                neighbor.g = cost;
++                if (open) {
++                    // A cheaper route doesn't change the node's coordinates or its heuristic.
++                    this.openSet.changeCost(neighbor, cost + neighbor.h);
++                } else {
++                    neighbor.h = getBestH(neighbor, goals) * FUDGING;
++                    neighbor.f = cost + neighbor.h;
++                    this.openSet.insert(neighbor);
+                 }
+             }
+         }
+ 
+-        Path best = null;
+-        boolean entryListIsEmpty = entryList.isEmpty();
+-        Comparator<Path> comparator = entryListIsEmpty
+-            ? Comparator.comparingInt(Path::getNodeCount)
+-            : Comparator.<Path>comparingDouble(Path::getDistToTarget).thenComparingInt(Path::getNodeCount);
+-
+-        for (Entry<Target, BlockPos> entry : entryListIsEmpty ? positions : entryList) {
+-            Path path = this.reconstructPath(entry.getKey().getBestNode(), entry.getValue(), !entryListIsEmpty);
+-            if (best == null || comparator.compare(path, best) < 0) {
+-                best = path;
+-            }
++        int best = goals.length == 1 ? 0 : selectBest(goals, positions, reached);
++        Path path = reconstructPath(goals[best].getBestNode(), positions[best], reached);
++        if (closed != null) {
++            Set<Target> debugGoals = new HashSet<>();
++            Collections.addAll(debugGoals, goals);
++            path.setDebug(this.openSet.getHeap(), closed.toArray(Node[]::new), debugGoals);
+         }
+-
+-        profilerFiller.pop();
+-        if (asBoolean && best != null) {
+-            Set<Target> set = Sets.newHashSet();
+-
+-            for (Entry<Target, BlockPos> entryx : positions) {
+-                set.add(entryx.getKey());
+-            }
+-
+-            best.setDebug(this.openSet.getHeap(), set1.toArray(Node[]::new), set);
+-        }
+-
+-        return best;
++        return path;
+     }
+ 
+@@ -153,29 +142,51 @@
+     }
+ 
+-    private float getBestH(Node node, List<Entry<Target, BlockPos>> targets) {
+-        float f = Float.MAX_VALUE;
+-        int i = 0;
+-
+-        for (int targetsSize = targets.size(); i < targetsSize; i++) {
+-            Target target = targets.get(i).getKey();
+-            float f1 = node.distanceTo(target);
+-            target.updateBest(f1, node);
+-            f = Math.min(f1, f);
++    private static float getBestH(Node node, Target[] goals) {
++        float best = Float.MAX_VALUE;
++        for (Target goal : goals) {
++            float distance = node.distanceTo(goal);
++            goal.updateBest(distance, node);
++            best = Math.min(distance, best);
+         }
+-
+-        return f;
++        return best;
+     }
+ 
+-    private Path reconstructPath(Node node, BlockPos targetPos, boolean reachesTarget) {
+-        List<Node> list = Lists.newArrayList();
+-        Node node1 = node;
+-        list.add(0, node);
++    // Match Path's Manhattan distance then node count for reached goals, node count alone for
++    // partial paths. Keep the first exact tie and only allocate a Path for the winner.
++    private static int selectBest(Target[] goals, BlockPos[] positions, boolean reached) {
++        int best = -1;
++        float bestDistance = Float.POSITIVE_INFINITY;
++        int bestLength = Integer.MAX_VALUE;
++        for (int i = 0; i < goals.length; i++) {
++            Target goal = goals[i];
++            if (reached && !goal.isReached()) {
++                continue;
++            }
++            Node end = goal.getBestNode();
++            float distance = reached ? end.distanceManhattan(positions[i]) : 0.0F;
++            if (distance > bestDistance) {
++                continue;
++            }
++            int length = 0;
++            int cutoff = distance == bestDistance ? bestLength : Integer.MAX_VALUE;
++            for (Node node = end; node != null && length < cutoff; node = node.cameFrom) {
++                length++;
++            }
++            if (length < cutoff) {
++                best = i;
++                bestDistance = distance;
++                bestLength = length;
++            }
++        }
++        return best;
++    }
+ 
+-        while (node1.cameFrom != null) {
+-            node1 = node1.cameFrom;
+-            list.add(0, node1);
++    private static Path reconstructPath(Node end, BlockPos targetPos, boolean reachesTarget) {
++        List<Node> nodes = new ArrayList<>();
++        for (Node node = end; node != null; node = node.cameFrom) {
++            nodes.add(node);
+         }
+-
+-        return new Path(list, targetPos, reachesTarget);
++        Collections.reverse(nodes);
++        return new Path(nodes, targetPos, reachesTarget);
+     }
+ }

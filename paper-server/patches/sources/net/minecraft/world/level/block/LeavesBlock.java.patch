@@ -1,0 +1,15 @@
+--- a/net/minecraft/world/level/block/LeavesBlock.java
++++ b/net/minecraft/world/level/block/LeavesBlock.java
+@@ -30,4 +30,5 @@
+ import org.bukkit.craftbukkit.block.CraftBlock;
+ import org.bukkit.event.block.LeavesDecayEvent;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public abstract class LeavesBlock extends Block implements SimpleWaterloggedBlock {
+@@ -68,5 +69,5 @@
+ 
+     protected void randomTick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
+-        if (this.decaying(state)) {
++        if (!UlyxConfig.isBehaviorDisableLeafDecay() && this.decaying(state)) {
+             LeavesDecayEvent event = new LeavesDecayEvent(CraftBlock.at(level, pos));
+             level.getCraftServer().getPluginManager().callEvent(event);

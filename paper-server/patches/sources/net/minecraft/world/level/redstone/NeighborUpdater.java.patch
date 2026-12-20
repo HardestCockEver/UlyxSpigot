@@ -1,0 +1,76 @@
+--- a/net/minecraft/world/level/redstone/NeighborUpdater.java
++++ b/net/minecraft/world/level/redstone/NeighborUpdater.java
+@@ -18,4 +18,5 @@
+ import org.bukkit.event.block.BlockPhysicsEvent;
+ import org.jspecify.annotations.Nullable;
++import org.ulyxspigot.ulyxspigot.limiters.UlyxRedstoneLimiter;
+ 
+ public interface NeighborUpdater {
+@@ -53,35 +54,37 @@
+         Level level, BlockState state, BlockPos pos, Block neighborBlock, @Nullable Orientation orientation, boolean movedByPiston, BlockPos sourcePos
+     ) {
+-        try {
+-            BlockPhysicsEvent event = new BlockPhysicsEvent(CraftBlock.at(level, pos), CraftBlockData.fromData(state), CraftBlock.at(level, sourcePos));
+-            level.getCraftServer().getPluginManager().callEvent(event);
+-            if (event.isCancelled()) {
+-                return;
++        if (UlyxRedstoneLimiter.tryAcquireRedstone(level, state, neighborBlock)) {
++            try {
++                BlockPhysicsEvent event = new BlockPhysicsEvent(CraftBlock.at(level, pos), CraftBlockData.fromData(state), CraftBlock.at(level, sourcePos));
++                level.getCraftServer().getPluginManager().callEvent(event);
++                if (event.isCancelled()) {
++                    return;
++                }
++
++                state.handleNeighborChanged(level, pos, neighborBlock, orientation, movedByPiston);
++            } catch (StackOverflowError var10) {
++                Level.lastPhysicsProblem = pos.immutable();
++            } catch (Throwable var11) {
++                CrashReport crashReport = CrashReport.forThrowable(var11, "Exception while updating neighbours");
++                CrashReportCategory crashReportCategory = crashReport.addCategory("Block being updated");
++                crashReportCategory.setDetail(
++                    "Source block type",
++                    () -> {
++                        try {
++                            return String.format(
++                                Locale.ROOT,
++                                "ID #%s (%s // %s)",
++                                BuiltInRegistries.BLOCK.getKey(neighborBlock),
++                                neighborBlock.getDescriptionId(),
++                                neighborBlock.getClass().getCanonicalName()
++                            );
++                        } catch (Throwable var2x) {
++                            return "ID #" + BuiltInRegistries.BLOCK.getKey(neighborBlock);
++                        }
++                    }
++                );
++                CrashReportCategory.populateBlockDetails(crashReportCategory, level, pos, state);
++                throw new ReportedException(crashReport);
+             }
+-
+-            state.handleNeighborChanged(level, pos, neighborBlock, orientation, movedByPiston);
+-        } catch (StackOverflowError var10) {
+-            Level.lastPhysicsProblem = pos.immutable();
+-        } catch (Throwable var11) {
+-            CrashReport crashReport = CrashReport.forThrowable(var11, "Exception while updating neighbours");
+-            CrashReportCategory crashReportCategory = crashReport.addCategory("Block being updated");
+-            crashReportCategory.setDetail(
+-                "Source block type",
+-                () -> {
+-                    try {
+-                        return String.format(
+-                            Locale.ROOT,
+-                            "ID #%s (%s // %s)",
+-                            BuiltInRegistries.BLOCK.getKey(neighborBlock),
+-                            neighborBlock.getDescriptionId(),
+-                            neighborBlock.getClass().getCanonicalName()
+-                        );
+-                    } catch (Throwable var2x) {
+-                        return "ID #" + BuiltInRegistries.BLOCK.getKey(neighborBlock);
+-                    }
+-                }
+-            );
+-            CrashReportCategory.populateBlockDetails(crashReportCategory, level, pos, state);
+-            throw new ReportedException(crashReport);
+         }
+     }

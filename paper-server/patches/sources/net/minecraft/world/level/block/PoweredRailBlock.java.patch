@@ -1,0 +1,22 @@
+--- a/net/minecraft/world/level/block/PoweredRailBlock.java
++++ b/net/minecraft/world/level/block/PoweredRailBlock.java
+@@ -13,4 +13,6 @@
+ import net.minecraft.world.level.block.state.properties.RailShape;
+ import org.bukkit.craftbukkit.event.CraftEventFactory;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
++import org.ulyxspigot.ulyxspigot.rails.UlyxRailOptimizations;
+ 
+ public class PoweredRailBlock extends BaseRailBlock {
+@@ -127,6 +129,10 @@
+         boolean poweredValue = (Boolean)state.getValue(POWERED);
+         boolean flag = level.hasNeighborSignal(pos)
+-            || this.findPoweredRailSignal(level, pos, state, true, 0)
+-            || this.findPoweredRailSignal(level, pos, state, false, 0);
++            || !UlyxConfig.isPerformanceOptimiseRails() && this.findPoweredRailSignal(level, pos, state, true, 0)
++            || !UlyxConfig.isPerformanceOptimiseRails() && this.findPoweredRailSignal(level, pos, state, false, 0);
++        if (UlyxConfig.isPerformanceOptimiseRails()) {
++            flag = UlyxRailOptimizations.computePoweredState(this, level, pos, state);
++        }
++
+         if (flag != poweredValue) {
+             int power = flag ? 15 : 0;

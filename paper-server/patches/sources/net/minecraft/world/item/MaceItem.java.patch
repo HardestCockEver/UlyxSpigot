@@ -1,0 +1,111 @@
+--- a/net/minecraft/world/item/MaceItem.java
++++ b/net/minecraft/world/item/MaceItem.java
+@@ -28,4 +28,5 @@
+ import org.bukkit.event.Event.Result;
+ import org.jspecify.annotations.Nullable;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class MaceItem extends Item {
+@@ -68,4 +69,5 @@
+             }
+ 
++            boolean heavy = getSmashFallDistance(attacker) > SMASH_ATTACK_HEAVY_THRESHOLD;
+             if (target.onGround()) {
+                 if (attacker instanceof ServerPlayer serverPlayer) {
+@@ -73,5 +75,5 @@
+                 }
+ 
+-                SoundEvent soundEvent = attacker.fallDistance > 5.0 ? SoundEvents.MACE_SMASH_GROUND_HEAVY : SoundEvents.MACE_SMASH_GROUND;
++                SoundEvent soundEvent = heavy ? SoundEvents.MACE_SMASH_GROUND_HEAVY : SoundEvents.MACE_SMASH_GROUND;
+                 serverLevel.playSound(null, attacker.getX(), attacker.getY(), attacker.getZ(), soundEvent, attacker.getSoundSource(), 1.0F, 1.0F);
+             } else {
+@@ -81,5 +83,5 @@
+             }
+ 
+-            knockback(serverLevel, attacker, target);
++            knockback(serverLevel, attacker, target, heavy);
+         }
+     }
+@@ -100,34 +102,33 @@
+ 
+     public float getAttackDamageBonus(Entity target, float damageAmount, DamageSource damageSource) {
+-        if (damageSource.getDirectEntity() instanceof LivingEntity livingEntity) {
+-            if (!canSmashAttack(livingEntity)) {
+-                return 0.0F;
+-            } else {
+-                double d = 3.0;
+-                double d1 = 8.0;
+-                double d2 = livingEntity.fallDistance;
+-                double d3;
+-                if (d2 <= 3.0) {
+-                    d3 = 4.0 * d2;
+-                } else if (d2 <= 8.0) {
+-                    d3 = 12.0 + 2.0 * (d2 - 3.0);
+-                } else {
+-                    d3 = 22.0 + d2 - 8.0;
+-                }
+-
+-                return livingEntity.level() instanceof ServerLevel serverLevel
+-                    ? (float)(d3 + EnchantmentHelper.modifyFallBasedDamage(serverLevel, livingEntity.getWeaponItem(), target, damageSource, 0.0F) * d2)
+-                    : (float)d3;
+-            }
+-        } else {
++        if (!(damageSource.getDirectEntity() instanceof LivingEntity attacker)) {
+             return 0.0F;
+         }
++
++        double distance = getSmashFallDistance(attacker);
++        if (!canSmashAttack(attacker, distance)) {
++            return 0.0F;
++        }
++
++        double bonus;
++        if (distance <= 3.0) {
++            bonus = 4.0 * distance;
++        } else if (distance <= 8.0) {
++            bonus = 12.0 + 2.0 * (distance - 3.0);
++        } else {
++            bonus = 22.0 + distance - 8.0;
++        }
++
++        if (attacker.level() instanceof ServerLevel serverLevel) {
++            bonus += EnchantmentHelper.modifyFallBasedDamage(serverLevel, attacker.getWeaponItem(), target, damageSource, 0.0F) * distance;
++        }
++        return (float)bonus;
+     }
+ 
+-    private static void knockback(Level level, Entity attacker, Entity target) {
++    private static void knockback(Level level, Entity attacker, Entity target, boolean heavy) {
+         level.levelEvent(2013, target.getOnPos(), 750);
+         level.getEntitiesOfClass(LivingEntity.class, target.getBoundingBox().inflate(3.5), knockbackPredicate(attacker, target)).forEach(livingEntity -> {
+             Vec3 vec3 = livingEntity.position().subtract(target.position());
+-            double knockbackPower = getKnockbackPower(attacker, livingEntity, vec3);
++            double knockbackPower = getKnockbackPower(heavy, livingEntity, vec3);
+             Vec3 vec31 = vec3.normalize().scale(knockbackPower);
+             if (knockbackPower > 0.0) {
+@@ -158,10 +159,22 @@
+     }
+ 
+-    private static double getKnockbackPower(Entity attacker, LivingEntity entity, Vec3 offset) {
+-        return (3.5 - offset.length()) * 0.7F * (attacker.fallDistance > 5.0 ? 2 : 1) * (1.0 - entity.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE));
++    private static double getKnockbackPower(boolean heavy, LivingEntity entity, Vec3 offset) {
++        return (3.5 - offset.length()) * 0.7F * (heavy ? 2 : 1) * (1.0 - entity.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE));
++    }
++
++    private static double getSmashFallDistance(Entity attacker) {
++        if (UlyxConfig.isCombatMaceIgnoreFallDistance()) {
++            return 0.0;
++        }
++        double limit = UlyxConfig.getCombatMaceLimitFallDistance();
++        return limit >= 0.0 ? Math.min(attacker.fallDistance, limit) : attacker.fallDistance;
+     }
+ 
+     public static boolean canSmashAttack(LivingEntity entity) {
+-        return entity.fallDistance > 1.5 && !entity.isFallFlying();
++        return canSmashAttack(entity, getSmashFallDistance(entity));
++    }
++
++    private static boolean canSmashAttack(LivingEntity entity, double distance) {
++        return distance > SMASH_ATTACK_FALL_THRESHOLD && !entity.isFallFlying();
+     }
+ 

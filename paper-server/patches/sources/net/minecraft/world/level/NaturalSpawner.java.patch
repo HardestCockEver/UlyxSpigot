@@ -1,0 +1,23 @@
+--- a/net/minecraft/world/level/NaturalSpawner.java
++++ b/net/minecraft/world/level/NaturalSpawner.java
+@@ -14,4 +14,5 @@
+ import java.util.Optional;
+ import java.util.function.Consumer;
++import java.util.function.Supplier;
+ import java.util.stream.Stream;
+ import net.minecraft.SharedConstants;
+@@ -68,4 +69,5 @@
+ import org.jspecify.annotations.Nullable;
+ import org.slf4j.Logger;
++import org.ulyxspigot.ulyxspigot.async.UlyxAsyncMobSpawning;
+ 
+ public final class NaturalSpawner {
+@@ -129,4 +131,8 @@
+     static Biome getRoughBiome(BlockPos pos, ChunkAccess chunk) {
+         return (Biome)chunk.getNoiseBiome(QuartPos.fromBlock(pos.getX()), QuartPos.fromBlock(pos.getY()), QuartPos.fromBlock(pos.getZ())).value();
++    }
++
++    public static NaturalSpawner.SpawnState createState(ServerLevel level, Supplier<NaturalSpawner.SpawnState> syncComputer) {
++        return UlyxAsyncMobSpawning.createState(level, syncComputer);
+     }
+ 

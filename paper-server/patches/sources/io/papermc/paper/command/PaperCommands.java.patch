@@ -1,0 +1,11 @@
+--- a/io/papermc/paper/command/PaperCommands.java
++++ b/io/papermc/paper/command/PaperCommands.java
+@@ -23,4 +23,8 @@
+         COMMANDS.put("paper", new PaperCommand("paper"));
+         COMMANDS.put("mspt", new MSPTCommand("mspt"));
++        COMMANDS.put("ulyx", new UlyxCommand("ulyx"));
++        COMMANDS.put("threadslist", new ThreadsListCommand("threadslist"));
++        COMMANDS.put("thread", new ThreadCommand("thread"));
++        COMMANDS.put("tpsbar", new TpsBarCommand("tpsbar"));
+         COMMANDS.forEach((s, command) -> server.server.getCommandMap().register(s, "Paper", command));
+     }

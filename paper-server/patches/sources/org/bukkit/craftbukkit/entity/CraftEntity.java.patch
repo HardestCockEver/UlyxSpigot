@@ -1,0 +1,87 @@
+--- a/org/bukkit/craftbukkit/entity/CraftEntity.java
++++ b/org/bukkit/craftbukkit/entity/CraftEntity.java
+@@ -104,4 +104,5 @@
+ import org.slf4j.Logger;
+ import org.spigotmc.AsyncCatcher;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public abstract class CraftEntity implements org.bukkit.entity.Entity {
+@@ -109,5 +110,5 @@
+     private static PermissibleBase perm;
+     private static final CraftPersistentDataTypeRegistry DATA_TYPE_REGISTRY = new CraftPersistentDataTypeRegistry();
+-    static final PointersSupplier<org.bukkit.entity.Entity> POINTERS_SUPPLIER = (PointersSupplier<org.bukkit.entity.Entity>)PointersSupplier.builder()
++    static final PointersSupplier<org.bukkit.entity.Entity> POINTERS_SUPPLIER = PointersSupplier.<org.bukkit.entity.Entity>builder()
+         .resolving(Identity.DISPLAY_NAME, CommandSender::name)
+         .resolving(Identity.UUID, org.bukkit.entity.Entity::getUniqueId)
+@@ -300,26 +301,30 @@
+         Entity entity = this.getHandle();
+         if (entity.isAlive() && entity.valid) {
+-            Set<Relative> relativeFlags = EnumSet.noneOf(Relative.class);
+-
+-            for (TeleportFlag flag : flags) {
+-                if (flag instanceof io.papermc.paper.entity.TeleportFlag.Relative relativeFlag) {
+-                    relativeFlags.add(deltaRelativeToNMS(relativeFlag));
++            if (!UlyxConfig.isBehaviorAllowTeleportationWithPassengers() && !entity.getPassengers().isEmpty()) {
++                return false;
++            } else {
++                Set<Relative> relativeFlags = EnumSet.noneOf(Relative.class);
++
++                for (TeleportFlag flag : flags) {
++                    if (flag instanceof io.papermc.paper.entity.TeleportFlag.Relative relativeFlag) {
++                        relativeFlags.add(deltaRelativeToNMS(relativeFlag));
++                    }
+                 }
++
++                return this.entity
++                        .teleport(
++                            new TeleportTransition(
++                                ((CraftWorld)location.getWorld()).getHandle(),
++                                CraftLocation.toVec3(location),
++                                Vec3.ZERO,
++                                location.getYaw(),
++                                location.getPitch(),
++                                relativeFlags,
++                                TeleportTransition.DO_NOTHING,
++                                cause
++                            )
++                        )
++                    != null;
+             }
+-
+-            return this.entity
+-                    .teleport(
+-                        new TeleportTransition(
+-                            ((CraftWorld)location.getWorld()).getHandle(),
+-                            CraftLocation.toVec3(location),
+-                            Vec3.ZERO,
+-                            location.getYaw(),
+-                            location.getPitch(),
+-                            relativeFlags,
+-                            TeleportTransition.DO_NOTHING,
+-                            cause
+-                        )
+-                    )
+-                != null;
+         } else {
+             return false;
+@@ -337,5 +342,5 @@
+     }
+ 
+-    public static @Nullable Relative deltaRelativeToAPI(Relative nmsFlag) {
++    public static io.papermc.paper.entity.TeleportFlag.@Nullable Relative deltaRelativeToAPI(Relative nmsFlag) {
+         return switch (nmsFlag) {
+             case DELTA_X -> io.papermc.paper.entity.TeleportFlag.Relative.VELOCITY_X;
+@@ -538,5 +543,5 @@
+ 
+     public UUID getUniqueId() {
+-        return (R)this.entity.getUUID();
++        return this.entity.getUUID();
+     }
+ 
+@@ -702,5 +707,5 @@
+ 
+     public @NotNull Component name() {
+-        return (R)PaperAdventure.asAdventure(this.getHandle().getName());
++        return PaperAdventure.asAdventure(this.getHandle().getName());
+     }
+ 

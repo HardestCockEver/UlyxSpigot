@@ -1,0 +1,121 @@
+--- a/net/minecraft/world/level/Level.java
++++ b/net/minecraft/world/level/Level.java
+@@ -157,4 +157,6 @@
+ import org.jspecify.annotations.Nullable;
+ import org.spigotmc.SpigotWorldConfig;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
++import org.ulyxspigot.ulyxspigot.debug.UlyxDebug;
+ 
+ public abstract class Level implements LevelAccessor, AutoCloseable, ChunkSystemLevel, ChunkSystemEntityGetter {
+@@ -169,5 +171,5 @@
+     public static final int MAX_ENTITY_SPAWN_Y = 20000000;
+     public static final int MIN_ENTITY_SPAWN_Y = -20000000;
+-    public static final WeightedList<ExplosionParticleInfo> DEFAULT_EXPLOSION_BLOCK_PARTICLES = WeightedList.builder()
++    public static final WeightedList<ExplosionParticleInfo> DEFAULT_EXPLOSION_BLOCK_PARTICLES = WeightedList.<ExplosionParticleInfo>builder()
+         .add(new ExplosionParticleInfo(ParticleTypes.POOF, 0.5F, 1.0F))
+         .add(new ExplosionParticleInfo(ParticleTypes.SMOKE, 1.0F, 1.0F))
+@@ -1181,4 +1183,19 @@
+ 
+         boolean runsNormally = this.tickRateManager().runsNormally();
++        boolean ulyxDisableBlockEntityTicking = UlyxConfig.isPerformanceDisableBlockEntityTicking();
++        boolean ulyxDebugChunkTicking = UlyxDebug.chunkTickingEnabled();
++        if (ulyxDebugChunkTicking) {
++            UlyxDebug.chunkSummary(
++                this,
++                "block-entity-loop",
++                "runsNormally="
++                    + runsNormally
++                    + " disableBlockEntityTicking="
++                    + ulyxDisableBlockEntityTicking
++                    + " tickerCount="
++                    + this.blockEntityTickers.size()
++            );
++        }
++
+         int tickedEntities = 0;
+         ReferenceOpenHashSet<TickingBlockEntity> toRemove = new ReferenceOpenHashSet();
+@@ -1189,8 +1206,26 @@
+             if (tickingBlockEntity.isRemoved()) {
+                 toRemove.add(tickingBlockEntity);
+-            } else if (runsNormally && this.shouldTickBlocksAt(tickingBlockEntity.getPos())) {
+-                tickingBlockEntity.tick();
+-                if ((++tickedEntities & 7) == 0) {
+-                    this.moonrise$midTickTasks();
++                if (ulyxDebugChunkTicking) {
++                    UlyxDebug.blockEntity(this, tickingBlockEntity.getPos(), tickingBlockEntity.getType(), "removed-ticker", "");
++                }
++            } else if (runsNormally) {
++                BlockPos ulyxTickerPos = tickingBlockEntity.getPos();
++                boolean ulyxMovingPiston = this.getBlockState(ulyxTickerPos).is(Blocks.MOVING_PISTON);
++                boolean ulyxShouldTickBlockEntity = ulyxMovingPiston || !ulyxDisableBlockEntityTicking && this.shouldTickBlocksAt(ulyxTickerPos);
++                if (ulyxDebugChunkTicking && (ulyxMovingPiston || !ulyxShouldTickBlockEntity)) {
++                    UlyxDebug.blockEntity(
++                        this,
++                        ulyxTickerPos,
++                        tickingBlockEntity.getType(),
++                        ulyxMovingPiston ? "moving-piston-tick" : (ulyxDisableBlockEntityTicking ? "skipped-disabled" : "skipped-outside-block-ticking"),
++                        "state=" + this.getBlockState(ulyxTickerPos) + " shouldTick=" + ulyxShouldTickBlockEntity
++                    );
++                }
++
++                if (ulyxShouldTickBlockEntity) {
++                    tickingBlockEntity.tick();
++                    if ((++tickedEntities & 7) == 0) {
++                        this.moonrise$midTickTasks();
++                    }
+                 }
+             }
+@@ -1454,4 +1489,5 @@
+     }
+ 
++    @SuppressWarnings("unchecked")
+     public <T extends Entity> void getEntities(
+         EntityTypeTest<Entity, T> entityTypeTest, AABB boundingBox, Predicate<? super T> predicate, List<? super T> into, int maxCount
+@@ -1467,19 +1503,23 @@
+             }
+         } else if (entityTypeTest == null) {
++            List<Entity> entities = (List<Entity>)(List<?>)into;
++            Predicate<? super Entity> entityPredicate = (Predicate<? super Entity>)predicate;
+             if (maxCount != Integer.MAX_VALUE) {
+-                this.moonrise$getEntityLookup().getEntities((Entity)null, boundingBox, into, predicate, maxCount);
++                this.moonrise$getEntityLookup().getEntities((Entity)null, boundingBox, entities, entityPredicate, maxCount);
+                 PlatformHooks.get().addToGetEntities(this, entityTypeTest, boundingBox, predicate, into, maxCount);
+             } else {
+-                this.moonrise$getEntityLookup().getEntities((Entity)null, boundingBox, into, predicate);
++                this.moonrise$getEntityLookup().getEntities((Entity)null, boundingBox, entities, entityPredicate);
+                 PlatformHooks.get().addToGetEntities(this, entityTypeTest, boundingBox, predicate, into, maxCount);
+             }
+         } else {
+             Class<? extends Entity> base = entityTypeTest.getBaseClass();
+-            Predicate<? super T> modifiedPredicate;
++            // The predicate admits only entities that pass the type test before they enter the output list.
++            List<Entity> entities = (List<Entity>)(List<?>)into;
++            Predicate<Entity> modifiedPredicate;
+             if (predicate == null) {
+                 modifiedPredicate = obj -> entityTypeTest.tryCast(obj) != null;
+             } else {
+                 modifiedPredicate = obj -> {
+-                    T casted = (T)entityTypeTest.tryCast(obj);
++                    T casted = entityTypeTest.tryCast(obj);
+                     return casted == null ? false : predicate.test(casted);
+                 };
+@@ -1488,15 +1528,15 @@
+             if (base != null && base != Entity.class) {
+                 if (maxCount != Integer.MAX_VALUE) {
+-                    this.moonrise$getEntityLookup().getEntities(base, null, boundingBox, into, modifiedPredicate, maxCount);
++                    this.moonrise$getEntityLookup().getEntities(base, null, boundingBox, entities, modifiedPredicate, maxCount);
+                     PlatformHooks.get().addToGetEntities(this, entityTypeTest, boundingBox, predicate, into, maxCount);
+                 } else {
+-                    this.moonrise$getEntityLookup().getEntities(base, null, boundingBox, into, modifiedPredicate);
++                    this.moonrise$getEntityLookup().getEntities(base, null, boundingBox, entities, modifiedPredicate);
+                     PlatformHooks.get().addToGetEntities(this, entityTypeTest, boundingBox, predicate, into, maxCount);
+                 }
+             } else if (maxCount != Integer.MAX_VALUE) {
+-                this.moonrise$getEntityLookup().getEntities((Entity)null, boundingBox, into, modifiedPredicate, maxCount);
++                this.moonrise$getEntityLookup().getEntities((Entity)null, boundingBox, entities, modifiedPredicate, maxCount);
+                 PlatformHooks.get().addToGetEntities(this, entityTypeTest, boundingBox, predicate, into, maxCount);
+             } else {
+-                this.moonrise$getEntityLookup().getEntities((Entity)null, boundingBox, into, modifiedPredicate);
++                this.moonrise$getEntityLookup().getEntities((Entity)null, boundingBox, entities, modifiedPredicate);
+                 PlatformHooks.get().addToGetEntities(this, entityTypeTest, boundingBox, predicate, into, maxCount);
+             }

@@ -1,0 +1,146 @@
+--- a/net/minecraft/server/level/ServerChunkCache.java
++++ b/net/minecraft/server/level/ServerChunkCache.java
+@@ -9,4 +9,5 @@
+ import ca.spottedleaf.moonrise.common.util.TickThread;
+ import ca.spottedleaf.moonrise.common.util.WorldUtil;
++import ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO;
+ import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkHolderManager;
+ import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkTaskScheduler;
+@@ -69,4 +70,5 @@
+ import org.jspecify.annotations.Nullable;
+ import org.slf4j.Logger;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class ServerChunkCache extends ChunkSource implements ChunkSystemServerChunkCache {
+@@ -171,6 +173,7 @@
+         Objects.checkFromToIndex(0, size, raw.length);
+ 
++        boolean precipitation = world.ulyxPrecipitationDue();
+         for (int i = 0; i < size; i++) {
+-            world.tickChunk(raw[i], randomTickSpeed);
++            world.tickChunk(raw[i], randomTickSpeed, precipitation);
+             if ((i & 7) == 0) {
+                 this.level.getServer().moonrise$executeMidTickTasks();
+@@ -203,5 +206,22 @@
+         }
+ 
+-        this.dataStorage = new DimensionDataStorage(path, fixerUpper, level.registryAccess());
++        this.dataStorage = new DimensionDataStorage(path, fixerUpper, level.registryAccess()) {
++            // close() calls saveAndJoin() -> scheduleSave(). A clean schedule returns an already
++            // completed future even if the last dirty batch is still writing. Keep that batch
++            // reachable so shutdown drains it even after saving was disabled by a reload.
++            private CompletableFuture<?> pending = CompletableFuture.completedFuture(null);
++
++            @Override
++            public CompletableFuture<?> scheduleSave() {
++                if (!UlyxConfig.isBehaviorDisableWorldDataSaving()) {
++                    CompletableFuture<?> next = super.scheduleSave();
++                    // Dirty batches already chain to their predecessor inside DimensionDataStorage.
++                    if (!next.isDone() || next.isCompletedExceptionally()) {
++                        this.pending = next;
++                    }
++                }
++                return this.pending;
++            }
++        };
+         this.ticketStorage = (TicketStorage)this.dataStorage.computeIfAbsent(TicketStorage.TYPE);
+         this.chunkMap = new ChunkMap(
+@@ -374,5 +394,10 @@
+ 
+     public void save(boolean flush) {
+-        this.chunkMap.saveAllChunks(flush);
++        if (!UlyxConfig.isBehaviorDisableWorldDataSaving()) {
++            this.chunkMap.saveAllChunks(flush);
++        } else if (flush) {
++            this.dataStorage.saveAndJoin();
++            MoonriseRegionFileIO.flush(this.level);
++        }
+     }
+ 
+@@ -382,6 +407,11 @@
+ 
+     public void close(boolean save) throws IOException {
+-        this.dataStorage.close();
+-        this.level.moonrise$getChunkTaskScheduler().chunkHolderManager.close(save, true);
++        boolean saveChunks = save && !UlyxConfig.isBehaviorDisableWorldDataSaving();
++        try {
++            this.dataStorage.close();
++        } finally {
++            // close(false, true) still halts workers, flushes queued IO and closes region files.
++            this.level.moonrise$getChunkTaskScheduler().chunkHolderManager.close(saveChunks, true);
++        }
+     }
+ 
+@@ -412,12 +442,14 @@
+     private void tickChunks() {
+         long gameTime = this.level.getGameTime();
+-        long l = gameTime - this.lastInhabitedUpdate;
+-        this.lastInhabitedUpdate = gameTime;
+         if (!this.level.isDebug()) {
+             ProfilerFiller profilerFiller = Profiler.get();
+             profilerFiller.push("pollingChunks");
+-            if (this.level.tickRateManager().runsNormally()) {
++            // Throttle simulation only. Chunk loading, tracking and block broadcasts must keep running.
++            if (this.level.tickRateManager().runsNormally()
++                && ServerLevel.ulyxTickDue(this.level.ulyxTickCadence(gameTime), UlyxConfig.getPerformanceTickingWorldTicksBetweenChunkUpdate())) {
++                long elapsed = gameTime - this.lastInhabitedUpdate;
++                this.lastInhabitedUpdate = gameTime;
+                 profilerFiller.push("tickingChunks");
+-                this.tickChunks(profilerFiller, l);
++                this.tickChunks(profilerFiller, elapsed);
+                 profilerFiller.pop();
+             }
+@@ -445,29 +477,32 @@
+         profiler.push("naturalSpawnCount");
+         int naturalSpawnChunkCount = this.distanceManager.getNaturalSpawnChunkCount();
+-        NaturalSpawner.SpawnState spawnState;
+-        if ((this.spawnFriendlies || this.spawnEnemies) && this.level.paperConfig().entities.spawning.perPlayerMobSpawns) {
+-            for (ServerPlayer player : this.level.players) {
+-                for (int ii = 0; ii < ServerPlayer.MOBCATEGORY_TOTAL_ENUMS; ii++) {
+-                    player.mobCounts[ii] = 0;
+-                    int newBackoff = player.mobBackoffCounts[ii] - 1;
+-                    if (newBackoff < 0) {
+-                        newBackoff = 0;
++        NaturalSpawner.SpawnState spawnState = NaturalSpawner.createState(
++            this.level,
++            () -> {
++                if ((this.spawnFriendlies || this.spawnEnemies) && this.level.paperConfig().entities.spawning.perPlayerMobSpawns) {
++                    for (ServerPlayer player : this.level.players) {
++                        for (int ii = 0; ii < ServerPlayer.MOBCATEGORY_TOTAL_ENUMS; ii++) {
++                            player.mobCounts[ii] = 0;
++                            int newBackoff = player.mobBackoffCounts[ii] - 1;
++                            if (newBackoff < 0) {
++                                newBackoff = 0;
++                            }
++
++                            player.mobBackoffCounts[ii] = newBackoff;
++                        }
+                     }
+ 
+-                    player.mobBackoffCounts[ii] = newBackoff;
++                    return NaturalSpawner.createState(naturalSpawnChunkCount, this.level.getAllEntities(), this::getFullChunk, null, true);
++                } else {
++                    return NaturalSpawner.createState(
++                        naturalSpawnChunkCount,
++                        this.level.getAllEntities(),
++                        this::getFullChunk,
++                        !this.level.paperConfig().entities.spawning.perPlayerMobSpawns ? new LocalMobCapCalculator(this.chunkMap) : null,
++                        false
++                    );
+                 }
+             }
+-
+-            spawnState = NaturalSpawner.createState(naturalSpawnChunkCount, this.level.getAllEntities(), this::getFullChunk, null, true);
+-        } else {
+-            spawnState = NaturalSpawner.createState(
+-                naturalSpawnChunkCount,
+-                this.level.getAllEntities(),
+-                this::getFullChunk,
+-                !this.level.paperConfig().entities.spawning.perPlayerMobSpawns ? new LocalMobCapCalculator(this.chunkMap) : null,
+-                false
+-            );
+-        }
+-
++        );
+         this.lastSpawnState = spawnState;
+         boolean flag = (Boolean)this.level.getGameRules().get(GameRules.SPAWN_MOBS) && !this.level.players().isEmpty();

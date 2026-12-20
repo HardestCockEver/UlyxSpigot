@@ -1,0 +1,15 @@
+--- a/net/minecraft/world/entity/animal/dolphin/Dolphin.java
++++ b/net/minecraft/world/entity/animal/dolphin/Dolphin.java
+@@ -68,4 +68,5 @@
+ import org.bukkit.event.entity.EntityRemoveEvent.Cause;
+ import org.jspecify.annotations.Nullable;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class Dolphin extends AgeableWaterCreature {
+@@ -364,5 +365,5 @@
+ 
+         public boolean canUse() {
+-            return this.dolphin.gotFish() && this.dolphin.getAirSupply() >= 100;
++            return UlyxConfig.isBehaviorDisableDolphinTreasureGoal() ? false : this.dolphin.gotFish() && this.dolphin.getAirSupply() >= 100;
+         }
+ 

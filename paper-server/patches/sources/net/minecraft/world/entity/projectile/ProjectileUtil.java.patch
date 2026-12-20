@@ -1,0 +1,15 @@
+--- a/net/minecraft/world/entity/projectile/ProjectileUtil.java
++++ b/net/minecraft/world/entity/projectile/ProjectileUtil.java
+@@ -28,4 +28,5 @@
+ import net.minecraft.world.phys.HitResult.Type;
+ import org.jspecify.annotations.Nullable;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public final class ProjectileUtil {
+@@ -145,5 +146,5 @@
+ 
+     public static float computeMargin(Entity entity) {
+-        return Math.max(0.0F, Math.min(0.3F, (entity.tickCount - 2) / 20.0F));
++        return UlyxConfig.isBehaviorDisableProjectileMarginExpansion() ? 0.3F : Math.max(0.0F, Math.min(0.3F, (entity.tickCount - 2) / 20.0F));
+     }
+ 

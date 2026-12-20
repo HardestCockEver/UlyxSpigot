@@ -1,0 +1,128 @@
+--- a/io/papermc/paper/command/MSPTCommand.java
++++ b/io/papermc/paper/command/MSPTCommand.java
+@@ -38,65 +38,69 @@
+             return true;
+         } else {
+-            MinecraftServer server = MinecraftServer.getServer();
+-            List<Component> times = new ArrayList<>();
+-            times.addAll(eval(server.tickTimes5s));
+-            times.addAll(eval(server.tickTimes10s));
+-            times.addAll(eval(server.tickTimes1m));
+-            sender.sendMessage(
+-                ((Builder)((Builder)Component.text().content("Server tick times ").color(NamedTextColor.GOLD))
+-                        .append(
+-                            ((Builder)Component.text().color(NamedTextColor.YELLOW))
+-                                .append(
+-                                    new Component[]{
+-                                        Component.text("("),
+-                                        Component.text("avg", NamedTextColor.GRAY),
+-                                        Component.text("/"),
+-                                        Component.text("min", NamedTextColor.GRAY),
+-                                        Component.text("/"),
+-                                        Component.text("max", NamedTextColor.GRAY),
+-                                        Component.text(")")
+-                                    }
+-                                )
+-                        ))
++            sendMsptMessage(sender);
++            return true;
++        }
++    }
++
++    public static void sendMsptMessage(CommandSender sender) {
++        MinecraftServer server = MinecraftServer.getServer();
++        List<Component> times = new ArrayList<>();
++        times.addAll(eval(server.tickTimes5s));
++        times.addAll(eval(server.tickTimes10s));
++        times.addAll(eval(server.tickTimes1m));
++        sender.sendMessage(
++            ((Builder)((Builder)Component.text().content("Server tick times ").color(NamedTextColor.GOLD))
+                     .append(
+-                        new Component[]{
+-                            Component.text(" from last 5s"),
+-                            Component.text(",", NamedTextColor.GRAY),
+-                            Component.text(" 10s"),
+-                            Component.text(",", NamedTextColor.GRAY),
+-                            Component.text(" 1m"),
+-                            Component.text(":", NamedTextColor.YELLOW)
+-                        }
+-                    )
+-            );
+-            sender.sendMessage(
+-                ((Builder)Component.text().content("◴ ").color(NamedTextColor.GOLD))
+-                    .append(
+-                        ((Builder)Component.text().color(NamedTextColor.GRAY))
++                        ((Builder)Component.text().color(NamedTextColor.YELLOW))
+                             .append(
+                                 new Component[]{
+-                                    times.get(0),
+-                                    SLASH,
+-                                    times.get(1),
+-                                    SLASH,
+-                                    times.get(2),
+-                                    Component.text(", ", NamedTextColor.YELLOW),
+-                                    times.get(3),
+-                                    SLASH,
+-                                    times.get(4),
+-                                    SLASH,
+-                                    times.get(5),
+-                                    Component.text(", ", NamedTextColor.YELLOW),
+-                                    times.get(6),
+-                                    SLASH,
+-                                    times.get(7),
+-                                    SLASH,
+-                                    times.get(8)
++                                    Component.text("("),
++                                    Component.text("avg", NamedTextColor.GRAY),
++                                    Component.text("/"),
++                                    Component.text("min", NamedTextColor.GRAY),
++                                    Component.text("/"),
++                                    Component.text("max", NamedTextColor.GRAY),
++                                    Component.text(")")
+                                 }
+                             )
+-                    )
+-            );
+-            return true;
+-        }
++                    ))
++                .append(
++                    new Component[]{
++                        Component.text(" from last 5s"),
++                        Component.text(",", NamedTextColor.GRAY),
++                        Component.text(" 10s"),
++                        Component.text(",", NamedTextColor.GRAY),
++                        Component.text(" 1m"),
++                        Component.text(":", NamedTextColor.YELLOW)
++                    }
++                )
++        );
++        sender.sendMessage(
++            ((Builder)Component.text().content("◴ ").color(NamedTextColor.GOLD))
++                .append(
++                    ((Builder)Component.text().color(NamedTextColor.GRAY))
++                        .append(
++                            new Component[]{
++                                times.get(0),
++                                SLASH,
++                                times.get(1),
++                                SLASH,
++                                times.get(2),
++                                Component.text(", ", NamedTextColor.YELLOW),
++                                times.get(3),
++                                SLASH,
++                                times.get(4),
++                                SLASH,
++                                times.get(5),
++                                Component.text(", ", NamedTextColor.YELLOW),
++                                times.get(6),
++                                SLASH,
++                                times.get(7),
++                                SLASH,
++                                times.get(8)
++                            }
++                        )
++                )
++        );
+     }
+ 

@@ -1,0 +1,17 @@
+--- a/net/minecraft/world/level/dimension/end/EndDragonFight.java
++++ b/net/minecraft/world/level/dimension/end/EndDragonFight.java
+@@ -69,4 +69,5 @@
+ import org.jspecify.annotations.Nullable;
+ import org.slf4j.Logger;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class EndDragonFight {
+@@ -482,4 +483,8 @@
+         if (dragon.getUUID().equals(this.dragonUUID)) {
+             this.dragonEvent.setProgress(dragon.getHealth() / dragon.getMaxHealth());
++            if (UlyxConfig.isBehaviorDisableDragonFightTicking()) {
++                return;
++            }
++
+             this.ticksSinceDragonSeen = 0;
+             if (dragon.hasCustomName()) {

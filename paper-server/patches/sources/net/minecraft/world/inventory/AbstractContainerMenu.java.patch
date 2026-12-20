@@ -1,0 +1,24 @@
+--- a/net/minecraft/world/inventory/AbstractContainerMenu.java
++++ b/net/minecraft/world/inventory/AbstractContainerMenu.java
+@@ -54,4 +54,5 @@
+ import org.jspecify.annotations.Nullable;
+ import org.slf4j.Logger;
++import org.ulyxspigot.ulyxspigot.async.UlyxAsyncInventoryUpdates;
+ 
+ public abstract class AbstractContainerMenu {
+@@ -576,8 +577,12 @@
+                 slot.setChanged();
+                 if (player instanceof ServerPlayer serverPlayer && slot.getMaxStackSize() != 99) {
+-                    serverPlayer.connection.send(new ClientboundContainerSetSlotPacket(this.containerId, this.incrementStateId(), slot.index, slot.getItem()));
++                    UlyxAsyncInventoryUpdates.send(
++                        serverPlayer.connection, new ClientboundContainerSetSlotPacket(this.containerId, this.incrementStateId(), slot.index, slot.getItem())
++                    );
+                     if (this.getBukkitView().getType() == InventoryType.WORKBENCH || this.getBukkitView().getType() == InventoryType.CRAFTING) {
+-                        serverPlayer.connection
+-                            .send(new ClientboundContainerSetSlotPacket(this.containerId, this.incrementStateId(), 0, this.getSlot(0).getItem()));
++                        UlyxAsyncInventoryUpdates.send(
++                            serverPlayer.connection,
++                            new ClientboundContainerSetSlotPacket(this.containerId, this.incrementStateId(), 0, this.getSlot(0).getItem())
++                        );
+                     }
+                 }

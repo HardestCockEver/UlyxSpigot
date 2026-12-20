@@ -1,0 +1,54 @@
+--- a/net/minecraft/world/RandomizableContainer.java
++++ b/net/minecraft/world/RandomizableContainer.java
+@@ -24,4 +24,5 @@
+ import org.jetbrains.annotations.Contract;
+ import org.jspecify.annotations.Nullable;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public interface RandomizableContainer extends Container {
+@@ -90,25 +91,27 @@
+         BlockPos blockPos = this.getBlockPos();
+         ResourceKey<LootTable> lootTable = this.getLootTable();
+-        if (lootTable != null && level != null && level.getServer() != null) {
+-            if (this.lootableData() == null || this.lootableData().shouldReplenish(this, PaperLootableInventoryData.CONTAINER, player)) {
+-                LootTable lootTable1 = level.getServer().reloadableRegistries().getLootTable(lootTable);
+-                if (player instanceof ServerPlayer) {
+-                    CriteriaTriggers.GENERATE_LOOT.trigger((ServerPlayer)player, lootTable);
+-                }
++        if (!UlyxConfig.isPerformanceOnlyPlayersUnpackLootTable() || player instanceof ServerPlayer) {
++            if (lootTable != null && level != null && level.getServer() != null) {
++                if (this.lootableData() == null || this.lootableData().shouldReplenish(this, PaperLootableInventoryData.CONTAINER, player)) {
++                    LootTable lootTable1 = level.getServer().reloadableRegistries().getLootTable(lootTable);
++                    if (player instanceof ServerPlayer) {
++                        CriteriaTriggers.GENERATE_LOOT.trigger((ServerPlayer)player, lootTable);
++                    }
+ 
+-                if (forceClearLootTable
+-                    || this.lootableData() == null
+-                    || this.lootableData().shouldClearLootTable(this, PaperLootableInventoryData.CONTAINER, player)) {
++                    if (forceClearLootTable
++                        || this.lootableData() == null
++                        || this.lootableData().shouldClearLootTable(this, PaperLootableInventoryData.CONTAINER, player)) {
++                        this.setLootTable(null);
++                    }
++
++                    Builder builder = new Builder((ServerLevel)level).withParameter(LootContextParams.ORIGIN, Vec3.atCenterOf(blockPos));
++                    if (player != null) {
++                        builder.withLuck(player.getLuck()).withParameter(LootContextParams.THIS_ENTITY, player);
++                    }
++
++                    lootTable1.fill(this, builder.create(LootContextParamSets.CHEST), this.getLootTableSeed());
++                } else if (forceClearLootTable) {
+                     this.setLootTable(null);
+                 }
+-
+-                Builder builder = new Builder((ServerLevel)level).withParameter(LootContextParams.ORIGIN, Vec3.atCenterOf(blockPos));
+-                if (player != null) {
+-                    builder.withLuck(player.getLuck()).withParameter(LootContextParams.THIS_ENTITY, player);
+-                }
+-
+-                lootTable1.fill(this, builder.create(LootContextParamSets.CHEST), this.getLootTableSeed());
+-            } else if (forceClearLootTable) {
+-                this.setLootTable(null);
+             }
+         }

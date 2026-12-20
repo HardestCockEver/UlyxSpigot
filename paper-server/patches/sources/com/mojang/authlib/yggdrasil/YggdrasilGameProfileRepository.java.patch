@@ -1,0 +1,133 @@
+--- a/com/mojang/authlib/yggdrasil/YggdrasilGameProfileRepository.java
++++ b/com/mojang/authlib/yggdrasil/YggdrasilGameProfileRepository.java
+@@ -24,4 +24,5 @@
+ import org.slf4j.Logger;
+ import org.slf4j.LoggerFactory;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class YggdrasilGameProfileRepository implements GameProfileRepository {
+@@ -45,59 +46,75 @@
+         int page = 0;
+         boolean hasRequested = false;
+-
+-        for (List<String> request : Iterables.partition(criteria, 2)) {
+-            List<String> normalizedRequest = request.stream().map(YggdrasilGameProfileRepository::normalizeName).toList();
+-            int failCount = 0;
+-
+-            boolean failed;
+-            do {
+-                failed = false;
++        if (UlyxConfig.isFixesAlternativeProfileLookup()) {
++            for (String requestedName : criteria) {
++                this.findProfileByName(requestedName)
++                    .ifPresentOrElse(
++                        profile -> callback.onProfileLookupSucceeded(profile.name(), profile.id()),
++                        () -> callback.onProfileLookupFailed(requestedName, new ProfileNotFoundException("Server did not find the requested profile"))
++                    );
+ 
+                 try {
+-                    ProfileSearchResultsResponse response = (ProfileSearchResultsResponse)this.client
+-                        .post(this.searchPageUrl, normalizedRequest, ProfileSearchResultsResponse.class);
+-                    List<NameAndId> results = response != null ? response.profiles() : List.of();
+-                    failCount = 0;
+-                    LOGGER.debug("Page {} returned {} results, parsing", 0, results.size());
+-                    Set<String> received = new HashSet<>(results.size());
++                    Thread.sleep(100L);
++                } catch (InterruptedException var16) {
++                    Thread.currentThread().interrupt();
++                    return;
++                }
++            }
++        } else {
++            for (List<String> request : Iterables.partition(criteria, 2)) {
++                List<String> normalizedRequest = request.stream().map(YggdrasilGameProfileRepository::normalizeName).toList();
++                int failCount = 0;
+ 
+-                    for (NameAndId profile : results) {
+-                        LOGGER.debug("Successfully looked up profile {}", profile);
+-                        received.add(normalizeName(profile.name()));
+-                        callback.onProfileLookupSucceeded(profile.name(), profile.id());
+-                    }
++                boolean failed;
++                do {
++                    failed = false;
+ 
+-                    for (String name : request) {
+-                        if (!received.contains(normalizeName(name))) {
+-                            LOGGER.debug("Couldn't find profile {}", name);
+-                            callback.onProfileLookupFailed(name, new ProfileNotFoundException("Server did not find the requested profile"));
++                    try {
++                        ProfileSearchResultsResponse response = (ProfileSearchResultsResponse)this.client
++                            .post(this.searchPageUrl, normalizedRequest, ProfileSearchResultsResponse.class);
++                        List<NameAndId> results = response != null ? response.profiles() : List.of();
++                        failCount = 0;
++                        LOGGER.debug("Page {} returned {} results, parsing", 0, results.size());
++                        Set<String> received = new HashSet<>(results.size());
++
++                        for (NameAndId profile : results) {
++                            LOGGER.debug("Successfully looked up profile {}", profile);
++                            received.add(normalizeName(profile.name()));
++                            callback.onProfileLookupSucceeded(profile.name(), profile.id());
++                        }
++
++                        for (String name : request) {
++                            if (!received.contains(normalizeName(name))) {
++                                LOGGER.debug("Couldn't find profile {}", name);
++                                callback.onProfileLookupFailed(name, new ProfileNotFoundException("Server did not find the requested profile"));
++                            }
++                        }
++
++                        if (!hasRequested) {
++                            hasRequested = true;
++                        } else {
++                            try {
++                                Thread.sleep(100L);
++                            } catch (InterruptedException var18) {
++                            }
++                        }
++                    } catch (MinecraftClientException var19) {
++                        MinecraftClientException e = var19;
++                        if (++failCount == 3) {
++                            for (String namex : request) {
++                                LOGGER.debug("Couldn't find profile {} because of a server error", namex);
++                                callback.onProfileLookupFailed(namex, e.toAuthenticationException());
++                            }
++                        } else {
++                            try {
++                                Thread.sleep(750L);
++                            } catch (InterruptedException var17) {
++                            }
++
++                            failed = true;
+                         }
+                     }
+-
+-                    if (!hasRequested) {
+-                        hasRequested = true;
+-                    } else {
+-                        try {
+-                            Thread.sleep(100L);
+-                        } catch (InterruptedException var17) {
+-                        }
+-                    }
+-                } catch (MinecraftClientException var18) {
+-                    MinecraftClientException e = var18;
+-                    if (++failCount == 3) {
+-                        for (String namex : request) {
+-                            LOGGER.debug("Couldn't find profile {} because of a server error", namex);
+-                            callback.onProfileLookupFailed(namex, e.toAuthenticationException());
+-                        }
+-                    } else {
+-                        try {
+-                            Thread.sleep(750L);
+-                        } catch (InterruptedException var16) {
+-                        }
+-
+-                        failed = true;
+-                    }
+-                }
+-            } while (failed);
++                } while (failed);
++            }
+         }
+     }

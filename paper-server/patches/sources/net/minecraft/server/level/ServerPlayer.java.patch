@@ -1,0 +1,51 @@
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -277,4 +277,5 @@
+ import org.jspecify.annotations.Nullable;
+ import org.slf4j.Logger;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class ServerPlayer extends Player implements ChunkSystemServerPlayer {
+@@ -466,5 +467,5 @@
+     public String displayName;
+     public Component adventure$displayName;
+-    public @Nullable Component listName;
++    public net.minecraft.network.chat.@Nullable Component listName;
+     public int listOrder = 0;
+     public Location compassTarget;
+@@ -979,6 +980,12 @@
+     @Override
+     public void handleShoulderEntities() {
+-        this.playShoulderEntityAmbientSound(this.getShoulderEntityLeft());
+-        this.playShoulderEntityAmbientSound(this.getShoulderEntityRight());
++        if (!UlyxConfig.isSoundsDisableShoulderEntityAmbientSound()) {
++            this.playShoulderEntityAmbientSound(this.getShoulderEntityLeft());
++        }
++
++        if (!UlyxConfig.isSoundsDisableShoulderEntityAmbientSound()) {
++            this.playShoulderEntityAmbientSound(this.getShoulderEntityRight());
++        }
++
+         if ((super.fallDistance > 0.5 || this.isInWater() || this.getAbilities().flying || this.isSleeping() || super.isInPowderSnow)
+             && !this.level().paperConfig().entities.behavior.parrotsAreUnaffectedByPlayerMovement) {
+@@ -1189,5 +1196,5 @@
+                 for (net.minecraft.world.item.ItemStack item : this.getInventory().getContents()) {
+                     if (!item.isEmpty() && !EnchantmentHelper.has(item, EnchantmentEffectComponents.PREVENT_EQUIPMENT_DROP)) {
+-                        loot.add(new Entity.DefaultDrop(item, stack -> this.drop(stack, true, false, false, null)));
++                        loot.add(new Entity.DefaultDrop(item, stack -> this.drop(stack, !UlyxConfig.isBehaviorOldDeathItemDropBehavior(), false, false, null)));
+                     }
+                 }
+@@ -2352,5 +2359,5 @@
+     }
+ 
+-    public void sendChatMessage(OutgoingChatMessage message, boolean filtered, Bound boundChatType, @Nullable Component unsigned) {
++    public void sendChatMessage(OutgoingChatMessage message, boolean filtered, Bound boundChatType, net.minecraft.network.chat.@Nullable Component unsigned) {
+         if (this.acceptsChatMessages()) {
+             message.sendToPlayer(this, filtered, boundChatType, unsigned);
+@@ -2537,5 +2544,5 @@
+     }
+ 
+-    public @Nullable Component getTabListDisplayName() {
++    public net.minecraft.network.chat.@Nullable Component getTabListDisplayName() {
+         return this.listName;
+     }

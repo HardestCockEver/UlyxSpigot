@@ -1,0 +1,514 @@
+--- a/net/minecraft/world/level/BaseSpawner.java
++++ b/net/minecraft/world/level/BaseSpawner.java
+@@ -3,4 +3,6 @@
+ import com.destroystokyo.paper.event.entity.PreSpawnerSpawnEvent;
+ import com.mojang.logging.LogUtils;
++import java.util.ArrayList;
++import java.util.List;
+ import java.util.Optional;
+ import net.minecraft.core.BlockPos;
+@@ -9,4 +11,5 @@
+ import net.minecraft.nbt.CompoundTag;
+ import net.minecraft.server.level.ServerLevel;
++import net.minecraft.tags.FluidTags;
+ import net.minecraft.util.RandomSource;
+ import net.minecraft.util.ProblemReporter.ScopedCollector;
+@@ -34,4 +37,5 @@
+ import org.jspecify.annotations.Nullable;
+ import org.slf4j.Logger;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public abstract class BaseSpawner {
+@@ -89,239 +93,265 @@
+ 
+     public void serverTick(ServerLevel level, BlockPos pos) {
+-        if (this.spawnCount > 0 && this.maxNearbyEntities > 0) {
+-            if (this.spawnDelay <= 0 || --this.tickDelay <= 0) {
+-                this.tickDelay = level.paperConfig().tickRates.mobSpawner;
++        // This is the spawner's own tick, not a chunk scan. Keep Paper's tick rate and the game rule authoritative.
++        if (this.spawnDelay <= 0 || --this.tickDelay <= 0) {
++            this.tickDelay = level.paperConfig().tickRates.mobSpawner;
++            this.minSpawnDelay = UlyxConfig.getSpawnerMinSpawnDelay();
++            this.maxSpawnDelay = Math.max(this.minSpawnDelay, UlyxConfig.getSpawnerMaxSpawnDelay());
++            this.spawnCount = UlyxConfig.getSpawnerSpawnCount();
++            boolean checkNearby = !UlyxConfig.isSpawnerDisableMaxNearbyEntitiesCheck();
++            int nearbyLimit = UlyxConfig.getSpawnerMaxNearbyEntities();
++            this.requiredPlayerRange = UlyxConfig.getSpawnerRequiredPlayerRange();
++            this.spawnRange = UlyxConfig.getSpawnerSpawnRange();
++            if (this.spawnCount > 0 && (!checkNearby || nearbyLimit > 0)) {
+                 if (this.tickDelay != -1) {
+-                    if (this.isNearPlayer(level, pos) && level.isSpawnerBlockEnabled()) {
+-                        if (this.spawnDelay < -this.tickDelay) {
+-                            this.delay(level, pos);
+-                        }
+-
+-                        if (this.spawnDelay <= 0) {
+-                            boolean flag = false;
+-                            RandomSource random = level.getRandom();
+-                            SpawnData nextSpawnData = this.getOrCreateNextSpawnData(level, random, pos);
+-                            int i = 0;
+-
+-                            ScopedCollector scopedCollector;
+-                            label168: {
+-                                label167: {
+-                                    label166: {
+-                                        while (true) {
+-                                            label193: {
+-                                                label113:
+-                                                if (i < this.spawnCount) {
+-                                                    scopedCollector = new ScopedCollector(this::toString, LOGGER);
+-
+-                                                    label160: {
+-                                                        label159: {
+-                                                            label158: {
+-                                                                label157: {
+-                                                                    label156: {
+-                                                                        label155: {
+-                                                                            label154: {
+-                                                                                try {
+-                                                                                    ValueInput valueInput = TagValueInput.create(
+-                                                                                        scopedCollector,
+-                                                                                        level.registryAccess(),
+-                                                                                        nextSpawnData.getEntityToSpawn()
+-                                                                                    );
+-                                                                                    Optional<EntityType<?>> optional = EntityType.by(valueInput);
+-                                                                                    if (optional.isEmpty()) {
+-                                                                                        this.delay(level, pos);
+-                                                                                        break label168;
++                    if (level.isSpawnerBlockEnabled()) {
++                        if (UlyxConfig.isSpawnerDisableNearbyPlayersCheck() || this.isNearPlayer(level, pos)) {
++                            if (this.spawnDelay < -this.tickDelay) {
++                                this.delay(level, pos);
++                            }
++
++                            if (this.spawnDelay <= 0) {
++                                boolean checkObstruction = !UlyxConfig.isSpawnerDisableObstructionCheck();
++                                boolean checkLight = !UlyxConfig.isDisableSpawnerLightChecks();
++                                boolean flag = false;
++                                RandomSource random = level.getRandom();
++                                SpawnData nextSpawnData = this.getOrCreateNextSpawnData(level, random, pos);
++                                int i = 0;
++
++                                ScopedCollector scopedCollector;
++                                label195: {
++                                    label194: {
++                                        label193: {
++                                            while (true) {
++                                                label229: {
++                                                    label132:
++                                                    if (i < this.spawnCount) {
++                                                        scopedCollector = new ScopedCollector(this::toString, LOGGER);
++
++                                                        label187: {
++                                                            label186: {
++                                                                label185: {
++                                                                    label184: {
++                                                                        label183: {
++                                                                            label182: {
++                                                                                label181: {
++                                                                                    label180: {
++                                                                                        try {
++                                                                                            ValueInput valueInput = TagValueInput.create(
++                                                                                                scopedCollector,
++                                                                                                level.registryAccess(),
++                                                                                                nextSpawnData.getEntityToSpawn()
++                                                                                            );
++                                                                                            Optional<EntityType<?>> optional = EntityType.by(valueInput);
++                                                                                            if (optional.isEmpty()) {
++                                                                                                this.delay(level, pos);
++                                                                                                break label195;
++                                                                                            }
++
++                                                                                            Vec3 vec3 = valueInput.read("Pos", Vec3.CODEC)
++                                                                                                .orElseGet(
++                                                                                                    () -> new Vec3(
++                                                                                                        pos.getX()
++                                                                                                            + (random.nextDouble() - random.nextDouble())
++                                                                                                                * this.spawnRange
++                                                                                                            + 0.5,
++                                                                                                        pos.getY() + random.nextInt(3) - 1,
++                                                                                                        pos.getZ()
++                                                                                                            + (random.nextDouble() - random.nextDouble())
++                                                                                                                * this.spawnRange
++                                                                                                            + 0.5
++                                                                                                    )
++                                                                                                );
++                                                                                            if (!checkObstruction
++                                                                                                || level.noCollision(
++                                                                                                    optional.get().getSpawnAABB(vec3.x, vec3.y, vec3.z)
++                                                                                                )) {
++                                                                                                BlockPos blockPos = BlockPos.containing(vec3);
++                                                                                                if (nextSpawnData.getCustomSpawnRules().isPresent()) {
++                                                                                                    if (!optional.get().getCategory().isFriendly()
++                                                                                                        && level.getDifficulty() == Difficulty.PEACEFUL) {
++                                                                                                        break label187;
++                                                                                                    }
++
++                                                                                                    CustomSpawnRules customSpawnRules = (CustomSpawnRules)nextSpawnData.getCustomSpawnRules()
++                                                                                                        .get();
++                                                                                                    if (checkLight && !customSpawnRules.isValidPosition(blockPos, level)) {
++                                                                                                        break label186;
++                                                                                                    }
++                                                                                                } else if (!SpawnPlacements.checkSpawnRules(
++                                                                                                    optional.get(),
++                                                                                                    level,
++                                                                                                    checkLight ? EntitySpawnReason.SPAWNER : EntitySpawnReason.TRIAL_SPAWNER,
++                                                                                                    blockPos,
++                                                                                                    level.getRandom()
++                                                                                                )) {
++                                                                                                    break label185;
++                                                                                                }
++
++                                                                                                PreSpawnerSpawnEvent event = new PreSpawnerSpawnEvent(
++                                                                                                    CraftLocation.toBukkit(vec3, level),
++                                                                                                    CraftEntityType.minecraftToBukkit(optional.get()),
++                                                                                                    CraftLocation.toBukkit(pos, level)
++                                                                                                );
++                                                                                                if (!event.callEvent()) {
++                                                                                                    flag = true;
++                                                                                                    if (event.shouldAbortSpawn()) {
++                                                                                                        break label184;
++                                                                                                    }
++                                                                                                    break label183;
++                                                                                                }
++
++                                                                                                if (!UlyxConfig.isSpawnerDisableWaterPreventSpawnCheck()
++                                                                                                    && level.getBlockState(BlockPos.containing(vec3))
++                                                                                                        .getFluidState()
++                                                                                                        .is(FluidTags.WATER)) {
++                                                                                                    break label182;
++                                                                                                }
++
++                                                                                                Entity entity = EntityType.loadEntityRecursive(
++                                                                                                    valueInput,
++                                                                                                    level,
++                                                                                                    EntitySpawnReason.SPAWNER,
++                                                                                                    entity1 -> {
++                                                                                                        entity1.snapTo(
++                                                                                                            vec3.x,
++                                                                                                            vec3.y,
++                                                                                                            vec3.z,
++                                                                                                            entity1.getYRot(),
++                                                                                                            entity1.getXRot()
++                                                                                                        );
++                                                                                                        return entity1;
++                                                                                                    }
++                                                                                                );
++                                                                                                if (entity == null) {
++                                                                                                    this.delay(level, pos);
++                                                                                                    break label194;
++                                                                                                }
++
++                                                                                                if (checkNearby && this.hasReachedNearbyLimit(level, pos, entity, nearbyLimit)) {
++                                                                                                    this.delay(level, pos);
++                                                                                                    break label193;
++                                                                                                }
++
++                                                                                                entity.snapTo(
++                                                                                                    entity.getX(),
++                                                                                                    entity.getY(),
++                                                                                                    entity.getZ(),
++                                                                                                    random.nextFloat() * 360.0F,
++                                                                                                    0.0F
++                                                                                                );
++                                                                                                if (entity instanceof Mob mob) {
++                                                                                                    if (nextSpawnData.getCustomSpawnRules().isEmpty()
++                                                                                                            && !mob.checkSpawnRules(
++                                                                                                                level, EntitySpawnReason.SPAWNER
++                                                                                                            )
++                                                                                                        || (checkObstruction && !mob.checkSpawnObstruction(level))) {
++                                                                                                        break label181;
++                                                                                                    }
++
++                                                                                                    boolean flag1 = nextSpawnData.getEntityToSpawn().size()
++                                                                                                            == 1
++                                                                                                        && nextSpawnData.getEntityToSpawn()
++                                                                                                            .getString("id")
++                                                                                                            .isPresent();
++                                                                                                    if (flag1) {
++                                                                                                        ((Mob)entity)
++                                                                                                            .finalizeSpawn(
++                                                                                                                level,
++                                                                                                                level.getCurrentDifficultyAt(
++                                                                                                                    entity.blockPosition()
++                                                                                                                ),
++                                                                                                                EntitySpawnReason.SPAWNER,
++                                                                                                                null
++                                                                                                            );
++                                                                                                    }
++
++                                                                                                    nextSpawnData.getEquipment().ifPresent(mob::equip);
++                                                                                                    if (mob.level().spigotConfig.nerfSpawnerMobs) {
++                                                                                                        mob.aware = false;
++                                                                                                    }
++                                                                                                }
++
++                                                                                                entity.spawnedViaMobSpawner = true;
++                                                                                                entity.spawnReason = SpawnReason.SPAWNER;
++                                                                                                flag = true;
++                                                                                                if (CraftEventFactory.callSpawnerSpawnEvent(entity, pos)
++                                                                                                    .isCancelled()) {
++                                                                                                    break label180;
++                                                                                                }
++
++                                                                                                if (!level.tryAddFreshEntityWithPassengers(
++                                                                                                    entity, SpawnReason.SPAWNER
++                                                                                                )) {
++                                                                                                    this.delay(level, pos);
++                                                                                                    break;
++                                                                                                }
++
++                                                                                                level.levelEvent(2004, pos, 0);
++                                                                                                level.gameEvent(entity, GameEvent.ENTITY_PLACE, blockPos);
++                                                                                                if (entity instanceof Mob) {
++                                                                                                    ((Mob)entity).spawnAnim();
++                                                                                                }
++
++                                                                                                flag = true;
++                                                                                            }
++                                                                                        } catch (Throwable var18) {
++                                                                                            try {
++                                                                                                scopedCollector.close();
++                                                                                            } catch (Throwable var17) {
++                                                                                                var18.addSuppressed(var17);
++                                                                                            }
++
++                                                                                            throw var18;
++                                                                                        }
++
++                                                                                        scopedCollector.close();
++                                                                                        break label229;
+                                                                                     }
+ 
+-                                                                                    Vec3 vec3 = valueInput.read("Pos", Vec3.CODEC)
+-                                                                                        .orElseGet(
+-                                                                                            () -> new Vec3(
+-                                                                                                pos.getX()
+-                                                                                                    + (random.nextDouble() - random.nextDouble())
+-                                                                                                        * this.spawnRange
+-                                                                                                    + 0.5,
+-                                                                                                pos.getY() + random.nextInt(3) - 1,
+-                                                                                                pos.getZ()
+-                                                                                                    + (random.nextDouble() - random.nextDouble())
+-                                                                                                        * this.spawnRange
+-                                                                                                    + 0.5
+-                                                                                            )
+-                                                                                        );
+-                                                                                    if (level.noCollision(optional.get().getSpawnAABB(vec3.x, vec3.y, vec3.z))) {
+-                                                                                        BlockPos blockPos = BlockPos.containing(vec3);
+-                                                                                        if (nextSpawnData.getCustomSpawnRules().isPresent()) {
+-                                                                                            if (!optional.get().getCategory().isFriendly()
+-                                                                                                && level.getDifficulty() == Difficulty.PEACEFUL) {
+-                                                                                                break label160;
+-                                                                                            }
+-
+-                                                                                            CustomSpawnRules customSpawnRules = (CustomSpawnRules)nextSpawnData.getCustomSpawnRules()
+-                                                                                                .get();
+-                                                                                            if (!customSpawnRules.isValidPosition(blockPos, level)) {
+-                                                                                                break label159;
+-                                                                                            }
+-                                                                                        } else if (!SpawnPlacements.checkSpawnRules(
+-                                                                                            optional.get(),
+-                                                                                            level,
+-                                                                                            EntitySpawnReason.SPAWNER,
+-                                                                                            blockPos,
+-                                                                                            level.getRandom()
+-                                                                                        )) {
+-                                                                                            break label158;
+-                                                                                        }
+-
+-                                                                                        PreSpawnerSpawnEvent event = new PreSpawnerSpawnEvent(
+-                                                                                            CraftLocation.toBukkit(vec3, level),
+-                                                                                            CraftEntityType.minecraftToBukkit(optional.get()),
+-                                                                                            CraftLocation.toBukkit(pos, level)
+-                                                                                        );
+-                                                                                        if (!event.callEvent()) {
+-                                                                                            flag = true;
+-                                                                                            if (event.shouldAbortSpawn()) {
+-                                                                                                break label157;
+-                                                                                            }
+-                                                                                            break label156;
+-                                                                                        }
+-
+-                                                                                        Entity entity = EntityType.loadEntityRecursive(
+-                                                                                            valueInput,
+-                                                                                            level,
+-                                                                                            EntitySpawnReason.SPAWNER,
+-                                                                                            entity1 -> {
+-                                                                                                entity1.snapTo(
+-                                                                                                    vec3.x,
+-                                                                                                    vec3.y,
+-                                                                                                    vec3.z,
+-                                                                                                    entity1.getYRot(),
+-                                                                                                    entity1.getXRot()
+-                                                                                                );
+-                                                                                                return entity1;
+-                                                                                            }
+-                                                                                        );
+-                                                                                        if (entity == null) {
+-                                                                                            this.delay(level, pos);
+-                                                                                            break label167;
+-                                                                                        }
+-
+-                                                                                        int size = level.getEntities(
+-                                                                                                EntityTypeTest.forExactClass(entity.getClass()),
+-                                                                                                new AABB(
+-                                                                                                        pos.getX(),
+-                                                                                                        pos.getY(),
+-                                                                                                        pos.getZ(),
+-                                                                                                        pos.getX() + 1,
+-                                                                                                        pos.getY() + 1,
+-                                                                                                        pos.getZ() + 1
+-                                                                                                    )
+-                                                                                                    .inflate(this.spawnRange),
+-                                                                                                EntitySelector.NO_SPECTATORS
+-                                                                                            )
+-                                                                                            .size();
+-                                                                                        if (size >= this.maxNearbyEntities) {
+-                                                                                            this.delay(level, pos);
+-                                                                                            break label166;
+-                                                                                        }
+-
+-                                                                                        entity.snapTo(
+-                                                                                            entity.getX(),
+-                                                                                            entity.getY(),
+-                                                                                            entity.getZ(),
+-                                                                                            random.nextFloat() * 360.0F,
+-                                                                                            0.0F
+-                                                                                        );
+-                                                                                        if (entity instanceof Mob mob) {
+-                                                                                            if (nextSpawnData.getCustomSpawnRules().isEmpty()
+-                                                                                                    && !mob.checkSpawnRules(level, EntitySpawnReason.SPAWNER)
+-                                                                                                || !mob.checkSpawnObstruction(level)) {
+-                                                                                                break label155;
+-                                                                                            }
+-
+-                                                                                            boolean flag1 = nextSpawnData.getEntityToSpawn().size() == 1
+-                                                                                                && nextSpawnData.getEntityToSpawn().getString("id").isPresent();
+-                                                                                            if (flag1) {
+-                                                                                                ((Mob)entity)
+-                                                                                                    .finalizeSpawn(
+-                                                                                                        level,
+-                                                                                                        level.getCurrentDifficultyAt(entity.blockPosition()),
+-                                                                                                        EntitySpawnReason.SPAWNER,
+-                                                                                                        null
+-                                                                                                    );
+-                                                                                            }
+-
+-                                                                                            nextSpawnData.getEquipment().ifPresent(mob::equip);
+-                                                                                            if (mob.level().spigotConfig.nerfSpawnerMobs) {
+-                                                                                                mob.aware = false;
+-                                                                                            }
+-                                                                                        }
+-
+-                                                                                        entity.spawnedViaMobSpawner = true;
+-                                                                                        entity.spawnReason = SpawnReason.SPAWNER;
+-                                                                                        flag = true;
+-                                                                                        if (CraftEventFactory.callSpawnerSpawnEvent(entity, pos).isCancelled()) {
+-                                                                                            break label154;
+-                                                                                        }
+-
+-                                                                                        if (!level.tryAddFreshEntityWithPassengers(entity, SpawnReason.SPAWNER)
+-                                                                                            )
+-                                                                                         {
+-                                                                                            this.delay(level, pos);
+-                                                                                            break;
+-                                                                                        }
+-
+-                                                                                        level.levelEvent(2004, pos, 0);
+-                                                                                        level.gameEvent(entity, GameEvent.ENTITY_PLACE, blockPos);
+-                                                                                        if (entity instanceof Mob) {
+-                                                                                            ((Mob)entity).spawnAnim();
+-                                                                                        }
+-                                                                                    }
+-                                                                                } catch (Throwable var18) {
+-                                                                                    try {
+-                                                                                        scopedCollector.close();
+-                                                                                    } catch (Throwable var17) {
+-                                                                                        var18.addSuppressed(var17);
+-                                                                                    }
+-
+-                                                                                    throw var18;
++                                                                                    scopedCollector.close();
++                                                                                    break label229;
+                                                                                 }
+ 
+                                                                                 scopedCollector.close();
+-                                                                                break label193;
++                                                                                break label229;
+                                                                             }
+ 
+                                                                             scopedCollector.close();
+-                                                                            break label193;
++                                                                            break label229;
+                                                                         }
+ 
+                                                                         scopedCollector.close();
+-                                                                        break label193;
++                                                                        break label229;
+                                                                     }
+ 
+                                                                     scopedCollector.close();
+-                                                                    break label193;
++                                                                    break label132;
+                                                                 }
+ 
+                                                                 scopedCollector.close();
+-                                                                break label113;
++                                                                break label229;
+                                                             }
+ 
+                                                             scopedCollector.close();
+-                                                            break label193;
++                                                            break label229;
+                                                         }
+ 
+                                                         scopedCollector.close();
+-                                                        break label193;
++                                                        break label229;
+                                                     }
+ 
+-                                                    scopedCollector.close();
+-                                                    break label193;
++                                                    if (flag) {
++                                                        this.delay(level, pos);
++                                                    }
++
++                                                    return;
+                                                 }
+ 
+-                                                if (flag) {
+-                                                    this.delay(level, pos);
+-                                                }
+-
+-                                                return;
++                                                i++;
+                                             }
+ 
+-                                            i++;
++                                            scopedCollector.close();
++                                            return;
+                                         }
+ 
+@@ -338,13 +368,17 @@
+                             }
+ 
+-                            scopedCollector.close();
+-                            return;
++                            this.spawnDelay = this.spawnDelay - this.tickDelay;
+                         }
+-
+-                        this.spawnDelay = this.spawnDelay - this.tickDelay;
+                     }
+                 }
+             }
+         }
++    }
++
++    private boolean hasReachedNearbyLimit(ServerLevel level, BlockPos pos, Entity entity, int limit) {
++        List<Entity> nearby = new ArrayList<>();
++        level.getEntities(EntityTypeTest.forExactClass(entity.getClass()), new AABB(pos).inflate(this.spawnRange),
++            EntitySelector.NO_SPECTATORS, nearby, limit);
++        return nearby.size() >= limit;
+     }
+ 

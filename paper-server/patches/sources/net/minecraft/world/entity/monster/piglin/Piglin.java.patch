@@ -1,0 +1,27 @@
+--- a/net/minecraft/world/entity/monster/piglin/Piglin.java
++++ b/net/minecraft/world/entity/monster/piglin/Piglin.java
+@@ -139,4 +139,5 @@
+     public Set<Item> interestItems = new HashSet<>();
+     private static final Codec<Set<Item>> ITEM_SET_CODEC = BuiltInRegistries.ITEM.byNameCodec().listOf().xmap(HashSet::new, List::copyOf);
++    private int behaviorTick;
+ 
+     public Piglin(EntityType<? extends AbstractPiglin> type, Level level) {
+@@ -250,6 +251,7 @@
+     }
+ 
++    @SuppressWarnings("unchecked")
+     public Brain<Piglin> getBrain() {
+-        return super.getBrain();
++        return (Brain<Piglin>)super.getBrain();
+     }
+ 
+@@ -296,5 +298,8 @@
+         ProfilerFiller profilerFiller = Profiler.get();
+         profilerFiller.push("piglinBrain");
+-        this.getBrain().tick(level, this);
++        if (this.isBrainTickEnabled() && this.behaviorTick++ % Math.max(1, super.activatedPriority) == 0) {
++            this.getBrain().tick(level, this);
++        }
++
+         profilerFiller.pop();
+         PiglinAi.updateActivity(this);

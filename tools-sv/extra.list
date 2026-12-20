@@ -1,0 +1,4 @@
+net/minecraft/world/entity/ai/sensing/Sensing
+net/minecraft/world/level/chunk/ChunkGenerator
+net/minecraft/world/level/levelgen/feature/OreFeature
+net/minecraft/world/level/levelgen/feature/ScatteredOreFeature

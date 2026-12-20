@@ -1,0 +1,24 @@
+--- a/org/bukkit/craftbukkit/CraftOfflinePlayer.java
++++ b/org/bukkit/craftbukkit/CraftOfflinePlayer.java
+@@ -42,4 +42,5 @@
+ import org.bukkit.entity.Player;
+ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ @SerializableAs("Player")
+@@ -95,8 +96,12 @@
+     public void setOp(boolean value) {
+         if (value != this.isOp()) {
+-            if (value) {
+-                this.server.getHandle().op(this.nameAndId);
++            if (value && UlyxConfig.isFixesLockOpSystem()) {
++                Bukkit.getLogger().warning("[UlyxSpigot] Blocked setOp(true) for " + this.nameAndId.name() + " because fixes.lockOpSystem is enabled");
+             } else {
+-                this.server.getHandle().deop(this.nameAndId);
++                if (value) {
++                    this.server.getHandle().op(this.nameAndId);
++                } else {
++                    this.server.getHandle().deop(this.nameAndId);
++                }
+             }
+         }

@@ -1,0 +1,17 @@
+--- a/net/minecraft/world/level/block/DispenserBlock.java
++++ b/net/minecraft/world/level/block/DispenserBlock.java
+@@ -45,4 +45,5 @@
+ import org.jspecify.annotations.Nullable;
+ import org.slf4j.Logger;
++import org.ulyxspigot.ulyxspigot.limiters.UlyxRedstoneLimiter;
+ 
+ public class DispenserBlock extends BaseEntityBlock {
+@@ -89,4 +90,8 @@
+             LOGGER.warn("Ignoring dispensing attempt for Dispenser without matching block entity at {}", pos);
+         } else {
++            if (!UlyxRedstoneLimiter.tryAcquireDispenser(level)) {
++                return;
++            }
++
+             BlockSource blockSource = new BlockSource(level, pos, state, dispenserBlockEntity);
+             int randomSlot = dispenserBlockEntity.getRandomSlot(level.random);

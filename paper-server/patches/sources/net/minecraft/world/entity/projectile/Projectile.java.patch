@@ -1,0 +1,112 @@
+--- a/net/minecraft/world/entity/projectile/Projectile.java
++++ b/net/minecraft/world/entity/projectile/Projectile.java
+@@ -2,4 +2,5 @@
+ 
+ import com.google.common.base.MoreObjects;
++import gg.pufferfish.pufferfish.PufferfishConfig;
+ import it.unimi.dsi.fastutil.doubles.DoubleDoubleImmutablePair;
+ import java.util.function.Consumer;
+@@ -8,4 +9,5 @@
+ import net.minecraft.network.protocol.game.ClientGamePacketListener;
+ import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
++import net.minecraft.server.MinecraftServer;
+ import net.minecraft.server.level.ServerEntity;
+ import net.minecraft.server.level.ServerLevel;
+@@ -21,4 +23,5 @@
+ import net.minecraft.world.entity.TraceableEntity;
+ import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
++import net.minecraft.world.entity.projectile.hurtingprojectile.windcharge.AbstractWindCharge;
+ import net.minecraft.world.entity.projectile.throwableitemprojectile.ThrownEnderpearl;
+ import net.minecraft.world.item.Item;
+@@ -42,6 +45,8 @@
+ import org.bukkit.event.entity.ProjectileHitEvent;
+ import org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason;
++import org.bukkit.event.entity.EntityRemoveEvent.Cause;
+ import org.bukkit.projectiles.ProjectileSource;
+ import org.jspecify.annotations.Nullable;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public abstract class Projectile extends Entity implements TraceableEntity {
+@@ -54,7 +59,38 @@
+     private @Nullable Entity lastDeflectedBy;
+     protected boolean hitCancelled = false;
++    private static int loadedThisTick = 0;
++    private static int loadedTick;
++    private int loadedLifetime = 0;
+ 
+     protected Projectile(EntityType<? extends Projectile> type, Level level) {
+         super(type, level);
++    }
++
++    @Override
++    public void setPos(double x, double y, double z) {
++        int newX = Mth.floor(x) >> 4;
++        int newZ = Mth.floor(z) >> 4;
++        if (this.valid && this.level() instanceof ServerLevel level
++            && (this.chunkPosition().x != newX || this.chunkPosition().z != newZ) && !level.hasChunk(newX, newZ)) {
++            if (this.loadedLifetime >= PufferfishConfig.getMaxProjectileLoadsPerProjectile()) {
++                this.discard();
++                return;
++            }
++
++            int currentTick = MinecraftServer.currentTick;
++            if (loadedTick != currentTick) {
++                loadedTick = currentTick;
++                loadedThisTick = 0;
++            }
++            if (loadedThisTick >= PufferfishConfig.getMaxProjectileLoadsPerTick()) {
++                return;
++            }
++
++            // A deferred move consumes neither budget.
++            loadedThisTick++;
++            this.loadedLifetime++;
++        }
++
++        super.setPos(x, y, z);
+     }
+ 
+@@ -90,4 +126,7 @@
+     protected void addAdditionalSaveData(ValueOutput output) {
+         EntityReference.store(this.owner, output, "Owner");
++        if (this.loadedLifetime > 0) {
++            output.putInt("Ulyx.ProjectileChunkLoads", this.loadedLifetime);
++        }
+         if (this.leftOwner) {
+             output.putBoolean("LeftOwner", true);
+@@ -104,4 +143,5 @@
+     protected void readAdditionalSaveData(ValueInput input) {
+         this.setOwner(EntityReference.read(input, "Owner"));
++        this.loadedLifetime = Math.max(0, input.getIntOr("Ulyx.ProjectileChunkLoads", 0));
+         if (this instanceof ThrownEnderpearl
+             && this.level().paperConfig().fixes.disableUnloadedChunkEnderpearlExploit
+@@ -274,5 +314,13 @@
+         ProjectileHitEvent event = CraftEventFactory.callProjectileHitEvent(this, hitResult);
+         this.hitCancelled = event != null && event.isCancelled();
+-        return hitResult.getType() != Type.BLOCK && this.hitCancelled ? ProjectileDeflection.NONE : this.hitTargetOrDeflectSelf(hitResult);
++        if (hitResult.getType() != Type.BLOCK && this.hitCancelled) {
++            if (this instanceof AbstractWindCharge) {
++                this.discard(Cause.HIT);
++            }
++
++            return ProjectileDeflection.NONE;
++        } else {
++            return this.hitTargetOrDeflectSelf(hitResult);
++        }
+     }
+ 
+@@ -367,5 +415,13 @@
+             }
+ 
+-            return owner == null || this.leftOwner || !owner.isPassengerOfSameVehicle(target);
++            if (UlyxConfig.isCombatEnableBowBoosting()
++                && (this.getType() == EntityType.ARROW || this.getType() == EntityType.SPECTRAL_ARROW)
++                && owner == target) {
++                return true;
++            } else {
++                return UlyxConfig.isCombatOldCollisionsProjectile()
++                    ? owner == null || !owner.isPassengerOfSameVehicle(target)
++                    : owner == null || this.leftOwner || !owner.isPassengerOfSameVehicle(target);
++            }
+         }
+     }

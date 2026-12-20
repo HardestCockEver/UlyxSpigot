@@ -1,0 +1,44 @@
+--- a/net/minecraft/world/level/block/ObserverBlock.java
++++ b/net/minecraft/world/level/block/ObserverBlock.java
+@@ -20,4 +20,5 @@
+ import net.minecraft.world.level.redstone.Orientation;
+ import org.bukkit.craftbukkit.event.CraftEventFactory;
++import org.ulyxspigot.ulyxspigot.limiters.UlyxRedstoneLimiter;
+ 
+ public class ObserverBlock extends DirectionalBlock {
+@@ -49,20 +50,22 @@
+ 
+     protected void tick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
+-        if ((Boolean)state.getValue(POWERED)) {
+-            if (CraftEventFactory.callRedstoneChange(level, pos, 15, 0).getNewCurrent() != 0) {
+-                return;
++        if (UlyxRedstoneLimiter.tryAcquireObserver(level)) {
++            if ((Boolean)state.getValue(POWERED)) {
++                if (CraftEventFactory.callRedstoneChange(level, pos, 15, 0).getNewCurrent() != 0) {
++                    return;
++                }
++
++                level.setBlock(pos, (BlockState)state.setValue(POWERED, false), 2);
++            } else {
++                if (CraftEventFactory.callRedstoneChange(level, pos, 0, 15).getNewCurrent() != 15) {
++                    return;
++                }
++
++                level.setBlock(pos, (BlockState)state.setValue(POWERED, true), 2);
++                level.scheduleTick(pos, this, 2);
+             }
+ 
+-            level.setBlock(pos, (BlockState)state.setValue(POWERED, false), 2);
+-        } else {
+-            if (CraftEventFactory.callRedstoneChange(level, pos, 0, 15).getNewCurrent() != 15) {
+-                return;
+-            }
+-
+-            level.setBlock(pos, (BlockState)state.setValue(POWERED, true), 2);
+-            level.scheduleTick(pos, this, 2);
++            this.updateNeighborsInFront(level, pos, state);
+         }
+-
+-        this.updateNeighborsInFront(level, pos, state);
+     }
+ 

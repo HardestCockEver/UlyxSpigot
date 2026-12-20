@@ -1,0 +1,36 @@
+--- a/net/minecraft/server/network/EventLoopGroupHolder.java
++++ b/net/minecraft/server/network/EventLoopGroupHolder.java
+@@ -26,6 +26,8 @@
+ import io.papermc.paper.annotation.DoNotUse;
+ import java.net.SocketAddress;
++import java.util.Locale;
+ import java.util.concurrent.ThreadFactory;
+ import org.jspecify.annotations.Nullable;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public abstract class EventLoopGroupHolder {
+@@ -84,4 +86,24 @@
+ 
+     public static EventLoopGroupHolder remote(SocketAddress address, boolean tryNativeTransport) {
++        String configuredTransport = UlyxConfig.getExperimentalNettyTransportType();
++        if (configuredTransport != null) {
++            configuredTransport = configuredTransport.trim().toUpperCase(Locale.ROOT);
++            if (configuredTransport.equals("NIO")) {
++                return NIO;
++            }
++
++            if (configuredTransport.equals("KQUEUE") && KQueue.isAvailable()) {
++                return KQUEUE;
++            }
++
++            if ((configuredTransport.equals("EPOLL") || configuredTransport.equals("IO_URING")) && Epoll.isAvailable()) {
++                if (address instanceof DomainSocketAddress) {
++                    return EPOLL_UNIX_DOMAIN;
++                }
++
++                return EPOLL;
++            }
++        }
++
+         if (tryNativeTransport) {
+             if (KQueue.isAvailable()) {

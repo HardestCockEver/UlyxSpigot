@@ -1,0 +1,17 @@
+--- a/net/minecraft/world/level/block/CactusBlock.java
++++ b/net/minecraft/world/level/block/CactusBlock.java
+@@ -27,4 +27,5 @@
+ import org.bukkit.craftbukkit.block.CraftBlock;
+ import org.bukkit.craftbukkit.event.CraftEventFactory;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class CactusBlock extends Block {
+@@ -71,5 +72,7 @@
+                     CraftEventFactory.handleBlockGrowEvent(level, blockPos, Blocks.CACTUS_FLOWER.defaultBlockState(), 3);
+                 }
+-            } else if (ageValue == 15 && i < level.paperConfig().maxGrowthHeight.cactus) {
++            } else if (ageValue == 15
++                && i < level.paperConfig().maxGrowthHeight.cactus
++                && (!UlyxConfig.isPerformanceCheckIfCactusCanSurviveBeforeGrowth() || this.canSurvive(this.defaultBlockState(), level, blockPos))) {
+                 if (!CraftEventFactory.handleBlockGrowEvent(level, blockPos, this.defaultBlockState(), 3)) {
+                     return;

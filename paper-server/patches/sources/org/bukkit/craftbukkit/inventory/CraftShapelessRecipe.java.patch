@@ -1,0 +1,9 @@
+--- a/org/bukkit/craftbukkit/inventory/CraftShapelessRecipe.java
++++ b/org/bukkit/craftbukkit/inventory/CraftShapelessRecipe.java
+@@ -53,5 +53,5 @@
+                     CraftRecipe.toMinecraft(this.getKey()),
+                     new net.minecraft.world.item.crafting.ShapelessRecipe(
+-                        this.getGroup(), CraftRecipe.getCategory(this.getCategory()), CraftItemStack.asNMSCopy(this.getResult()), data
++                        this.getGroup(), CraftRecipe.getCategory(this.getCategory()), CraftItemStack.asNMSCopy(this.getResult()), data, true
+                     )
+                 )

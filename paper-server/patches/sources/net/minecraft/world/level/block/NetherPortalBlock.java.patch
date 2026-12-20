@@ -1,0 +1,15 @@
+--- a/net/minecraft/world/level/block/NetherPortalBlock.java
++++ b/net/minecraft/world/level/block/NetherPortalBlock.java
+@@ -62,4 +62,5 @@
+ import org.jspecify.annotations.Nullable;
+ import org.slf4j.Logger;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class NetherPortalBlock extends Block implements Portal {
+@@ -130,5 +131,5 @@
+     protected void entityInside(BlockState state, Level level, BlockPos pos, Entity entity, InsideBlockEffectApplier effectApplier, boolean pastEdges) {
+         if (new EntityInsideBlockEvent(entity.getBukkitEntity(), CraftBlock.at(level, pos)).callEvent()) {
+-            if (entity.canUsePortal(false)) {
++            if (!UlyxConfig.isBehaviorDisablePortalHandling() && entity.canUsePortal(false)) {
+                 EntityPortalEnterEvent event = new EntityPortalEnterEvent(entity.getBukkitEntity(), CraftLocation.toBukkit(pos, level), PortalType.NETHER);
+                 level.getCraftServer().getPluginManager().callEvent(event);

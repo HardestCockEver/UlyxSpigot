@@ -1,0 +1,47 @@
+--- a/net/minecraft/world/entity/monster/warden/Warden.java
++++ b/net/minecraft/world/entity/monster/warden/Warden.java
+@@ -78,4 +78,5 @@
+ import org.jetbrains.annotations.Contract;
+ import org.jspecify.annotations.Nullable;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class Warden extends Monster implements VibrationSystem {
+@@ -117,4 +118,5 @@
+     private Data vibrationData;
+     AngerManagement angerManagement = new AngerManagement(this::canTargetEntity, Collections.emptyList());
++    private int behaviorTick = 0;
+ 
+     public Warden(EntityType<? extends Monster> type, Level level) {
+@@ -269,5 +271,8 @@
+         ProfilerFiller profilerFiller = Profiler.get();
+         profilerFiller.push("wardenBrain");
+-        this.getBrain().tick(level, this);
++        if (this.isBrainTickEnabled() && this.behaviorTick++ % Math.max(1, super.activatedPriority) == 0) {
++            this.getBrain().tick(level, this);
++        }
++
+         profilerFiller.pop();
+         super.customServerAiStep(level);
+@@ -353,6 +358,7 @@
+     }
+ 
++    @SuppressWarnings("unchecked")
+     public Brain<Warden> getBrain() {
+-        return super.getBrain();
++        return (Brain<Warden>)super.getBrain();
+     }
+ 
+@@ -419,5 +425,5 @@
+     @VisibleForTesting
+     public void increaseAngerAt(@Nullable Entity entity, int offset, boolean playListeningSound) {
+-        if (!this.isNoAi() && this.canTargetEntity(entity)) {
++        if (!this.isNoAi() && (!UlyxConfig.isBehaviorDisableWardenSpawnTracking() || !(entity instanceof Player)) && this.canTargetEntity(entity)) {
+             int activeAnger = this.angerManagement.getActiveAnger(entity);
+             WardenAngerChangeEvent event = new WardenAngerChangeEvent(
+@@ -569,5 +575,5 @@
+         ) {
+             if (!Warden.this.isDeadOrDying()) {
+-                Warden.access$000(Warden.this).setMemoryWithExpiry(MemoryModuleType.VIBRATION_COOLDOWN, Unit.INSTANCE, 40L);
++                Warden.this.brain.setMemoryWithExpiry(MemoryModuleType.VIBRATION_COOLDOWN, Unit.INSTANCE, 40L);
+                 level.broadcastEntityEvent(Warden.this, (byte)61);
+                 Warden.this.playSound(SoundEvents.WARDEN_TENDRIL_CLICKS, 5.0F, Warden.this.getVoicePitch());
