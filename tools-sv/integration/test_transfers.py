@@ -78,6 +78,10 @@ def main(eula):
             perf['hoppers']['idle-backoff']['enabled'] = enabled
             perf['player-autosave-budget']['enabled'] = enabled
             perf['dirty-inventory-tracking'] = enabled
+            perf['adaptive-entity-tracking'] = enabled
+            perf['adaptive-mob-ai'] = enabled
+            perf['chunk-send-budget']['enabled'] = enabled
+            perf['redundant-metadata-suppression'] = enabled
             (folder / 'ulyxspigot').mkdir()
             (folder / 'ulyxspigot/ulyxspigot.yml').write_text(yaml.safe_dump(config, sort_keys=False))
             probe(folder, False)

@@ -21,6 +21,7 @@ net/minecraft/server/MinecraftServer
 net/minecraft/server/commands/DebugCommand
 net/minecraft/server/dedicated/DedicatedServer
 net/minecraft/server/level/ChunkMap
+net/minecraft/server/level/ServerEntity
 net/minecraft/server/level/ServerChunkCache
 net/minecraft/server/level/ServerLevel
 net/minecraft/server/level/ServerPlayer

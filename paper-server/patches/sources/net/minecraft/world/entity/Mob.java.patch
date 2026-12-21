@@ -21,6 +21,13 @@
 +        if (!UlyxConfig.isBehaviorDisableEntityAI() && this.aware) {
              ProfilerFiller profilerFiller = Profiler.get();
              profilerFiller.push("sensing");
+@@ -823,5 +816,5 @@
+             profilerFiller.pop();
+             int i = super.tickCount + this.getId();
+-            if (i % 2 != 0 && super.tickCount > 1) {
++            if (i % 2 != 0 && super.tickCount > 1 || org.ulyxspigot.ulyxspigot.AdaptiveWork.deferGoalSearch(this, i)) {
+                 profilerFiller.push("targetSelector");
+                 this.targetSelector.tickRunningGoals(false);
 @@ -854,5 +847,18 @@
              profilerFiller.pop();
              profilerFiller.pop();

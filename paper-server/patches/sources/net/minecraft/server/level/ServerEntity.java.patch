@@ -1,0 +1,11 @@
+--- a/net/minecraft/server/level/ServerEntity.java
++++ b/net/minecraft/server/level/ServerEntity.java
+@@ -149,5 +149,7 @@
+         }
+ 
+-        if (this.forceStateResync || this.tickCount % this.updateInterval == 0 || this.entity.needsSync || this.entity.getEntityData().isDirty()) {
++        if (this.forceStateResync || this.entity.needsSync || this.entity.getEntityData().isDirty()
++            || this.tickCount % this.updateInterval == 0 && (this.entity.hurtMarked || this.wasRiding
++                || org.ulyxspigot.ulyxspigot.AdaptiveWork.trackingDue(this.entity, this.trackedPlayers, this.tickCount, this.updateInterval))) {
+             byte b = Mth.packDegrees(this.entity.getYRot());
+             byte b1 = Mth.packDegrees(this.entity.getXRot());

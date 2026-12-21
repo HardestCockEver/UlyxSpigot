@@ -154,6 +154,10 @@ public final class UlyxConfig {
    private static volatile boolean efficientTickLimiter, hopperOptimization, virtualBukkit, virtualChat, optimiseChunkWriting;
    private static volatile int fullTargetCooldown = -1, itemStuckInterval = 1;
    private static volatile int idleHopperMaxTicks;
+   public static volatile boolean adaptiveTracking;
+   public static volatile boolean adaptiveMobAI;
+   public static volatile boolean suppressMetadata;
+   public static volatile long chunkSendBudgetNanos;
    private static volatile boolean dirtyInventoryTracking;
    private static volatile long playerSaveBudgetNanos;
 
@@ -543,6 +547,11 @@ public final class UlyxConfig {
       virtualChat = getBoolean("performance.virtual-threads.chat-scheduler", false);
       optimiseChunkWriting = getBoolean("performance.optimiseChunkWriting", true);
       hopperOptimization = getBoolean("performance.hoppers.enabled", true);
+      adaptiveTracking = getBoolean("performance.adaptive-entity-tracking", false);
+      adaptiveMobAI = getBoolean("performance.adaptive-mob-ai", false);
+      suppressMetadata = getBoolean("performance.redundant-metadata-suppression", false);
+      chunkSendBudgetNanos = getBoolean("performance.chunk-send-budget.enabled", false)
+         ? 1000L * Math.clamp(getInt("performance.chunk-send-budget.microseconds", 1000), 100, 20000) : 0L;
       int idleLimit = Math.clamp(getInt("performance.hoppers.idle-backoff.max-ticks", 8), 1, 40);
       idleHopperMaxTicks = hopperOptimization && getBoolean("performance.hoppers.idle-backoff.enabled", false) ? idleLimit : 0;
       dirtyInventoryTracking = getBoolean("performance.dirty-inventory-tracking", false);

@@ -346,6 +346,16 @@ sounds:
 
 
 performance:
+  # Slow distant idle animal updates; use the closest tracking player.
+  adaptive-entity-tracking: false
+  # Reduce goal searches for distant idle animals at >= 45 average MSPT.
+  adaptive-mob-ai: false
+  # Suppress consecutive identical base metadata packets within one tick.
+  redundant-metadata-suppression: false
+  chunk-send-budget:
+    enabled: false
+    # Soft per-player time limit, including post-processing.
+    microseconds: 1000
   # Fast path for unchanged empty inventory slots. Mutable stacks still use Paper checks.
   dirty-inventory-tracking: false
   player-autosave-budget:

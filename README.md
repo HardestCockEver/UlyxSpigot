@@ -23,6 +23,15 @@ Run the built JAR in a dedicated directory with `java --add-modules jdk.incubato
 * `performance.collect-world-mspt`: collect timing data without parallel world mutation. Live entity tracking, pathfinding, chunk serialization and spawning run on the owning thread. `asynchronous.data-saving.enabled` moves player snapshot compression and writes to ordered workers.
 * Scheduler changes require restart. Tick intervals larger than 1 change simulation timing. World save suppression can increase memory usage and discard progress. Keep it off for persistent worlds.
 
+### Adaptive options
+
+These `performance` options default to off. Enable separately in `ulyxspigot/ulyxspigot.yml` and restart. Measure with real players before tuning.
+
+* `adaptive-entity-tracking`: for eligible adult animals with up to eight viewers, check movement every second normal interval beyond 32 blocks, or every third interval beyond 48 blocks at very low speed. The closest viewer determines the shared cadence. Forced sync and dirty metadata bypass it.
+* `adaptive-mob-ai`: when no alive player is within 24 blocks, eligible slow adult animals search for goals every four ticks at 45–49.99 average MSPT and every eight ticks at 50+ MSPT. Running goals still use the normal lightweight tick, and navigation continues.
+* `chunk-send-budget.enabled`: apply a soft per-player limit of `chunk-send-budget.microseconds` (1000 by default). Start at most 2, 4 or 8 sends per pass for queues of <16, 16–63 or 64+ chunks, subject to Paper's rate limiter. The first eligible send can exceed the time budget. Deferred chunks remain queued.
+* `redundant-metadata-suppression`: skip consecutive identical single-field packets for base flags, custom-name visibility, silence or gravity on the same connection in the same tick. Packets with completion listeners, bundles and off-thread sends bypass the filter. Leave off with plugins rewriting outgoing packets.
+
 ## Checks
 
 The following `performance` switches are independent. `particle-broadcast.early-cull` checks the world and squared distance before Bukkit visibility, and creates the broadcast packet only for a valid recipient. `particle-broadcast.limit-ambient` is opt-in: the default `ambient-radius` of 24 applies to selected smoke, ash, leaves and spores. Forced particles, always-visible particles and targeted sends retain their original range.
@@ -31,7 +40,7 @@ The following `performance` switches are independent. `particle-broadcast.early-
 
 Run `python3 test.py` after building. It checks ordered save jobs, item scheduling, real scheduled tick queues, limiter recovery, and map output against scalar results. Palette timings measure 128x128 synthetic images, not overall TPS. JVM verification and named-class symbol checks run during the build. Test your plugins, backups and workload separately before deploying.
 
-Run `python3 tools-sv/integration/test_transfers.py /path/to/eula.txt` with PyYAML and an accepted Minecraft EULA to check hopper transfers and item conservation across a restart on temporary localhost worlds, with all three switches off and on. When running as root, set `PROBE_USER` to an unprivileged account.
+Run `python3 tools-sv/integration/test_transfers.py /path/to/eula.txt` with PyYAML and an accepted Minecraft EULA to check hopper transfers and item conservation across a restart on temporary localhost worlds, with all seven switches off and on. When running as root, set `PROBE_USER` to an unprivileged account.
 
 ## Upstream
 

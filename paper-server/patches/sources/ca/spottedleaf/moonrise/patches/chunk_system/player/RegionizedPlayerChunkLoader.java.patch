@@ -122,12 +122,19 @@
 +
              if (PlayerChunkUnloadEvent.getHandlerList().getRegisteredListeners().length > 0) {
                  new PlayerChunkUnloadEvent(
-@@ -642,13 +664,15 @@
+@@ -641,14 +663,22 @@
+                 long maxSends = Math.max(0L, Math.min(10000L, 2147483647L));
++                long budget = org.ulyxspigot.ulyxspigot.UlyxConfig.chunkSendBudgetNanos;
++                if (budget > 0L) {
++                    maxSends = Math.min(maxSends, org.ulyxspigot.ulyxspigot.AdaptiveWork.chunkLimit(this.sendQueue.size()));
++                }
                  int maxSendsThisTick = Math.min((int)this.chunkSendLimiter.takeAllocation(time, sendRate, maxSends), this.sendQueue.size());
++                long start = budget > 0L && maxSendsThisTick > 1 ? System.nanoTime() : 0L;
  
 -                for (int ix = 0; ix < maxSendsThisTick; ix++) {
 +                // PlayerChunkLoadEvent can rebuild or empty the queue while this loop runs.
 +                for (int ix = 0; ix < maxSendsThisTick && !this.sendQueue.isEmpty(); ix++) {
++                    if (ix > 0 && budget > 0L && System.nanoTime() - start >= budget) break;
                      long pendingSend = this.sendQueue.firstLong();
                      int pendingSendX = CoordinateUtils.getChunkX(pendingSend);
                      int pendingSendZ = CoordinateUtils.getChunkZ(pendingSend);

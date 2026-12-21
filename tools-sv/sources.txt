@@ -29,6 +29,8 @@ work/generated/org/spigotmc/TicksPerSecondCommand.java
 paper-server/src/main/java/org/ulyxspigot/ulyxspigot/UlyxAsyncChunkSend.java
 paper-server/src/main/java/org/ulyxspigot/ulyxspigot/UlyxConfig.java
 paper-server/src/main/java/org/ulyxspigot/ulyxspigot/UlyxDab.java
+paper-server/src/main/java/org/ulyxspigot/ulyxspigot/AdaptiveWork.java
+paper-server/src/main/java/org/ulyxspigot/ulyxspigot/network/MetadataWindow.java
 paper-server/src/main/java/org/ulyxspigot/ulyxspigot/async/UlyxAsyncDataSaving.java
 paper-server/src/main/java/org/ulyxspigot/ulyxspigot/async/PlayerSaveBudget.java
 paper-server/src/main/java/org/ulyxspigot/ulyxspigot/async/UlyxAsyncInventoryUpdates.java
@@ -60,6 +62,7 @@ work/generated/net/minecraft/server/MinecraftServer.java
 work/generated/net/minecraft/server/commands/DebugCommand.java
 work/generated/net/minecraft/server/dedicated/DedicatedServer.java
 work/generated/net/minecraft/server/level/ChunkMap.java
+work/generated/net/minecraft/server/level/ServerEntity.java
 work/generated/net/minecraft/server/level/ServerChunkCache.java
 work/generated/net/minecraft/server/level/ServerLevel.java
 work/generated/net/minecraft/server/level/ServerPlayer.java
