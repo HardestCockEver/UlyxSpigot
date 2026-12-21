@@ -14,7 +14,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 MODULE = Path(__file__).resolve().parent
-SERVER = ROOT / 'UlyxSpigot-1.21.11-133-source.jar'
+VERSION = (ROOT / 'VERSION').read_text().strip()
+SERVER = ROOT / f'UlyxSpigot-{VERSION}.jar'
 
 
 def plugin(target):
@@ -42,8 +43,9 @@ def probe(folder, restart):
     result = subprocess.run(cmd, cwd=folder, text=True, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, timeout=180)
     lines = result.stdout.splitlines()
-    expected = 'PASS restart conservation' if restart else 'PASS cancellation, full destination'
-    if result.returncode or expected not in result.stdout or 'FAIL ' in result.stdout or ' ERROR]' in result.stdout:
+    expected = ('PASS restart conservation',) if restart else (
+        'PASS cancellation, full destination', 'PASS item pickup cancellation, hopper chain')
+    if result.returncode or not all(marker in result.stdout for marker in expected) or 'FAIL ' in result.stdout or ' ERROR]' in result.stdout:
         print('\n'.join(lines[-90:]))
         raise RuntimeError('Transfer probe failed')
     print(folder.name, *[line for line in lines if 'PASS ' in line], flush=True)

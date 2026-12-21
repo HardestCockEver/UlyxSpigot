@@ -2,6 +2,8 @@ from pathlib import Path
 import os, subprocess, tempfile, zipfile, io, hashlib
 
 os.chdir(Path(__file__).resolve().parent)
+version = Path('VERSION').read_text().strip()
+
 def run(*args, **kwargs):
     if subprocess.run(args, **kwargs).returncode:
         raise SystemExit(1)
@@ -24,7 +26,7 @@ clip_file.parent.mkdir(exist_ok=True)
 if not clip_file.exists():
     url=f'https://fill-data.papermc.io/v1/objects/{clip_hash}/paper-1.21.11-133.jar'
     tmp_file=clip_file.with_suffix('.part')
-    run('curl','-fLsS','--retry','3','-A','UlyxSpigot/1.0 (Paper fork build)',url,'-o',tmp_file)
+    run('curl','-fLsS','--retry','3','-A',f'UlyxSpigot/{version} (Paper fork build)',url,'-o',tmp_file)
     check(tmp_file,clip_hash)
     tmp_file.replace(clip_file)
 check(clip_file,clip_hash)
@@ -68,7 +70,7 @@ with tempfile.TemporaryDirectory() as tmp:
     run('java','-Xmx160m','-cp',str(root)+':'+cp,'ApiCheck','work/latest.jar','work/source.jar')
     run('java','-Xmx160m','-cp',str(root)+':'+cp,'ApiCheck',root/'api.jar','work/new-api.jar')
     run('java','-Xmx350m','-Xverify:all','--add-modules','jdk.incubator.vector','-cp',str(root)+':work/source.jar:'+cp,'Verify',root/'server',root/'api')
-    target='UlyxSpigot-1.21.11-133-source.jar'
+    target=f'UlyxSpigot-{version}.jar'
     run('python3','tools-sv/package.py','work/source.jar',target,'work/new-api.jar')
     run('java','-Xmx320m','-jar','../'+target,'--version',cwd='smoke')
     print('Compiled',len(files),'server sources and SIMD API')
