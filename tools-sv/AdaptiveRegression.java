@@ -7,11 +7,17 @@ import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData.DataValue;
 import net.minecraft.server.Bootstrap;
 import org.ulyxspigot.ulyxspigot.network.MetadataWindow;
+import org.ulyxspigot.ulyxspigot.async.UlyxAsyncMobSpawning;
+import org.ulyxspigot.ulyxspigot.async.UlyxAsyncTracker;
+import net.minecraft.world.entity.MobCategory;
+import net.minecraft.core.BlockPos;
 
 public final class AdaptiveRegression {
     public static void main(String[] args) {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
+        checkMobSnapshots();
+        checkTrackerSnapshots();
         var a = new MetadataWindow();
         var b = new MetadataWindow();
         var flags = new DataValue<>(0, EntityDataSerializers.BYTE, (byte) 1);
@@ -48,6 +54,62 @@ public final class AdaptiveRegression {
             queue -= Math.min(allowed, queue);
         }
         System.out.println("PASS: viewer and tick isolation, metadata changes, movement cadence, AI load and queue progress");
+    }
+
+    private static void checkTrackerSnapshots() {
+        UlyxAsyncTracker.reconfigure(true);
+        try {
+            var viewers = new java.util.ArrayList<UlyxAsyncTracker.PlayerSnapshot>();
+            viewers.add(new UlyxAsyncTracker.PlayerSnapshot(32, 3, 0, 2));
+            viewers.add(new UlyxAsyncTracker.PlayerSnapshot(32, 4, 0, 2));
+            var snapshot = new UlyxAsyncTracker.RangeSnapshot(0, 0, 0, 0, 48, 3, viewers);
+            viewers.clear();
+            var batch = UlyxAsyncTracker.submit(1, List.of(snapshot));
+            check(batch != null);
+            long start = System.nanoTime();
+            while (batch.get(0) == null && System.nanoTime() - start < 2_000_000_000L) {
+                java.util.concurrent.locks.LockSupport.parkNanos(100_000L);
+            }
+            var result = batch.get(0);
+            check(result != null);
+            check(Boolean.TRUE.equals(result.getIfCurrent(0, 0, 0, 0, 32, 3, 0, 48, 2, 3)));
+            check(Boolean.FALSE.equals(result.getIfCurrent(1, 0, 0, 0, 32, 4, 0, 48, 2, 3)));
+            check(result.getIfCurrent(0, 0, 0, 0, 33, 3, 0, 48, 2, 3) == null);
+            check(result.getIfCurrent(0, 0, 0, 0, 32, 3, 0, 48, 1, 3) == null);
+            check(result.getIfCurrent(0, 0, 0, 0, 32, 3, 0, 48, 2, 2) == null);
+        } finally {
+            UlyxAsyncTracker.shutdown();
+        }
+        System.out.println("PASS: async tracker snapshot, vertical limit, movement and view changes");
+    }
+
+    private static void checkMobSnapshots() {
+        var mobs = new java.util.ArrayList<UlyxAsyncMobSpawning.MobSnapshot>();
+        for (int i = 0; i < 1024; i++) {
+            mobs.add(new UlyxAsyncMobSpawning.MobSnapshot(i % 4 == 0 ? MobCategory.CREATURE : MobCategory.MONSTER,
+                i + 1, 0, 0, i == 0 ? 3.0 : 0.0));
+        }
+        var owner = Thread.currentThread();
+        try {
+            for (boolean enabled : new boolean[]{false, true}) {
+                UlyxAsyncMobSpawning.reconfigure(enabled);
+                for (int round = 0; round < 50; round++) {
+                    int[] updates = {0};
+                    var snapshot = new java.util.ArrayList<>(mobs);
+                    var result = UlyxAsyncMobSpawning.calculate(snapshot, () -> {
+                        check(Thread.currentThread() == owner);
+                        updates[0]++;
+                        snapshot.clear();
+                    });
+                    check(updates[0] == 1 && result.categoryCounts().getInt(MobCategory.CREATURE) == 256);
+                    check(result.categoryCounts().getInt(MobCategory.MONSTER) == 768);
+                    check(result.potential().getPotentialEnergyChange(BlockPos.ZERO, 2.0) == 6.0);
+                }
+            }
+        } finally {
+            UlyxAsyncMobSpawning.shutdown();
+        }
+        System.out.println("PASS: same-tick mob caps, immutable snapshots, spawn charges and owner-thread updates");
     }
 
     private static void check(boolean ok) {

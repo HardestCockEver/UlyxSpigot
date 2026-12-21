@@ -9,6 +9,18 @@ server-brand-name-display: UlyxSpigot
 # Uses /spark tps output when running /tps command.
 use-spark-tps-at-tps-command: false
 asynchronous:
+  packet-sending:
+    # Consolidate eligible Netty flushes without reordering writes.
+    enabled: false
+  chunks-sending:
+    # Experimental deferred encoding for eligible chunk sections.
+    enabled: false
+  tracker:
+    # Experimental: precompute range checks. Visibility, pairing and events stay on the tick thread.
+    enabled: false
+  mob-spawning:
+    # Count categories and biome charges from snapshots; spawn events remain on the tick thread.
+    enabled: false
   data-saving:
     # Compress and write independent player snapshots in UUID order.
     enabled: true
@@ -19,6 +31,20 @@ network:
   tcp-fast-open: false
 
 behavior:
+  # Diagnostic pauses only. Queued work may accumulate. Keep false for survival farms.
+  disableBlockTicking: false
+  disableFluidTicking: false
+  disableBlockEvents: false
+  # Suppress water/rain sensitivity damage for mobs only.
+  disableMobWaterSensitivity: false
+  # Player and owned-wolf kill credit duration in ticks.
+  ticksBeforeKillerReset: 100
+  # Skip initial goal registration for listed mobs (e.g. [minecraft:zombie]).
+  disable-goals:
+    entities: []
+  # Skip the base Mob random armour roll. Species-specific equipment still applies.
+  disable-default-equipment-population:
+    entities: []
   # Allows the Bukkit API to teleport entities with passengers.
   allowTeleportationWithPassengers: false
   # Prevents worlds from setting the player initial spawn point.

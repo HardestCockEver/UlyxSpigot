@@ -1,36 +1,54 @@
 --- a/net/minecraft/server/network/ServerCommonPacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerCommonPacketListenerImpl.java
-@@ -71,6 +71,8 @@
+@@ -71,6 +71,10 @@
  import org.jspecify.annotations.Nullable;
  import org.slf4j.Logger;
++import org.ulyxspigot.ulyxspigot.async.UlyxAsyncPacketSending;
 +import org.ulyxspigot.ulyxspigot.network.UlyxPacketFilters;
  
  public abstract class ServerCommonPacketListenerImpl implements ServerCommonPacketListener {
++    private boolean ulyxPacketFlushInstallRequested;
 +    private final org.ulyxspigot.ulyxspigot.network.MetadataWindow metadataWindow = new org.ulyxspigot.ulyxspigot.network.MetadataWindow();
      private static final Logger LOGGER = LogUtils.getLogger();
      public static final int LATENCY_CHECK_INTERVAL = 15000;
-@@ -126,5 +127,5 @@
+@@ -126,5 +130,5 @@
  
      public void onPacketError(Packet packet, Exception exception) throws ReportedException {
 -        super.onPacketError(packet, exception);
 +        ServerCommonPacketListener.super.onPacketError(packet, exception);
          this.server.reportPacketHandlingException(exception, packet.type());
      }
-@@ -231,5 +232,5 @@
+@@ -231,5 +235,5 @@
  
      public void handleResourcePackResponse(ServerboundResourcePackPacket packet) {
 -        PacketUtils.ensureRunningOnSameThread(packet, (PacketListener)this, ((ServerCommonPacketListenerImpl)this).server.packetProcessor());
 +        PacketUtils.ensureRunningOnSameThread(packet, this, this.server.packetProcessor());
          if (packet.action() == Action.DECLINED && ((ServerCommonPacketListenerImpl)this).server.isResourcePackRequired()) {
              LOGGER.info("Disconnecting {} due to resource pack {} rejection", ((ServerCommonPacketListenerImpl)this).playerProfile().name(), packet.id());
-@@ -316,4 +318,10 @@
+@@ -298,4 +302,8 @@
+     public void suspendFlushing() {
+         this.suspendFlushingOnServerThread = true;
++        if (!this.ulyxPacketFlushInstallRequested && UlyxAsyncPacketSending.isEnabled()
++            && this instanceof ServerGamePacketListenerImpl && this.server.isSameThread()) {
++            this.ulyxPacketFlushInstallRequested = UlyxAsyncPacketSending.installIfEnabled(this.connection.channel);
++        }
+     }
+ 
+@@ -316,4 +324,11 @@
                      defaultSpawnPositionPacket.respawnData().pos(), serverGamePacketListener.getPlayer().level()
                  );
 +            }
 +
 +            if (this instanceof ServerGamePacketListenerImpl serverGamePacketListener) {
-+                if (UlyxPacketFilters.shouldBlock(serverGamePacketListener, packet)) return;
++                packet = UlyxPacketFilters.filter(serverGamePacketListener, packet);
++                if (packet == null) return;
 +                if (this.metadataWindow.duplicate(packet, MinecraftServer.currentTick, sendListener == null
 +                    && org.ulyxspigot.ulyxspigot.UlyxConfig.suppressMetadata && this.server.isSameThread())) return;
              }
  
+@@ -330,3 +345,4 @@
+                 CrashReportCategory crashReportCategory = crashReport.addCategory("Packet being sent");
+-                crashReportCategory.setDetail("Packet class", () -> packet.getClass().getCanonicalName());
++                Class<?> sentType = packet.getClass();
++                crashReportCategory.setDetail("Packet class", sentType::getCanonicalName);
+                 throw new ReportedException(crashReport);

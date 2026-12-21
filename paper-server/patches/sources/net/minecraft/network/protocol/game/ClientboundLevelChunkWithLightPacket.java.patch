@@ -15,7 +15,7 @@
 +import net.minecraft.world.level.levelgen.Heightmap.Types;
  import net.minecraft.world.level.lighting.LevelLightEngine;
  import org.jspecify.annotations.Nullable;
-@@ -47,4 +50,22 @@
+@@ -47,7 +50,44 @@
          ChunkPacketInfo<BlockState> chunkPacketInfo = modifyBlocks ? chunk.getLevel().chunkPacketBlockController.getChunkPacketInfo(this, chunk) : null;
          this.chunkData = new ClientboundLevelChunkPacketData(chunk, chunkPacketInfo);
 +        this.lightData = new ClientboundLightUpdatePacketData(pos, lightEngine, skyLight, blockLight);
@@ -38,3 +38,25 @@
 +        this.chunkData = new ClientboundLevelChunkPacketData(chunk, chunkPacketInfo, blockEntities, heightmaps);
          this.lightData = new ClientboundLightUpdatePacketData(pos, lightEngine, skyLight, blockLight);
          chunk.getLevel().chunkPacketBlockController.modifyBlocks(this, chunkPacketInfo);
+     }
++
++    public static ClientboundLevelChunkWithLightPacket withDeferredSections(LevelChunk chunk, LevelLightEngine lightEngine) {
++        // Paper's anti-xray owns the serialized buffer, palette metadata and readiness flag.
++        // Leave the complete Paper path intact whenever a controller can modify the chunk.
++        if (chunk.getLevel().chunkPacketBlockController != io.papermc.paper.antixray.ChunkPacketBlockController.NO_OPERATION_INSTANCE) {
++            return new ClientboundLevelChunkWithLightPacket(chunk, lightEngine, null, null, true);
++        }
++        return new ClientboundLevelChunkWithLightPacket(chunk, lightEngine);
++    }
++
++    private ClientboundLevelChunkWithLightPacket(LevelChunk chunk, LevelLightEngine lightEngine) {
++        ChunkPos pos = chunk.getPos();
++        this.x = pos.x;
++        this.z = pos.z;
++        this.chunkData = new ClientboundLevelChunkPacketData(chunk, true);
++        this.lightData = new ClientboundLightUpdatePacketData(pos, lightEngine, null, null);
++        // The normal Netty encoder writes section snapshots in packet order.
++        this.setReady(true);
++    }
+ 
+     private ClientboundLevelChunkWithLightPacket(RegistryFriendlyByteBuf buffer) {

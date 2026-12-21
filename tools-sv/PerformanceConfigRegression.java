@@ -56,5 +56,24 @@ public final class PerformanceConfigRegression {
         }
         if (!ignored.isEmpty()) throw new AssertionError("No config state change: " + ignored);
         System.out.println("PASS: " + checked + " performance keys changed and restored runtime config state individually");
+        yaml.set("behavior.ticksBeforeKillerReset", -1);
+        yaml.set("behavior.disableMobWaterSensitivity", true);
+        yaml.set("behavior.disableBlockEvents", true);
+        yaml.set("behavior.disableFluidTicking", true);
+        yaml.set("behavior.disableBlockTicking", true);
+        yaml.set("behavior.disable-goals.entities", List.of("Cow", "minecraft:zombie"));
+        yaml.set("behavior.disable-default-equipment-population.entities", List.of("SKELETON"));
+        load(yaml);
+        if (UlyxConfig.ticksBeforeKillerReset != 0 || !UlyxConfig.disableMobWaterSensitivity
+            || !UlyxConfig.disableBlockEvents || !UlyxConfig.disableFluidTicking || !UlyxConfig.disableBlockTicking)
+            throw new AssertionError("Behavior options were ignored");
+        net.minecraft.SharedConstants.tryDetectVersion();
+        net.minecraft.server.Bootstrap.bootStrap();
+        if (!UlyxConfig.skipMobSetup(net.minecraft.world.entity.EntityType.COW, false)
+            || !UlyxConfig.skipMobSetup(net.minecraft.world.entity.EntityType.ZOMBIE, false)
+            || UlyxConfig.skipMobSetup(net.minecraft.world.entity.EntityType.COW, true)
+            || !UlyxConfig.skipMobSetup(net.minecraft.world.entity.EntityType.SKELETON, true))
+            throw new AssertionError("Mob setup filters");
+        System.out.println("PASS: behavior flags, kill credit clamp and entity setup filters");
     }
 }

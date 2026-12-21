@@ -6,32 +6,20 @@
 +import io.papermc.paper.event.packet.PlayerChunkLoadEvent;
  import io.papermc.paper.event.packet.PlayerChunkUnloadEvent;
  import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
-@@ -29,4 +30,5 @@
- import net.minecraft.network.protocol.Packet;
- import net.minecraft.network.protocol.game.ClientboundForgetLevelChunkPacket;
-+import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
- import net.minecraft.network.protocol.game.ClientboundSetChunkCacheCenterPacket;
- import net.minecraft.network.protocol.game.ClientboundSetChunkCacheRadiusPacket;
-@@ -36,5 +38,4 @@
+@@ -36,5 +37,4 @@
  import net.minecraft.server.level.ServerPlayer;
  import net.minecraft.server.level.TicketType;
 -import net.minecraft.server.network.PlayerChunkSender;
  import net.minecraft.world.level.ChunkPos;
  import net.minecraft.world.level.chunk.ChunkAccess;
-@@ -43,4 +44,6 @@
+@@ -43,4 +43,6 @@
  import net.minecraft.world.level.gamerules.GameRules;
  import net.minecraft.world.level.levelgen.BelowZeroRetrogen;
 +import org.bukkit.craftbukkit.CraftChunk;
 +import org.ulyxspigot.ulyxspigot.UlyxAsyncChunkSend;
  
  public final class RegionizedPlayerChunkLoader {
-@@ -81,4 +84,5 @@
-         TickThread.ensureTickThread(player, "Cannot add player to player chunk loader async");
-         if (player.moonrise$isRealPlayer()) {
-+            UlyxAsyncChunkSend.warnIfConfigured();
-             if (player.moonrise$getChunkLoader() != null) {
-                 throw new IllegalStateException("Player is already added to player chunk loader");
-@@ -93,7 +97,9 @@
+@@ -93,7 +95,9 @@
      public void updatePlayer(ServerPlayer player) {
          RegionizedPlayerChunkLoader.PlayerChunkLoaderData loader = player.moonrise$getChunkLoader();
 -        if (loader != null) {
@@ -43,7 +31,7 @@
 +            }
          }
      }
-@@ -103,7 +109,9 @@
+@@ -103,7 +107,9 @@
          if (player.moonrise$isRealPlayer()) {
              RegionizedPlayerChunkLoader.PlayerChunkLoaderData loader = player.moonrise$getChunkLoader();
 -            if (loader != null) {
@@ -55,7 +43,7 @@
 +                }
              }
          }
-@@ -147,10 +155,10 @@
+@@ -147,10 +153,10 @@
      public boolean isChunkSent(ServerPlayer player, int chunkX, int chunkZ) {
          RegionizedPlayerChunkLoader.PlayerChunkLoaderData loader = player.moonrise$getChunkLoader();
 -        return loader == null ? false : loader.sentChunks.contains(CoordinateUtils.getChunkKey(chunkX, chunkZ));
@@ -68,7 +56,7 @@
 +        if (loader == null || loader.world != this.world || loader.removed || !loader.sentChunks.contains(CoordinateUtils.getChunkKey(chunkX, chunkZ))) {
              return false;
          } else {
-@@ -175,5 +183,8 @@
+@@ -175,5 +181,8 @@
              if (loader != null && !loader.removed && loader.world == this.world) {
                  loader.update();
 -                loader.updateQueues(currTime);
@@ -78,14 +66,14 @@
 +                }
              }
          }
-@@ -226,4 +237,6 @@
+@@ -226,4 +235,6 @@
          private final LongHeapPriorityQueue loadQueue;
          private volatile boolean removed;
 +        private boolean updatingView;
 +        private boolean viewUpdatePending;
          private final SingleUserAreaMap<RegionizedPlayerChunkLoader.PlayerChunkLoaderData> broadcastMap;
          private final SingleUserAreaMap<RegionizedPlayerChunkLoader.PlayerChunkLoaderData> loadTicketCleanup;
-@@ -318,6 +331,8 @@
+@@ -318,6 +329,8 @@
          }
  
 -        private void sendChunk(int chunkX, int chunkZ) {
@@ -96,7 +84,7 @@
 +            } else {
                  this.world
                      .moonrise$getChunkTaskScheduler()
-@@ -326,9 +341,15 @@
+@@ -326,9 +339,14 @@
                      .vanillaChunkHolder
                      .moonrise$addReceivedChunk(this.player);
 -                LevelChunk chunk = this.world.moonrise$getFullChunkIfLoaded(chunkX, chunkZ);
@@ -107,22 +95,21 @@
 +                if (this.removed || !this.sentChunks.contains(CoordinateUtils.getChunkKey(chunkX, chunkZ))) {
 +                    return;
 +                }
-+                // Copy live sections, heightmaps, light and block entities on the owning thread.
-+                // Queue the packet before event handlers can send deltas, unload or transfer.
-+                this.player.connection.send(new ClientboundLevelChunkWithLightPacket(chunk, this.world.getLightEngine(), null, null, true));
++                // Snapshot and queue on the owning thread before handlers can send deltas, unload or transfer.
++                this.player.connection.send(UlyxAsyncChunkSend.createPacket(this.player.connection, this.world, chunk));
 +
 +                if (PlayerChunkLoadEvent.getHandlerList().getRegisteredListeners().length > 0) {
 +                    new PlayerChunkLoadEvent(new CraftChunk(chunk), this.player.getBukkitEntity()).callEvent();
 +                }
              }
          }
-@@ -349,4 +370,5 @@
+@@ -349,4 +367,5 @@
                  .moonrise$removeReceivedChunk(this.player);
              this.player.connection.send(new ClientboundForgetLevelChunkPacket(new ChunkPos(chunkX, chunkZ)));
 +
              if (PlayerChunkUnloadEvent.getHandlerList().getRegisteredListeners().length > 0) {
                  new PlayerChunkUnloadEvent(
-@@ -641,14 +663,22 @@
+@@ -641,14 +660,22 @@
                  long maxSends = Math.max(0L, Math.min(10000L, 2147483647L));
 +                long budget = org.ulyxspigot.ulyxspigot.UlyxConfig.chunkSendBudgetNanos;
 +                if (budget > 0L) {
@@ -148,14 +135,14 @@
 +                                || this.world.moonrise$getFullChunkIfLoaded(pendingSendX, pendingSendZ) != chunkx) {
                                  return;
                              }
-@@ -656,5 +680,5 @@
+@@ -656,5 +683,5 @@
  
                          this.sendQueue.dequeueLong();
 -                        this.sendChunk(pendingSendX, pendingSendZ);
 +                        this.sendChunk(pendingSendX, pendingSendZ, chunkx);
                          if (this.removed) {
                              return;
-@@ -718,5 +742,22 @@
+@@ -718,5 +745,22 @@
              if (this.removed) {
                  throw new IllegalStateException("Updating removed player chunk loader");
 -            } else {
@@ -179,7 +166,7 @@
 +            try {
                  RegionizedPlayerChunkLoader.ViewDistances playerDistances = this.player.moonrise$getViewDistanceHolder().getViewDistances();
                  RegionizedPlayerChunkLoader.ViewDistances worldDistances = this.world.moonrise$getViewDistanceHolder().getViewDistances();
-@@ -742,4 +783,7 @@
+@@ -742,4 +786,7 @@
                      || this.canGenerateChunks != canGenerateChunks) {
                      this.broadcastMap.update(currentChunkX, currentChunkZ, sendViewDistance + 1);
 +                    if (this.removed) {
@@ -187,7 +174,7 @@
 +                    }
                      this.loadTicketCleanup.update(currentChunkX, currentChunkZ, loadViewDistance + 1);
                      this.tickMap.update(currentChunkX, currentChunkZ, tickViewDistance);
-@@ -780,4 +824,7 @@
+@@ -780,4 +827,7 @@
                              if (!sendChunk && sentChunk) {
                                  this.sendUnloadChunkRaw(chunkX, chunkZ);
 +                                if (this.removed) {
@@ -195,7 +182,7 @@
 +                                }
                              }
  
-@@ -826,9 +873,11 @@
+@@ -826,9 +876,11 @@
                      }
                  }
 +            } finally {
@@ -208,7 +195,7 @@
 +            TickThread.ensureTickThread(this.player, "Cannot remove player asynchronously");
              if (this.removed) {
                  throw new IllegalStateException("Removing removed player chunk loader");
-@@ -836,4 +885,11 @@
+@@ -836,4 +888,11 @@
                  this.removed = true;
                  this.broadcastMap.remove();
 +                // A nested removal from an unload event may see the new map bounds

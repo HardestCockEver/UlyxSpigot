@@ -44,6 +44,23 @@ public final class UlyxConfig {
    public static boolean disableAncientDebris() { return skipAncientDebris; }
    private static String serverBrandNameDisplay = "UlyxSpigot";
    private static boolean useSparkTpsAtTpsCommand = false;
+   public static volatile boolean disableBlockTicking, disableFluidTicking, disableBlockEvents, disableMobWaterSensitivity;
+   public static volatile int ticksBeforeKillerReset = 100;
+   private static volatile Set<String> disabledGoals = Set.of(), disabledEquipment = Set.of();
+
+   private static Set<String> entityKeys(String key) {
+      Set<String> names = new java.util.HashSet<>();
+      for (String name : getStringList(key, List.of())) {
+         String id = name.trim().toLowerCase(Locale.ROOT);
+         if (!id.isEmpty()) names.add(id.contains(":") ? id : "minecraft:" + id);
+      }
+      return Set.copyOf(names);
+   }
+
+   public static boolean skipMobSetup(net.minecraft.world.entity.EntityType<?> type, boolean equipment) {
+      Set<String> disabled = equipment ? disabledEquipment : disabledGoals;
+      return !disabled.isEmpty() && disabled.contains(net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(type).toString());
+   }
    private static boolean asyncTrackerEnabled = false;
    private static boolean asyncPathfindingEnabled = false;
    private static int asyncPathfindingThreads = 2;
@@ -422,13 +439,9 @@ public final class UlyxConfig {
       config.options().parseComments(true);
       config.options().copyDefaults(true);
       for (String path : List.of(
-         "asynchronous.tracker.enabled",
          "asynchronous.pathfinding.enabled",
          "asynchronous.pathfinding.threads",
-         "asynchronous.chunks-sending.enabled",
-         "asynchronous.mob-spawning.enabled",
          "asynchronous.inventory-updates.enabled",
-         "asynchronous.packet-sending.enabled",
          "asynchronous.world-ticking.enabled",
          "asynchronous.world-ticking.threads",
          "misc.sentry.dsn",
@@ -447,6 +460,10 @@ public final class UlyxConfig {
       serverBrandNameDisplay = getString("server-brand-name-display", serverBrandNameDisplay);
       useSparkTpsAtTpsCommand = getBoolean("use-spark-tps-at-tps-command", useSparkTpsAtTpsCommand);
       asyncDataSavingEnabled = getBoolean("asynchronous.data-saving.enabled", asyncDataSavingEnabled);
+      asyncMobSpawningEnabled = getBoolean("asynchronous.mob-spawning.enabled", false);
+      asyncTrackerEnabled = getBoolean("asynchronous.tracker.enabled", false);
+      asyncChunkSendingEnabled = getBoolean("asynchronous.chunks-sending.enabled", false);
+      asyncPacketSendingEnabled = getBoolean("asynchronous.packet-sending.enabled", false);
       asyncWorldTickingEnabled = getBoolean("performance.collect-world-mspt", asyncWorldTickingEnabled);
       networkTcpFastOpen = getBoolean("network.tcp-fast-open", networkTcpFastOpen);
       experimentalReducePlayerChunkSourceUpdates = getBoolean("experimental.reducePlayerChunkSourceUpdates", experimentalReducePlayerChunkSourceUpdates);
@@ -637,6 +654,13 @@ public final class UlyxConfig {
       );
       performanceDisableBukkitVanishAPI = getBoolean("performance.disableBukkitVanishAPI", performanceDisableBukkitVanishAPI);
       behaviorAllowTeleportationWithPassengers = getBoolean("behavior.allowTeleportationWithPassengers", behaviorAllowTeleportationWithPassengers);
+      disableBlockTicking = getBoolean("behavior.disableBlockTicking", false);
+      disableFluidTicking = getBoolean("behavior.disableFluidTicking", false);
+      disableBlockEvents = getBoolean("behavior.disableBlockEvents", false);
+      disableMobWaterSensitivity = getBoolean("behavior.disableMobWaterSensitivity", false);
+      ticksBeforeKillerReset = Math.max(0, getInt("behavior.ticksBeforeKillerReset", 100));
+      disabledGoals = entityKeys("behavior.disable-goals.entities");
+      disabledEquipment = entityKeys("behavior.disable-default-equipment-population.entities");
       behaviorDisableInitialWorldSpawn = getBoolean("behavior.disableInitialWorldSpawn", behaviorDisableInitialWorldSpawn);
       behaviorDisableWorldDataSaving = getBoolean("behavior.disableWorldDataSaving", behaviorDisableWorldDataSaving);
       behaviorDisableChatReporting = getBoolean("behavior.disableChatReporting", behaviorDisableChatReporting);

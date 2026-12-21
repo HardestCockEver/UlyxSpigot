@@ -6,6 +6,11 @@
 +import org.ulyxspigot.ulyxspigot.UlyxConfig;
  
  public abstract class Mob extends LivingEntity implements EquipmentUser, Leashable, Targeting {
+@@ -182,3 +183,3 @@
+         this.sensing = new Sensing(this);
+-        if (level instanceof ServerLevel) {
++        if (level instanceof ServerLevel && !UlyxConfig.skipMobSetup(this.getType(), false)) {
+             this.registerGoals();
 @@ -809,13 +810,5 @@
      protected final void serverAiStep() {
          super.noActionTime++;
@@ -48,7 +53,11 @@
 +        return !UlyxConfig.isBehaviorDisableEntityBrain();
      }
  
-@@ -1309,6 +1315,8 @@
+@@ -1114,2 +1120,3 @@
+     protected void populateDefaultEquipmentSlots(RandomSource random, DifficultyInstance difficulty) {
++        if (UlyxConfig.skipMobSetup(this.getType(), true)) return;
+         if (random.nextFloat() < 0.15F * difficulty.getSpecialMultiplier()) {
+@@ -1309,6 +1316,8 @@
          if (itemInHand.getItem() instanceof SpawnEggItem spawnEggItem) {
              if (this.level() instanceof ServerLevel) {
 +                @SuppressWarnings("unchecked")

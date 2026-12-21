@@ -7,26 +7,14 @@
 +import gg.pufferfish.pufferfish.PufferfishConfig;
  import io.papermc.paper.adventure.ImprovedChatDecorator;
  import io.papermc.paper.adventure.PaperAdventure;
-@@ -65,4 +65,5 @@
- import java.nio.file.Path;
- import java.security.KeyPair;
-+import java.util.ArrayList;
- import java.util.Arrays;
- import java.util.Collection;
-@@ -85,4 +86,5 @@
- import java.util.concurrent.ExecutorService;
- import java.util.concurrent.Executors;
-+import java.util.concurrent.Future;
- import java.util.concurrent.ThreadLocalRandom;
- import java.util.concurrent.TimeUnit;
-@@ -281,4 +283,6 @@
+@@ -281,4 +281,6 @@
  import org.spigotmc.SpigotConfig;
  import org.spigotmc.WatchdogThread;
 +import org.ulyxspigot.ulyxspigot.UlyxConfig;
 +import org.ulyxspigot.ulyxspigot.async.UlyxAsyncWorldTicking;
  
  public abstract class MinecraftServer
-@@ -426,10 +430,14 @@
+@@ -426,10 +428,14 @@
      private final Object stopLock = new Object();
      public final EntitySchedulerTickList entitySchedulerTickList = new EntitySchedulerTickList();
 +    // Paper configures core/max sizes by casting this executor to ThreadPoolExecutor.
@@ -46,14 +34,14 @@
 +                .build()
      );
      public final ChatDecorator improvedChatDecorator = new ImprovedChatDecorator(this);
-@@ -659,5 +667,5 @@
+@@ -659,5 +665,5 @@
          ServerScoreboard scoreboard = this.getScoreboard();
  
 -        for (String teamName : (Collection)scoreboard.getPlayerTeams()
 +        for (String teamName : scoreboard.getPlayerTeams()
              .stream()
              .filter(team -> team.getName().startsWith("collideRule_"))
-@@ -780,5 +788,8 @@
+@@ -780,5 +786,8 @@
          if (!serverLevelData.isInitialized()) {
              try {
 -                setInitialSpawn(serverLevel, serverLevelData, worldOptions.generateBonusChest(), isDebugWorld, serverLevel.levelLoadListener);
@@ -63,20 +51,22 @@
 +
                  serverLevelData.setInitialized(true);
                  if (isDebugWorld) {
-@@ -1052,4 +1063,5 @@
+@@ -1052,4 +1061,7 @@
              this.playerList.saveAll();
              this.playerList.removeAll(this.isRestarting);
 +            org.ulyxspigot.ulyxspigot.async.UlyxAsyncDataSaving.shutdown();
++            org.ulyxspigot.ulyxspigot.async.UlyxAsyncMobSpawning.shutdown();
++            org.ulyxspigot.ulyxspigot.async.UlyxAsyncTracker.shutdown();
  
              try {
-@@ -1274,5 +1286,5 @@
+@@ -1274,5 +1284,5 @@
                      l = this.tickRateManager.nanosecondsPerTick();
                      long ticksBehind = Math.max(1L, this.tickSchedule.getPeriodsAhead(l, tickStart));
 -                    long catchup = Math.max(1, 5);
 +                    long catchup = Math.max(1, PufferfishConfig.isTpsCatchup() ? 5 : 1);
                      if (ticksBehind > catchup) {
                          long difference = ticksBehind - catchup;
-@@ -1479,8 +1491,13 @@
+@@ -1479,8 +1489,13 @@
              return true;
          } else {
 +            boolean ulyxReduceChunkMidTick = UlyxConfig.isExperimentalReduceChunkMidTickTaskExecution();
@@ -90,85 +80,31 @@
 +
                          ret = true;
                      }
-@@ -1717,4 +1734,14 @@
-     }
- 
-+    private void tickLevel(ServerLevel serverLevel, BooleanSupplier hasTimeLeft) {
-+        try {
-+            serverLevel.tick(hasTimeLeft);
-+        } catch (Throwable var5) {
-+            CrashReport crashReport = CrashReport.forThrowable(var5, "Exception ticking world");
-+            serverLevel.fillReportDetails(crashReport);
-+            throw new ReportedException(crashReport);
-+        }
-+    }
-+
-     protected void tickChildren(BooleanSupplier hasTimeLeft) {
-         ProfilerFiller profilerFiller = Profiler.get();
-@@ -1760,4 +1787,5 @@
- 
-         this.isIteratingOverLevels = true;
-+        ArrayList<Future<?>> ulyxParallelWorldTicks = new ArrayList<>();
- 
-         for (ServerLevel serverLevel : this.getAllLevels()) {
-@@ -1769,16 +1797,30 @@
-             profilerFiller.push(() -> serverLevel + " " + serverLevel.dimension().identifier());
-             profilerFiller.push("tick");
--
--            try {
+@@ -1772,4 +1787,8 @@
+             try {
 -                serverLevel.tick(hasTimeLeft);
--            } catch (Throwable var18) {
--                CrashReport crashReport = CrashReport.forThrowable(var18, "Exception ticking world");
--                serverLevel.fillReportDetails(crashReport);
--                throw new ReportedException(crashReport);
--            }
--
--            profilerFiller.pop();
--            profilerFiller.pop();
--            serverLevel.explosionDensityCache.clear();
-+            if (UlyxAsyncWorldTicking.isEnabled()) {
-+                ServerLevel ulyxLevel = serverLevel;
-+                ulyxParallelWorldTicks.add(UlyxAsyncWorldTicking.submitWorldTick(ulyxLevel, () -> this.tickLevel(ulyxLevel, hasTimeLeft)));
-+                profilerFiller.pop();
-+                profilerFiller.pop();
-+            } else {
-+                try {
++                if (UlyxAsyncWorldTicking.isEnabled()) {
++                    UlyxAsyncWorldTicking.tickAndRecord(serverLevel, hasTimeLeft);
++                } else {
 +                    serverLevel.tick(hasTimeLeft);
-+                } catch (Throwable var18) {
-+                    CrashReport crashReport = CrashReport.forThrowable(var18, "Exception ticking world");
-+                    serverLevel.fillReportDetails(crashReport);
-+                    throw new ReportedException(crashReport);
 +                }
-+
-+                profilerFiller.pop();
-+                profilerFiller.pop();
-+                serverLevel.explosionDensityCache.clear();
-+            }
-+        }
-+
-+        if (!ulyxParallelWorldTicks.isEmpty()) {
-+            UlyxAsyncWorldTicking.joinAll(ulyxParallelWorldTicks);
-+
-+            for (ServerLevel serverLevelx : this.getAllLevels()) {
-+                serverLevelx.explosionDensityCache.clear();
-+            }
-         }
- 
-@@ -1902,5 +1944,5 @@
+             } catch (Throwable var18) {
+                 CrashReport crashReport = CrashReport.forThrowable(var18, "Exception ticking world");
+@@ -1902,5 +1921,5 @@
      @DontObfuscate
      public String getServerModName() {
 -        return ServerBuildInfo.buildInfo().brandName();
 +        return UlyxConfig.getServerBrandNameDisplay();
      }
  
-@@ -2633,5 +2675,5 @@
+@@ -2633,5 +2652,5 @@
  
      public boolean isDebugging() {
 -        return false;
 +        return !UlyxConfig.isPerformanceDisableServerDebug() && LOGGER.isDebugEnabled();
      }
  
-@@ -2929,5 +2971,5 @@
+@@ -2929,5 +2948,5 @@
      }
  
 -    public record ServerResourcePackInfo(UUID id, String url, String hash, boolean isRequired, @Nullable Component prompt) {

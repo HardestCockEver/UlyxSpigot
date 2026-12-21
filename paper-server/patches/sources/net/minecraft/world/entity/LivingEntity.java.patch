@@ -1821,10 +1821,10 @@
 +    protected @Nullable Player resolvePlayerResponsibleForDamage(DamageSource var1) {
 +        Entity var2 = var1.getEntity();
 +        if (var2 instanceof Player var3) {
-+            this.setLastHurtByPlayer(var3, 100);
++            this.setLastHurtByPlayer(var3, UlyxConfig.ticksBeforeKillerReset);
 +        } else if (var2 instanceof Wolf var4 && var4.isTame()) {
 +            if (var4.getOwnerReference() != null) {
-+                this.setLastHurtByPlayer(var4.getOwnerReference().getUUID(), 100);
++                this.setLastHurtByPlayer(var4.getOwnerReference().getUUID(), UlyxConfig.ticksBeforeKillerReset);
              } else {
                  this.lastHurtByPlayer = null;
 @@ -1691,68 +1348,66 @@
@@ -6436,7 +6436,7 @@
 +        }
 +
 +        if (this.level() instanceof ServerLevel var18
-+            && (this.isSensitiveToWater() || UlyxConfig.isWaterSensitiveEntity(BuiltInRegistries.ENTITY_TYPE.getKey(this.getType()).getPath()))
++            && !(UlyxConfig.disableMobWaterSensitivity && this instanceof Mob) && (this.isSensitiveToWater() || UlyxConfig.isWaterSensitiveEntity(BuiltInRegistries.ENTITY_TYPE.getKey(this.getType()).getPath()))
 +            && this.isInWaterOrRain()) {
 +            this.hurtServer(var18, this.damageSources().drown(), 1.0F);
 +        }

@@ -82,6 +82,14 @@ def main(eula):
             template = ROOT / 'paper-server/src/main/resources/configurations/ulyxspigot.yml'
             config = yaml.safe_load(template.read_text())
             perf = config['performance']
+            config['asynchronous']['mob-spawning']['enabled'] = enabled
+            config['asynchronous']['tracker']['enabled'] = enabled
+            config['asynchronous']['chunks-sending']['enabled'] = enabled
+            config['asynchronous']['packet-sending']['enabled'] = enabled
+            config['experimental']['reduceChunkMidTickTaskExecution'] = enabled
+            config['experimental']['prestartVirtualThreads'] = enabled
+            for key in perf['virtual-threads']:
+                perf['virtual-threads'][key] = enabled
             perf['hoppers']['idle-backoff']['enabled'] = enabled
             perf['player-autosave-budget']['enabled'] = enabled
             perf['dirty-inventory-tracking'] = enabled

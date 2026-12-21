@@ -260,8 +260,8 @@
 +
 +                                                                                                level.levelEvent(2004, pos, 0);
 +                                                                                                level.gameEvent(entity, GameEvent.ENTITY_PLACE, blockPos);
-+                                                                                                if (entity instanceof Mob) {
-+                                                                                                    ((Mob)entity).spawnAnim();
++                                                                                                if (entity instanceof Mob mob && !UlyxConfig.isParticlesDisableSpawnerParticles()) {
++                                                                                                    mob.spawnAnim();
 +                                                                                                }
 +
 +                                                                                                flag = true;

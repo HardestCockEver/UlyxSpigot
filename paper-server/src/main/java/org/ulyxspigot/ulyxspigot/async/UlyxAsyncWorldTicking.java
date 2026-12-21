@@ -1,21 +1,17 @@
 package org.ulyxspigot.ulyxspigot.async;
 
-import ca.spottedleaf.moonrise.common.util.TickThread;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
-import java.util.concurrent.CancellationException;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import net.minecraft.server.level.ServerLevel;
 
+/** Per-world MSPT collection on the server thread. */
 public final class UlyxAsyncWorldTicking {
    private static final long WINDOW_5S_NANOS = TimeUnit.SECONDS.toNanos(5L);
    private static final long WINDOW_10S_NANOS = TimeUnit.SECONDS.toNanos(10L);
@@ -26,7 +22,7 @@ public final class UlyxAsyncWorldTicking {
    private UlyxAsyncWorldTicking() {
    }
 
-   public static void reconfigure(boolean shouldEnable, int configuredThreads) {
+   public static void reconfigure(boolean shouldEnable, int ignoredThreads) {
       if (!shouldEnable) {
          timings = null;
       } else if (timings == null) {
@@ -34,42 +30,30 @@ public final class UlyxAsyncWorldTicking {
       }
    }
 
-   // MinecraftServer uses this switch to route ticks through the timing hook.
    public static boolean isEnabled() {
       return timings != null;
    }
 
-   public static Future<?> submitWorldTick(ServerLevel level, Runnable task) {
-      if (task != null) {
-         // The caller sets shared state (e.g. HopperBlockEntity.skipHopperEvents)
-         // immediately before each tick. Finish it before the next level is prepared.
-         TickThread.ensureTickThread("Cannot tick worlds asynchronously");
-         Map<String, WorldTickHistory> history = timings;
-         long start = System.nanoTime();
-         task.run();
-         if (history != null) {
-            long end = System.nanoTime();
-            String key = worldKey(level);
-            WorldTickHistory samples = history.get(key);
-            if (samples == null) {
-               // Only the tick thread writes samples. Retire inactive dimensions when
-               // new worlds appear, even if nobody requests a timing snapshot.
-               history.values().removeIf(previous -> previous.isExpired(end));
-               samples = new WorldTickHistory();
-               history.put(key, samples);
-            }
-            samples.add(end, end - start);
-         }
+   public static void tickAndRecord(ServerLevel level, BooleanSupplier hasTimeLeft) {
+      // The caller sets shared state such as HopperBlockEntity.skipHopperEvents for this tick.
+      if (Thread.currentThread() != level.getServer().getRunningThread()) {
+         throw new IllegalStateException("Cannot tick a world outside its server thread");
       }
-      return CompletableFuture.completedFuture(null);
-   }
 
-   private static String worldKey(ServerLevel level) {
-      if (level == null) {
-         return "unknown";
-      } else {
-         String key = String.valueOf(level.dimension().identifier());
-         return key != null && !key.isBlank() ? key : "unknown";
+      Map<String, WorldTickHistory> history = timings;
+      long start = history == null ? 0L : System.nanoTime();
+      level.tick(hasTimeLeft);
+      if (history != null) {
+         long end = System.nanoTime();
+         String key = level.dimension().identifier().toString();
+         WorldTickHistory samples = history.get(key);
+         if (samples == null) {
+            // Retire inactive dimensions when new worlds appear, even without timing queries.
+            history.values().removeIf(previous -> previous.isExpired(end));
+            samples = new WorldTickHistory();
+            history.put(key, samples);
+         }
+         samples.add(end, end - start);
       }
    }
 
@@ -90,41 +74,6 @@ public final class UlyxAsyncWorldTicking {
 
          snapshots.sort(Comparator.comparing(UlyxAsyncWorldTicking.WorldMsptSnapshot::worldKey));
          return snapshots;
-      }
-   }
-
-   public static void joinAll(Collection<? extends Future<?>> futures) {
-      Throwable failure = null;
-      boolean interrupted = false;
-      for (Future<?> future : futures) {
-         for (;;) {
-            try {
-               future.get();
-               break;
-            } catch (InterruptedException ex) {
-               interrupted = true;
-            } catch (ExecutionException | CancellationException ex) {
-               Throwable cause = ex instanceof ExecutionException && ex.getCause() != null ? ex.getCause() : ex;
-               if (failure == null) {
-                  failure = cause;
-               } else if (failure != cause) {
-                  failure.addSuppressed(cause);
-               }
-               break;
-            }
-         }
-      }
-      if (interrupted) {
-         Thread.currentThread().interrupt();
-      }
-      if (failure instanceof RuntimeException runtimeException) {
-         throw runtimeException;
-      }
-      if (failure instanceof Error error) {
-         throw error;
-      }
-      if (failure != null) {
-         throw new RuntimeException("World tick failed", failure);
       }
    }
 

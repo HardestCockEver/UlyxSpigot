@@ -1,10 +1,25 @@
 --- a/net/minecraft/server/network/PlayerChunkSender.java
 +++ b/net/minecraft/server/network/PlayerChunkSender.java
+@@ -14,13 +14,13 @@
+ import net.minecraft.network.protocol.game.ClientboundChunkBatchStartPacket;
+ import net.minecraft.network.protocol.game.ClientboundForgetLevelChunkPacket;
+-import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
+ import net.minecraft.server.level.ChunkMap;
+ import net.minecraft.server.level.ServerLevel;
+ import net.minecraft.server.level.ServerPlayer;
+ import net.minecraft.util.Mth;
+ import net.minecraft.world.level.ChunkPos;
+ import net.minecraft.world.level.chunk.LevelChunk;
+ import org.bukkit.craftbukkit.CraftChunk;
+ import org.slf4j.Logger;
++import org.ulyxspigot.ulyxspigot.UlyxAsyncChunkSend;
+ 
+ public class PlayerChunkSender {
 @@ -79,6 +79,5 @@
  
      public static void sendChunk(ServerGamePacketListenerImpl packetListener, ServerLevel level, LevelChunk chunk) {
 -        boolean shouldModify = level.chunkPacketBlockController.shouldModify(packetListener.player, chunk);
 -        packetListener.send(new ClientboundLevelChunkWithLightPacket(chunk, level.getLightEngine(), null, null, shouldModify));
-+        packetListener.send(new ClientboundLevelChunkWithLightPacket(chunk, level.getLightEngine(), null, null));
++        packetListener.send(UlyxAsyncChunkSend.createPacket(packetListener, level, chunk));
          if (PlayerChunkLoadEvent.getHandlerList().getRegisteredListeners().length > 0) {
              new PlayerChunkLoadEvent(new CraftChunk(chunk), packetListener.getPlayer().getBukkitEntity()).callEvent();

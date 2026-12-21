@@ -80,57 +80,13 @@
 +        }
      }
  
-@@ -445,29 +481,32 @@
-         profiler.push("naturalSpawnCount");
-         int naturalSpawnChunkCount = this.distanceManager.getNaturalSpawnChunkCount();
--        NaturalSpawner.SpawnState spawnState;
--        if ((this.spawnFriendlies || this.spawnEnemies) && this.level.paperConfig().entities.spawning.perPlayerMobSpawns) {
--            for (ServerPlayer player : this.level.players) {
--                for (int ii = 0; ii < ServerPlayer.MOBCATEGORY_TOTAL_ENUMS; ii++) {
--                    player.mobCounts[ii] = 0;
--                    int newBackoff = player.mobBackoffCounts[ii] - 1;
--                    if (newBackoff < 0) {
--                        newBackoff = 0;
-+        NaturalSpawner.SpawnState spawnState = NaturalSpawner.createState(
-+            this.level,
-+            () -> {
-+                if ((this.spawnFriendlies || this.spawnEnemies) && this.level.paperConfig().entities.spawning.perPlayerMobSpawns) {
-+                    for (ServerPlayer player : this.level.players) {
-+                        for (int ii = 0; ii < ServerPlayer.MOBCATEGORY_TOTAL_ENUMS; ii++) {
-+                            player.mobCounts[ii] = 0;
-+                            int newBackoff = player.mobBackoffCounts[ii] - 1;
-+                            if (newBackoff < 0) {
-+                                newBackoff = 0;
-+                            }
-+
-+                            player.mobBackoffCounts[ii] = newBackoff;
-+                        }
-                     }
- 
--                    player.mobBackoffCounts[ii] = newBackoff;
-+                    return NaturalSpawner.createState(naturalSpawnChunkCount, this.level.getAllEntities(), this::getFullChunk, null, true);
-+                } else {
-+                    return NaturalSpawner.createState(
-+                        naturalSpawnChunkCount,
-+                        this.level.getAllEntities(),
-+                        this::getFullChunk,
-+                        !this.level.paperConfig().entities.spawning.perPlayerMobSpawns ? new LocalMobCapCalculator(this.chunkMap) : null,
-+                        false
-+                    );
-                 }
+@@ -459,7 +495,8 @@
              }
--
+ 
 -            spawnState = NaturalSpawner.createState(naturalSpawnChunkCount, this.level.getAllEntities(), this::getFullChunk, null, true);
--        } else {
--            spawnState = NaturalSpawner.createState(
--                naturalSpawnChunkCount,
--                this.level.getAllEntities(),
--                this::getFullChunk,
--                !this.level.paperConfig().entities.spawning.perPlayerMobSpawns ? new LocalMobCapCalculator(this.chunkMap) : null,
--                false
--            );
--        }
--
-+        );
-         this.lastSpawnState = spawnState;
-         boolean flag = (Boolean)this.level.getGameRules().get(GameRules.SPAWN_MOBS) && !this.level.players().isEmpty();
++            spawnState = NaturalSpawner.createState(this.level, naturalSpawnChunkCount, this.level.getAllEntities(), this::getFullChunk, null, true);
+         } else {
+             spawnState = NaturalSpawner.createState(
++                this.level,
+                 naturalSpawnChunkCount,
+                 this.level.getAllEntities(),

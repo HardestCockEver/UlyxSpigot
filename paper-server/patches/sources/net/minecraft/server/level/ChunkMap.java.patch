@@ -1,38 +1,39 @@
 --- a/net/minecraft/server/level/ChunkMap.java
 +++ b/net/minecraft/server/level/ChunkMap.java
-@@ -36,4 +36,5 @@
+@@ -36,4 +36,6 @@
  import java.util.HashMap;
++import java.util.IdentityHashMap;
  import java.util.List;
 +import java.util.Locale;
  import java.util.Map;
  import java.util.Objects;
-@@ -59,4 +60,5 @@
+@@ -59,4 +61,5 @@
  import net.minecraft.core.RegistryAccess;
  import net.minecraft.core.SectionPos;
 +import net.minecraft.core.registries.BuiltInRegistries;
  import net.minecraft.core.registries.Registries;
  import net.minecraft.nbt.CompoundTag;
-@@ -109,4 +111,5 @@
+@@ -109,4 +112,5 @@
  import net.minecraft.world.level.storage.LevelStorageSource;
  import net.minecraft.world.phys.Vec3;
 +import org.bukkit.Bukkit;
  import org.bukkit.craftbukkit.generator.CustomChunkGenerator;
  import org.jspecify.annotations.Nullable;
-@@ -114,4 +117,6 @@
+@@ -114,4 +118,6 @@
  import org.spigotmc.AsyncCatcher;
  import org.spigotmc.TrackingRange;
 +import org.ulyxspigot.ulyxspigot.UlyxConfig;
 +import org.ulyxspigot.ulyxspigot.async.UlyxAsyncTracker;
  
  public class ChunkMap extends SimpleRegionStorage implements PlayerProvider, GeneratingChunkMap, ChunkSystemChunkMap {
-@@ -896,4 +901,6 @@
+@@ -896,4 +902,6 @@
                  if (i != 0) {
                      int updateInterval = type.updateInterval();
 +                    String entityTypeName = BuiltInRegistries.ENTITY_TYPE.getKey(type).getPath().toUpperCase(Locale.ROOT);
 +                    updateInterval = UlyxConfig.getEntityUpdateIntervalFor(entityTypeName, updateInterval);
                      if (this.entityMap.containsKey(entity.getId())) {
                          throw (IllegalStateException)Util.pauseInIde(new IllegalStateException("Entity is already tracked!"));
-@@ -910,8 +917,8 @@
+@@ -910,8 +918,8 @@
                      if (entity instanceof ServerPlayer serverPlayer) {
                          this.updatePlayerStatus(serverPlayer, true);
 -                        ObjectIterator var7 = this.entityMap.values().iterator();
@@ -45,30 +46,151 @@
 +                            ChunkMap.TrackedEntity trackedEntity1 = (ChunkMap.TrackedEntity)var8.next();
                              if (trackedEntity1.entity != serverPlayer) {
                                  trackedEntity1.updatePlayer(serverPlayer);
-@@ -963,5 +970,9 @@
- 
-     protected void tick() {
--        this.newTrackerTick();
-+        if (UlyxConfig.isAsyncTrackerEnabled() && UlyxAsyncTracker.isEnabled()) {
-+            UlyxAsyncTracker.tick(this.level);
-+        } else {
-+            this.newTrackerTick();
+@@ -946,17 +954,68 @@
++    private UlyxAsyncTracker.@Nullable RangeBatch ulyx$submitTrackerRanges(Entity[] entities, int count) {
++        TickThread.ensureTickThread("Cannot snapshot entity trackers asynchronously");
++        List<UlyxAsyncTracker.RangeSnapshot> snapshots = new ArrayList<>();
++        Map<ReferenceList<ServerPlayer>, List<UlyxAsyncTracker.PlayerSnapshot>> playersByList = new IdentityHashMap<>();
++        for (int i = 0; i < count; i++) {
++            Entity entity = entities[i];
++            if (entity == null) {
++                continue;
++            }
++            TrackedEntity tracker = entity.moonrise$getTrackedEntity();
++            if (tracker == null) {
++                continue;
++            }
++            ChunkData chunkData = entity.moonrise$getChunkData();
++            TrackedChunk chunk = chunkData == null ? null : chunkData.nearbyPlayers;
++            ReferenceList<ServerPlayer> players = chunk == null ? null : chunk.getPlayers(NearbyMapType.VIEW_DISTANCE);
++            if (players == null || players.size() == 0) {
++                continue;
++            }
++            List<UlyxAsyncTracker.PlayerSnapshot> playerSnapshots = playersByList.computeIfAbsent(players, this::ulyx$snapshotTrackerPlayers);
++            snapshots.add(new UlyxAsyncTracker.RangeSnapshot(
++                i, entity.getX(), entity.getY(), entity.getZ(), tracker.getEffectiveRange(), tracker.ulyx$getVerticalRange(), playerSnapshots
++            ));
 +        }
-     }
++        return UlyxAsyncTracker.submit(count, snapshots);
++    }
++
++    private List<UlyxAsyncTracker.PlayerSnapshot> ulyx$snapshotTrackerPlayers(ReferenceList<ServerPlayer> players) {
++        List<UlyxAsyncTracker.PlayerSnapshot> snapshots = new ArrayList<>(players.size());
++        ServerPlayer[] playersRaw = players.getRawDataUnchecked();
++        for (int i = 0, size = players.size(); i < size; i++) {
++            ServerPlayer player = playersRaw[i];
++            snapshots.add(new UlyxAsyncTracker.PlayerSnapshot(
++                player.getX(), player.getY(), player.getZ(), this.getPlayerViewDistance(player)
++            ));
++        }
++        return List.copyOf(snapshots);
++    }
++
+     private void newTrackerTick() {
+         ServerEntityLookup entityLookup = (ServerEntityLookup)this.level.moonrise$getEntityLookup();
+         ReferenceList<Entity> trackerEntities = entityLookup.trackerEntities;
+         Entity[] trackerEntitiesRaw = (Entity[])trackerEntities.getRawDataUnchecked();
+-        int i = 0;
++        int len = trackerEntities.size();
++        UlyxAsyncTracker.RangeBatch ranges = null;
++        if (UlyxAsyncTracker.isEnabled()) {
++            ranges = this.ulyx$submitTrackerRanges(trackerEntitiesRaw, len);
++        }
  
-@@ -1209,4 +1220,5 @@
+-        for (int len = trackerEntities.size(); i < len; i++) {
++        for (int i = 0; i < len; i++) {
+             Entity entity = trackerEntitiesRaw[i];
++            if (entity == null) {
++                continue; // A tracker callback may remove a later entry in Moonrise's backing array.
++            }
+             ChunkMap.TrackedEntity tracker = entity.moonrise$getTrackedEntity();
+             if (tracker != null) {
+-                tracker.moonrise$tick(entity.moonrise$getChunkData().nearbyPlayers);
++                ChunkData chunkData = entity.moonrise$getChunkData();
++                tracker.ulyx$tick(chunkData == null ? null : chunkData.nearbyPlayers, ranges == null ? null : ranges.get(i));
++                if (entity.moonrise$getTrackedEntity() != tracker) {
++                    continue; // A tracking callback removed or replaced this tracker.
++                }
++                FullChunkStatus status = entity.moonrise$getChunkStatus();
+-                if (tracker.moonrise$hasPlayers() || entity.moonrise$getChunkStatus().isOrAfter(FullChunkStatus.ENTITY_TICKING)) {
++                if (tracker.moonrise$hasPlayers() || status != null && status.isOrAfter(FullChunkStatus.ENTITY_TICKING)) {
+                     tracker.serverEntity.sendChanges();
+                 }
+             }
+         }
+     }
+@@ -1096,5 +1154,9 @@
+ 
+         public final void moonrise$tick(TrackedChunk chunk) {
++            this.ulyx$tick(chunk, null);
++        }
++
++        private void ulyx$tick(TrackedChunk chunk, UlyxAsyncTracker.@Nullable RangeResult rangeResult) {
+             if (chunk == null) {
+                 this.moonrise$clearPlayers();
+             } else {
+@@ -1112,7 +1174,13 @@
+ 
+                     for (int len = players.size(); i < len; i++) {
+                         ServerPlayer player = playersRaw[i];
+-                        this.updatePlayer(player);
++                        if (player == null) {
++                            continue; // A tracker callback may remove a later entry in Moonrise's backing array.
++                        }
++                        this.ulyx$updatePlayer(player, i, rangeResult);
++                        if (this.entity.moonrise$getTrackedEntity() != this) {
++                            return;
++                        }
+                     }
+ 
+                     if (lastChunkUpdate != currChunkUpdate || lastTrackedChunk != chunk) {
+@@ -1209,4 +1277,5 @@
          public void removePlayer(ServerPlayer player) {
              AsyncCatcher.catchOp("player tracker clear");
 +
              if (this.seenBy.remove(player.connection)) {
                  this.serverEntity.removePairing(player);
-@@ -1219,4 +1231,5 @@
+@@ -1219,20 +1288,26 @@
          public void updatePlayer(ServerPlayer player) {
-             AsyncCatcher.catchOp("player tracker update");
++            this.ulyx$updatePlayer(player, 0, null);
++        }
 +
++        private void ulyx$updatePlayer(ServerPlayer player, int index, UlyxAsyncTracker.@Nullable RangeResult rangeResult) {
+             AsyncCatcher.catchOp("player tracker update");
              if (player != this.entity) {
-                 double vec3_dx = player.getX() - this.entity.getX();
-@@ -1244,14 +1257,15 @@
+-                double vec3_dx = player.getX() - this.entity.getX();
+-                double vec3_dz = player.getZ() - this.entity.getZ();
++                double x = this.entity.getX();
++                double y = this.entity.getY();
++                double z = this.entity.getZ();
++                double playerX = player.getX();
++                double playerY = player.getY();
++                double playerZ = player.getZ();
+                 int playerViewDistance = ChunkMap.this.getPlayerViewDistance(player);
+-                double d = Math.min(this.getEffectiveRange(), playerViewDistance * 16);
+-                double d1 = vec3_dx * vec3_dx + vec3_dz * vec3_dz;
+-                double d2 = d * d;
+-                boolean flag = d1 <= d2;
+-                if (flag && ChunkMap.this.level.paperConfig().entities.trackingRangeY.enabled) {
+-                    double rangeY = ChunkMap.this.level.paperConfig().entities.trackingRangeY.get(this.entity, -1);
+-                    if (rangeY != -1.0) {
+-                        double vec3_dy = player.getY() - this.entity.getY();
+-                        flag = vec3_dy * vec3_dy <= rangeY * rangeY;
+-                    }
+-                }
++                int trackingRange = this.getEffectiveRange();
++                int verticalRange = this.ulyx$getVerticalRange();
++                // Earlier tracking callbacks can move players/entities or change the ranges in this same tick.
++                Boolean computed = rangeResult == null ? null : rangeResult.getIfCurrent(
++                    index, x, y, z, playerX, playerY, playerZ, trackingRange, playerViewDistance, verticalRange
++                );
++                boolean flag = computed != null ? computed : UlyxAsyncTracker.isWithinRange(
++                    x, y, z, playerX, playerY, playerZ, trackingRange, playerViewDistance, verticalRange
++                );
+ 
+                 flag = flag
+                     && this.entity.broadcastToPlayer(player)
+@@ -1244,14 +1319,18 @@
                  if (flag) {
                      if (this.seenBy.add(player.connection)) {
 -                        if (PlayerTrackEntityEvent.getHandlerList().getRegisteredListeners().length == 0
@@ -85,7 +207,10 @@
 +                            return;
                          }
 -
-+                        if (!this.seenBy.contains(player.connection)) return;
++                        if (this.entity.moonrise$getTrackedEntity() != this || !this.seenBy.contains(player.connection)) {
++                            this.seenBy.remove(player.connection);
++                            return;
++                        }
 +                        this.serverEntity.addPairing(player);
 +                        if (this.seenBy.size() == 1) {
 +                            ChunkMap.this.level.debugSynchronizers().registerEntity(this.entity);
@@ -93,7 +218,19 @@
 +                        ChunkMap.this.level.debugSynchronizers().startTrackingEntity(player, this.entity);
                          this.serverEntity.onPlayerAdd();
                      }
-@@ -1269,5 +1283,5 @@
+@@ -1261,6 +1340,11 @@
+             }
+         }
+ 
++        private int ulyx$getVerticalRange() {
++            var range = ChunkMap.this.level.paperConfig().entities.trackingRangeY;
++            return range.enabled ? range.get(this.entity, -1) : -1;
++        }
++
+         private int scaledRange(int trackingDistance) {
+             return ChunkMap.this.level.getServer().getScaledTrackingDistance(trackingDistance);
+         }
+@@ -1269,5 +1353,5 @@
              Entity entity = this.entity;
              int range = this.range;
 -            if (entity.getPassengers() == ImmutableList.of()) {

@@ -1,23 +1,114 @@
 --- a/net/minecraft/world/level/NaturalSpawner.java
 +++ b/net/minecraft/world/level/NaturalSpawner.java
-@@ -14,4 +14,5 @@
- import java.util.Optional;
- import java.util.function.Consumer;
-+import java.util.function.Supplier;
- import java.util.stream.Stream;
- import net.minecraft.SharedConstants;
+@@ -3,4 +3,5 @@
+ import ca.spottedleaf.moonrise.common.list.ReferenceList;
+ import ca.spottedleaf.moonrise.common.misc.NearbyPlayers.NearbyMapType;
++import ca.spottedleaf.moonrise.common.util.TickThread;
+ import com.destroystokyo.paper.event.entity.PreCreatureSpawnEvent;
+ import com.destroystokyo.paper.exception.ServerInternalException;
 @@ -68,4 +69,5 @@
  import org.jspecify.annotations.Nullable;
  import org.slf4j.Logger;
 +import org.ulyxspigot.ulyxspigot.async.UlyxAsyncMobSpawning;
  
  public final class NaturalSpawner {
-@@ -129,4 +131,8 @@
-     static Biome getRoughBiome(BlockPos pos, ChunkAccess chunk) {
-         return (Biome)chunk.getNoiseBiome(QuartPos.fromBlock(pos.getX()), QuartPos.fromBlock(pos.getY()), QuartPos.fromBlock(pos.getZ())).value();
+@@ -93,6 +95,71 @@
+     ) {
+         PotentialCalculator potentialCalculator = new PotentialCalculator();
+-        Object2IntOpenHashMap<MobCategory> map = new Object2IntOpenHashMap();
+-
++        Object2IntOpenHashMap<MobCategory> map = new Object2IntOpenHashMap<>();
++        forEachCountedMob(entities, chunkGetter, (entity, category, blockPos, chunk) -> {
++            MobSpawnCost mobSpawnCost = getRoughBiome(blockPos, chunk).getMobSettings().getMobSpawnCost(entity.getType());
++            if (mobSpawnCost != null) {
++                potentialCalculator.addCharge(entity.blockPosition(), mobSpawnCost.charge());
++            }
++
++            if (calculator != null && entity instanceof Mob) {
++                calculator.addMob(chunk.getPos(), category);
++            }
++
++            map.addTo(category, 1);
++            if (countMobs) {
++                chunk.level.getChunkSource().chunkMap.updatePlayerMobTypeMap(entity);
++            }
++        });
++        return new NaturalSpawner.SpawnState(spawnableChunkCount, map, potentialCalculator, calculator);
 +    }
 +
-+    public static NaturalSpawner.SpawnState createState(ServerLevel level, Supplier<NaturalSpawner.SpawnState> syncComputer) {
-+        return UlyxAsyncMobSpawning.createState(level, syncComputer);
++    public static NaturalSpawner.SpawnState createState(
++        ServerLevel level, int spawnableChunkCount, Iterable<Entity> entities, NaturalSpawner.ChunkGetter chunkGetter,
++        LocalMobCapCalculator calculator, boolean countMobs
++    ) {
++        TickThread.ensureTickThread("Cannot capture live mob caps asynchronously");
++        if (!UlyxAsyncMobSpawning.isEnabled() || (calculator == null && !countMobs)) {
++            return createState(spawnableChunkCount, entities, chunkGetter, calculator, countMobs);
++        }
++
++        List<UlyxAsyncMobSpawning.MobSnapshot> snapshot = new ArrayList<>();
++        List<Entity> playerCapMobs = new ArrayList<>();
++        List<LocalCapMob> localCapMobs = new ArrayList<>();
++        forEachCountedMob(entities, chunkGetter, (entity, category, blockPos, chunk) -> {
++            MobSpawnCost cost = getRoughBiome(blockPos, chunk).getMobSettings().getMobSpawnCost(entity.getType());
++            double charge = cost == null ? 0.0 : cost.charge();
++            BlockPos chargePos = cost == null ? blockPos : entity.blockPosition();
++            snapshot.add(new UlyxAsyncMobSpawning.MobSnapshot(category, chargePos.getX(), chargePos.getY(), chargePos.getZ(), charge));
++            if (calculator != null && entity instanceof Mob) {
++                localCapMobs.add(new LocalCapMob(chunk.getPos(), category));
++            }
++            if (countMobs) {
++                playerCapMobs.add(entity);
++            }
++        });
++
++        // Only the immutable snapshot goes to the worker; live cap updates also must finish this tick.
++        UlyxAsyncMobSpawning.Counts counts = UlyxAsyncMobSpawning.calculate(snapshot, () -> {
++            if (calculator != null) {
++                for (LocalCapMob mob : localCapMobs) {
++                    calculator.addMob(mob.pos(), mob.category());
++                }
++            }
++            for (Entity mob : playerCapMobs) {
++                level.getChunkSource().chunkMap.updatePlayerMobTypeMap(mob);
++            }
++        });
++        return new NaturalSpawner.SpawnState(spawnableChunkCount, counts.categoryCounts(), counts.potential(), calculator);
++    }
++
++    private record LocalCapMob(ChunkPos pos, MobCategory category) {
++    }
++
++    @FunctionalInterface
++    private interface CountedMobConsumer {
++        void accept(Entity entity, MobCategory category, BlockPos blockPos, LevelChunk chunk);
++    }
++
++    private static void forEachCountedMob(Iterable<Entity> entities, NaturalSpawner.ChunkGetter chunkGetter, CountedMobConsumer consumer) {
+         for (Entity entity : entities) {
+             if (!(entity instanceof Mob mob && (mob.isPersistenceRequired() || mob.requiresCustomPersistence()))) {
+@@ -105,24 +172,8 @@
+                     )) {
+                     BlockPos blockPos = entity.blockPosition();
+-                    chunkGetter.query(ChunkPos.asLong(blockPos), chunk -> {
+-                        MobSpawnCost mobSpawnCost = getRoughBiome(blockPos, chunk).getMobSettings().getMobSpawnCost(entity.getType());
+-                        if (mobSpawnCost != null) {
+-                            potentialCalculator.addCharge(entity.blockPosition(), mobSpawnCost.charge());
+-                        }
+-
+-                        if (calculator != null && entity instanceof Mob) {
+-                            calculator.addMob(chunk.getPos(), category);
+-                        }
+-
+-                        map.addTo(category, 1);
+-                        if (countMobs) {
+-                            chunk.level.getChunkSource().chunkMap.updatePlayerMobTypeMap(entity);
+-                        }
+-                    });
++                    chunkGetter.query(ChunkPos.asLong(blockPos), chunk -> consumer.accept(entity, category, blockPos, chunk));
+                 }
+             }
+         }
+-
+-        return new NaturalSpawner.SpawnState(spawnableChunkCount, map, potentialCalculator, calculator);
      }
  

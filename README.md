@@ -14,6 +14,8 @@ The build reconstructs the official Paper server, runs Vineflower 1.11.2 on the 
 
 ## Run and tune
 
+See [the UniverseSpigot comparison and port status](UNIVERSE.md) and [world tick ownership notes](WORLD-TICKING.md). Asynchronous tracking and mob counting are experimental snapshot calculations. Use a restart when changing worker options. `behavior.disableBlockTicking`, `disableFluidTicking` and `disableBlockEvents` can stall farms and accumulate queued work. Leave them off for survival.
+
 Run the built JAR in a dedicated directory with `java --add-modules jdk.incubator.vector -jar UlyxSpigot-0.1.0.jar --nogui`. Follow the Minecraft EULA instructions on first launch. See [defaults](paper-server/src/main/resources/configurations/ulyxspigot.yml). Back up existing configurations and worlds when migrating. Legacy settings are reported in the server log; the template is version 2.
 
 * `performance.map-palette-deduplication`: optional bounded per-image dictionary for plugin map images. Transparent pixels use index zero. A noisy image or large palette falls back to the normal matcher. Off by default. Paper cache integrations take precedence.
@@ -22,7 +24,7 @@ Run the built JAR in a dedicated directory with `java --add-modules jdk.incubato
 * `performance.hoppers.idle-backoff.enabled`: backs off empty hopper probes up to `max-ticks` (8 by default), with live input checks and regular transfer cooldowns. Disabled by default.
 * `performance.dirty-inventory-tracking`: avoids work on unchanged empty slots while still checking the client's slot state. Disabled by default.
 * `performance.player-autosave-budget.enabled`: limits periodic player snapshots by time (`microseconds`, default 1500) and Paper's per-tick save cap. It always allows the first due save and leaves explicit saves and shutdown saves outside the budget. Disabled by default.
-* `performance.collect-world-mspt`: collect timing data without parallel world mutation. Live entity tracking, pathfinding, chunk serialization and spawning run on the owning thread. `asynchronous.data-saving.enabled` moves player snapshot compression and writes to ordered workers.
+* `performance.collect-world-mspt`: collect timing data without parallel world mutation. Visibility events, live pathfinding and mob creation run on the owning thread. `asynchronous.data-saving.enabled` moves player snapshot compression and writes to ordered workers.
 * Scheduler changes require restart. Tick intervals larger than 1 change simulation timing. World save suppression can increase memory usage and discard progress. Keep it off for persistent worlds.
 
 ### Adaptive options
