@@ -39,6 +39,16 @@ public final class TransferProbe extends JavaPlugin implements Listener {
         });
         world = Bukkit.getWorlds().getFirst();
         world.setChunkForceLoaded(0, 0, true);
+        var stand = world.spawn(new Location(world, x, 108, z), org.bukkit.entity.ArmorStand.class);
+        try {
+            Location dest = new Location(world, x + 1, 108, z);
+            if (!stand.teleport(dest) || stand.getLocation().distanceSquared(dest) > 0.001) {
+                throw new AssertionError("Bukkit teleport failed");
+            }
+            getLogger().info("PASS Bukkit teleport");
+        } finally {
+            stand.remove();
+        }
         if (Boolean.getBoolean("ulyx.verifyRestart")) {
             later(10, () -> {
                 verify(0, 0, 16);

@@ -13,6 +13,11 @@
 +    static final PointersSupplier<org.bukkit.entity.Entity> POINTERS_SUPPLIER = PointersSupplier.<org.bukkit.entity.Entity>builder()
          .resolving(Identity.DISPLAY_NAME, CommandSender::name)
          .resolving(Identity.UUID, org.bukkit.entity.Entity::getUniqueId)
+@@ -287,3 +288,3 @@
+     public boolean teleport(Location location, TeleportCause cause) {
+-        return this.teleport(location, cause);
++        return this.teleport(location, cause, new TeleportFlag[0]);
+     }
 @@ -300,26 +301,30 @@
          Entity entity = this.getHandle();
          if (entity.isAlive() && entity.valid) {
