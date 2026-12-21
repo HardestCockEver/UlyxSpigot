@@ -5,6 +5,8 @@ import ca.spottedleaf.moonrise.common.util.TickThread;
 import ca.spottedleaf.moonrise.patches.chunk_system.level.chunk.ChunkData;
 import ca.spottedleaf.moonrise.patches.chunk_system.level.entity.server.ServerEntityLookup;
 import java.util.List;
+import java.util.IdentityHashMap;
+import java.util.function.Function;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -20,6 +22,49 @@ import org.jspecify.annotations.Nullable;
 
 public final class UlyxAsyncTracker {
    private static volatile @Nullable ThreadPoolExecutor executor;
+   private static final java.util.concurrent.atomic.AtomicBoolean busy = new java.util.concurrent.atomic.AtomicBoolean();
+
+   // Owned by one ChunkMap. Probe again after a second if the worker misses most deadlines.
+   public static final class Admission {
+      private int cooldown;
+
+      public boolean allow(int entities, int players) {
+         if (cooldown > 0) {
+            cooldown--;
+            return false;
+         }
+         return enough((long)entities * players) && isEnabled() && !busy.get();
+      }
+
+      public boolean enough(long pairs) {
+         // Conservative initial floor based on the 75-player dense arena, not a break-even guarantee.
+         return pairs >= 75 * 75;
+      }
+
+      public void record(long ready, long total) {
+         if (ready * 2 < total) cooldown = 20;
+      }
+   }
+
+   /** Tick-local identity keys never leave the capture thread. */
+   public static final class Viewers<T> {
+      private final IdentityHashMap<T, PlayerSnapshot> snapshots;
+      private final Function<T, PlayerSnapshot> capture;
+
+      public Viewers(int size, Function<T, PlayerSnapshot> capture) {
+         this.snapshots = new IdentityHashMap<>(size);
+         this.capture = capture;
+      }
+
+      public PlayerSnapshot get(T viewer) {
+         PlayerSnapshot snapshot = snapshots.get(viewer);
+         if (snapshot == null) {
+            snapshot = capture.apply(viewer);
+            snapshots.put(viewer, snapshot);
+         }
+         return snapshot;
+      }
+   }
 
    private UlyxAsyncTracker() {
    }
@@ -49,26 +94,34 @@ public final class UlyxAsyncTracker {
       }
 
       List<RangeSnapshot> inputs = List.copyOf(snapshots);
-      RangeBatch batch = new RangeBatch(trackerCount);
+      RangeBatch batch = new RangeBatch(trackerCount, inputs);
+      if (!busy.compareAndSet(false, true)) return null;
       try {
          // A busy worker rejects the batch; the tick never waits or queues stale snapshots.
          worker.execute(() -> {
-            for (RangeSnapshot input : inputs) {
-               if (Thread.currentThread().isInterrupted()) {
-                  return;
-               }
-               boolean[] inRange = new boolean[input.players().size()];
-               for (int i = 0; i < inRange.length; i++) {
-                  PlayerSnapshot player = input.players().get(i);
-                  inRange[i] = isWithinRange(input.x(), input.y(), input.z(), player.x(), player.y(), player.z(),
-                     input.trackingRange(), player.viewDistance(), input.verticalRange());
-               }
-               batch.results.set(input.trackerIndex(), new RangeResult(input, inRange));
+            try {
+               compute(inputs, batch);
+            } finally {
+               busy.set(false);
             }
          });
          return batch;
       } catch (RejectedExecutionException ignored) {
+         busy.set(false);
          return null;
+      }
+   }
+
+   private static void compute(List<RangeSnapshot> inputs, RangeBatch batch) {
+      for (RangeSnapshot input : inputs) {
+         if (Thread.currentThread().isInterrupted()) return;
+         boolean[] inRange = new boolean[input.players().size()];
+         for (int i = 0; i < inRange.length; i++) {
+            PlayerSnapshot player = input.players().get(i);
+            inRange[i] = isWithinRange(input.x(), input.y(), input.z(), player.x(), player.y(), player.z(),
+               input.trackingRange(), player.viewDistance(), input.verticalRange());
+         }
+         batch.results.set(input.trackerIndex(), new RangeResult(input, inRange));
       }
    }
 
@@ -98,9 +151,29 @@ public final class UlyxAsyncTracker {
    }
 
    public static final class RangeBatch {
+      private long readyPairs;
+
+      public long readyPairs() {
+         return readyPairs;
+      }
+
+      public @Nullable RangeResult consume(int index) {
+         RangeResult result = get(index);
+         if (result != null) readyPairs += result.inRange.length;
+         return result;
+      }
       private final AtomicReferenceArray<RangeResult> results;
 
-      private RangeBatch(int trackerCount) {
+      private final long totalPairs;
+
+      public long totalPairs() {
+         return totalPairs;
+      }
+
+      private RangeBatch(int trackerCount, List<RangeSnapshot> inputs) {
+         long pairs = 0;
+         for (RangeSnapshot input : inputs) pairs += input.players().size();
+         this.totalPairs = pairs;
          this.results = new AtomicReferenceArray<>(trackerCount);
       }
 

@@ -57,8 +57,25 @@ public final class AdaptiveRegression {
     }
 
     private static void checkTrackerSnapshots() {
+        var policy = new UlyxAsyncTracker.Admission();
+        check(!policy.allow(100, 100));
         UlyxAsyncTracker.reconfigure(true);
         try {
+            check(!policy.allow(100, 1) && policy.allow(75, 75));
+            policy.record(10, 100);
+            for (int i = 0; i < 20; i++) check(!policy.allow(100, 100));
+            check(policy.allow(100, 100));
+            policy.record(99, 100);
+            check(policy.allow(100, 100));
+            var captures = new java.util.concurrent.atomic.AtomicInteger();
+            java.util.function.Function<String, UlyxAsyncTracker.PlayerSnapshot> capture =
+                key -> new UlyxAsyncTracker.PlayerSnapshot(captures.incrementAndGet(), 0, 0, 3);
+            var pass = new UlyxAsyncTracker.Viewers<>(2, capture);
+            String a = new String("viewer"), b = new String("viewer");
+            var first = List.of(pass.get(a), pass.get(b));
+            var second = List.of(pass.get(b), pass.get(a));
+            check(first.get(0) == second.get(1) && first.get(0) != second.get(0) && captures.get() == 2);
+            check(new UlyxAsyncTracker.Viewers<>(2, capture).get(a) != first.get(0));
             var viewers = new java.util.ArrayList<UlyxAsyncTracker.PlayerSnapshot>();
             viewers.add(new UlyxAsyncTracker.PlayerSnapshot(32, 3, 0, 2));
             viewers.add(new UlyxAsyncTracker.PlayerSnapshot(32, 4, 0, 2));
@@ -70,8 +87,12 @@ public final class AdaptiveRegression {
             while (batch.get(0) == null && System.nanoTime() - start < 2_000_000_000L) {
                 java.util.concurrent.locks.LockSupport.parkNanos(100_000L);
             }
-            var result = batch.get(0);
+            var result = batch.consume(0);
+            check(batch.readyPairs() == 2 && batch.totalPairs() == 2);
             check(result != null);
+            check(result.getIfCurrent(2, 0, 0, 0, 32, 3, 0, 48, 2, 3) == null);
+            check(result.getIfCurrent(0, 100, 0, 0, 32, 3, 0, 48, 2, 3) == null);
+            check(result.getIfCurrent(0, 0, 0, 0, 32, 4, 0, 48, 2, 3) == null);
             check(Boolean.TRUE.equals(result.getIfCurrent(0, 0, 0, 0, 32, 3, 0, 48, 2, 3)));
             check(Boolean.FALSE.equals(result.getIfCurrent(1, 0, 0, 0, 32, 4, 0, 48, 2, 3)));
             check(result.getIfCurrent(0, 0, 0, 0, 33, 3, 0, 48, 2, 3) == null);
