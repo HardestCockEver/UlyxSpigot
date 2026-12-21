@@ -34,15 +34,19 @@
 +        this.moonrise$setEntityLookup(new ServerEntityLookup(this, this.new EntityCallbacks()));
          this.chunkTaskScheduler = new ChunkTaskScheduler(this);
          this.entityDataController = new EntityDataController(
-@@ -782,4 +790,35 @@
+@@ -782,4 +790,39 @@
      }
  
 +    static boolean ulyxTickDue(long tick, int interval) {
 +        return interval <= 1 || tick % interval == 0L;
 +    }
 +
-+    long ulyxTickCadence(long gameTime) {
++    private long ulyxTickCadence(long gameTime) {
 +        return this.tickTime ? gameTime : this.server.getTickCount();
++    }
++
++    public boolean ulyxWorldTickDue(int interval) {
++        return interval <= 1 || ulyxTickDue(this.ulyxTickCadence(this.getGameTime()), interval);
 +    }
 +
 +    // Only sample during sustained overload. Sprint/step commands must retain Paper's limits.
@@ -70,14 +74,14 @@
 +
      public void tick(BooleanSupplier hasTimeLeft) {
          ProfilerFiller profilerFiller = Profiler.get();
-@@ -807,5 +846,5 @@
+@@ -807,5 +850,5 @@
              }
  
 -            if ((Boolean)this.getGameRules().get(GameRules.ADVANCE_WEATHER) && this.isRaining()) {
 +            if (!UlyxConfig.isBehaviorDisableWeatherCycle() && (Boolean)this.getGameRules().get(GameRules.ADVANCE_WEATHER) && this.isRaining()) {
                  this.resetWeatherCycle();
              }
-@@ -818,10 +857,30 @@
+@@ -818,10 +861,30 @@
  
          profilerFiller.push("tickPending");
 +        long gameTime = this.getGameTime();
@@ -111,25 +115,25 @@
 +            }
              profilerFiller.pop();
          }
-@@ -835,5 +894,5 @@
+@@ -835,5 +898,5 @@
          this.getChunkSource().tick(hasTimeLeft, true);
          profilerFiller.popPush("blockEvents");
 -        if (runsNormally) {
 +        if (runsNormally && ulyxTickDue(cadence, UlyxConfig.worldTickInterval("event"))) {
              this.runBlockEvents();
          }
-@@ -860,4 +919,5 @@
+@@ -860,4 +923,5 @@
              ActivationRange.activateEntities(this);
              this.entityTickList.forEach(entity -> {
 +                entity.activatedPriorityReset = false;
                  if (!entity.isRemoved() && !tickRateManager.isEntityFrozen(entity)) {
                      profilerFiller.push("checkDespawn");
-@@ -973,12 +1033,21 @@
+@@ -973,12 +1037,22 @@
      }
  
 +    boolean ulyxPrecipitationDue() {
 +        return !this.paperConfig().environment.disableIceAndSnow
-+            && ulyxTickDue(this.ulyxTickCadence(this.getGameTime()), UlyxConfig.getPerformanceTickingWorldTicksBetweenPrecipitationUpdates());
++            && this.ulyxWorldTickDue(UlyxConfig.getPerformanceTickingWorldTicksBetweenPrecipitationUpdates());
 +    }
 +
      public void tickChunk(LevelChunk chunk, int randomTickSpeed) {
@@ -137,10 +141,11 @@
 -        ChunkPos pos = chunk.getPos();
 -        int minBlockX = pos.getMinBlockX();
 -        int minBlockZ = pos.getMinBlockZ();
-+        this.tickChunk(chunk, randomTickSpeed, this.ulyxPrecipitationDue());
++        this.tickChunk(chunk, randomTickSpeed, this.ulyxPrecipitationDue(),
++            this.ulyxWorldTickDue(UlyxConfig.getPerformanceTickingWorldTicksBetweenChunkUpdate()));
 +    }
 +
-+    void tickChunk(LevelChunk chunk, int randomTickSpeed, boolean precipitation) {
++    void tickChunk(LevelChunk chunk, int randomTickSpeed, boolean precipitation, boolean randomTicks) {
          ProfilerFiller profilerFiller = Profiler.get();
          profilerFiller.push("iceandsnow");
 -        if (!this.paperConfig().environment.disableIceAndSnow) {
@@ -151,14 +156,21 @@
 +            int minBlockZ = pos.getMinBlockZ();
              for (int i = 0; i < randomTickSpeed; i++) {
                  if (simpleRandom.nextInt(48) == 0) {
-@@ -1170,5 +1239,5 @@
+@@ -989,5 +1063,5 @@
+ 
+         profilerFiller.popPush("tickBlocks");
+-        if (randomTickSpeed > 0) {
++        if (randomTicks && randomTickSpeed > 0) {
+             this.optimiseRandomTick(chunk, randomTickSpeed);
+         }
+@@ -1170,5 +1244,5 @@
          boolean isRaining = this.isRaining();
          if (this.canHaveWeather()) {
 -            if ((Boolean)this.getGameRules().get(GameRules.ADVANCE_WEATHER)) {
 +            if (!UlyxConfig.isBehaviorDisableWeatherCycle() && (Boolean)this.getGameRules().get(GameRules.ADVANCE_WEATHER)) {
                  int clearWeatherTime = this.serverLevelData.getClearWeatherTime();
                  int thunderTime = this.serverLevelData.getThunderTime();
-@@ -1252,4 +1321,7 @@
+@@ -1252,4 +1326,7 @@
      @VisibleForTesting
      public void resetWeatherCycle() {
 +        if (UlyxConfig.isBehaviorDisableWeatherCycle()) {
@@ -166,7 +178,7 @@
 +        }
          this.serverLevelData.setRaining(false, Cause.SLEEP);
          if (!this.serverLevelData.isRaining()) {
-@@ -1301,4 +1373,11 @@
+@@ -1301,4 +1378,11 @@
              if (currentlyTickingEntity.get() == null) {
                  currentlyTickingEntity.lazySet(entity);
 +            }
@@ -178,7 +190,7 @@
 +                }
              }
  
-@@ -1332,4 +1411,11 @@
+@@ -1332,4 +1416,11 @@
          if (!passengerEntity.isRemoved() && passengerEntity.getVehicle() == ridingEntity) {
              if (passengerEntity instanceof Player || this.entityTickList.contains(passengerEntity)) {
 +                if (!(passengerEntity instanceof Player)) {
@@ -190,7 +202,7 @@
 +
                  passengerEntity.setOldPosAndRot();
                  passengerEntity.tickCount++;
-@@ -1378,15 +1464,8 @@
+@@ -1378,15 +1469,8 @@
  
      public void saveIncrementally(boolean doFull) {
 -        if (doFull) {
@@ -208,7 +220,7 @@
 +            this.saveWorldDataTag();
          }
      }
-@@ -1398,5 +1477,6 @@
+@@ -1398,5 +1482,6 @@
      public void save(@Nullable ProgressListener progress, boolean flush, boolean skipSave, boolean close) {
          ServerChunkCache chunkSource = this.getChunkSource();
 -        if (!skipSave) {
@@ -216,7 +228,7 @@
 +        if (!skipSave && !disabled) {
              Bukkit.getPluginManager().callEvent(new WorldSaveEvent(this.getWorld()));
              if (progress != null) {
-@@ -1412,9 +1492,11 @@
+@@ -1412,9 +1497,11 @@
                  chunkSource.save(flush);
              }
 +        } else if (disabled && flush && !close) {
@@ -229,7 +241,7 @@
 +                chunkSource.close(!skipSave && !disabled);
              } catch (IOException var7) {
                  throw new RuntimeException(var7);
-@@ -1422,4 +1504,10 @@
+@@ -1422,4 +1509,10 @@
          }
  
 +        if (!disabled) {
@@ -240,14 +252,14 @@
 +    private void saveWorldDataTag() {
          this.serverLevelData.setCustomBossEvents(this.server.getCustomBossEvents().save(this.registryAccess()));
          this.levelStorageAccess.saveDataTag(this.server.registryAccess(), this.serverLevelData, this.server.getPlayerList().getSingleplayerData());
-@@ -1591,5 +1679,5 @@
+@@ -1591,5 +1684,5 @@
  
      public void removePlayerImmediately(ServerPlayer player, Entity.RemovalReason reason) {
 -        player.remove(reason, null);
 +        player.remove(reason, (org.bukkit.event.entity.EntityRemoveEvent.Cause)null);
      }
  
-@@ -2014,18 +2102,48 @@
+@@ -2014,18 +2107,48 @@
          double speed
      ) {
 -        ClientboundLevelParticlesPacket clientboundLevelParticlesPacket = new ClientboundLevelParticlesPacket(
@@ -310,7 +322,7 @@
 +        }
      }
  
-@@ -2146,5 +2264,6 @@
+@@ -2146,5 +2269,6 @@
      @Override
      public boolean noSave() {
 -        return this.noSave;
@@ -318,7 +330,7 @@
 +        return this.noSave || UlyxConfig.isBehaviorDisableWorldDataSaving();
      }
  
-@@ -2437,5 +2556,5 @@
+@@ -2437,5 +2561,5 @@
              return map.object2IntEntrySet()
                  .stream()
 -                .sorted(Comparator.comparing(Entry::getIntValue).reversed())

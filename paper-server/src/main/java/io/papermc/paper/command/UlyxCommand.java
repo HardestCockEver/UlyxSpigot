@@ -135,7 +135,7 @@ public final class UlyxCommand extends Command {
             }
          }
       } else {
-         sender.sendMessage("[UlyxSpigot] asynchronous.world-ticking.enabled is false. Enable it and restart server first.");
+          sender.sendMessage("[UlyxSpigot] Per-world MSPT collection is disabled. Enable performance.collect-world-mspt and run /ulyx reload.");
       }
    }
 

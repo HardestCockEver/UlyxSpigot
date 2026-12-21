@@ -13,6 +13,7 @@ io/papermc/paper/configuration/PaperConfigurations
 io/papermc/paper/configuration/WorldConfiguration
 io/papermc/paper/entity/activation/ActivationRange
 net/minecraft/advancements/criterion/SimpleCriterionTrigger
+net/minecraft/commands/Commands
 net/minecraft/commands/arguments/EntityArgument
 net/minecraft/nbt/SnbtGrammar
 net/minecraft/network/protocol/game/ClientboundLevelChunkPacketData
@@ -31,6 +32,7 @@ net/minecraft/server/network/ServerCommonPacketListenerImpl
 net/minecraft/server/network/ServerConnectionListener
 net/minecraft/server/network/ServerGamePacketListenerImpl
 net/minecraft/server/network/ServerLoginPacketListenerImpl
+net/minecraft/server/network/ServerTextFilter
 net/minecraft/server/players/PlayerList
 net/minecraft/server/players/SleepStatus
 net/minecraft/stats/ServerStatsCounter

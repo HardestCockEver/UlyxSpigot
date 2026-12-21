@@ -12,16 +12,25 @@
 +import org.ulyxspigot.ulyxspigot.UlyxConfig;
  
  public class ServerChunkCache extends ChunkSource implements ChunkSystemServerChunkCache {
-@@ -171,6 +173,7 @@
-         Objects.checkFromToIndex(0, size, raw.length);
- 
+@@ -166,4 +168,11 @@
+         ServerLevel world = this.level;
+         int randomTickSpeed = (Integer)world.getGameRules().get(GameRules.RANDOM_TICK_SPEED);
 +        boolean precipitation = world.ulyxPrecipitationDue();
++        // Spawning and weather have their own schedules. Only gate random block ticks here.
++        boolean randomTicks = world.ulyxWorldTickDue(UlyxConfig.getPerformanceTickingWorldTicksBetweenChunkUpdate());
++        if (!precipitation && !randomTicks) {
++            return;
++        }
++
+         ReferenceList<LevelChunk> entityTickingChunks = world.moonrise$getEntityTickingChunks();
+         LevelChunk[] raw = (LevelChunk[])entityTickingChunks.getRawDataUnchecked();
+@@ -173,4 +182,4 @@
          for (int i = 0; i < size; i++) {
 -            world.tickChunk(raw[i], randomTickSpeed);
-+            world.tickChunk(raw[i], randomTickSpeed, precipitation);
++            world.tickChunk(raw[i], randomTickSpeed, precipitation, randomTicks);
              if ((i & 7) == 0) {
                  this.level.getServer().moonrise$executeMidTickTasks();
-@@ -203,5 +206,22 @@
+@@ -203,5 +212,22 @@
          }
  
 -        this.dataStorage = new DimensionDataStorage(path, fixerUpper, level.registryAccess());
@@ -45,7 +54,7 @@
 +        };
          this.ticketStorage = (TicketStorage)this.dataStorage.computeIfAbsent(TicketStorage.TYPE);
          this.chunkMap = new ChunkMap(
-@@ -374,5 +394,10 @@
+@@ -374,5 +400,10 @@
  
      public void save(boolean flush) {
 -        this.chunkMap.saveAllChunks(flush);
@@ -57,7 +66,7 @@
 +        }
      }
  
-@@ -382,6 +407,11 @@
+@@ -382,6 +413,11 @@
  
      public void close(boolean save) throws IOException {
 -        this.dataStorage.close();
@@ -71,26 +80,7 @@
 +        }
      }
  
-@@ -412,12 +442,14 @@
-     private void tickChunks() {
-         long gameTime = this.level.getGameTime();
--        long l = gameTime - this.lastInhabitedUpdate;
--        this.lastInhabitedUpdate = gameTime;
-         if (!this.level.isDebug()) {
-             ProfilerFiller profilerFiller = Profiler.get();
-             profilerFiller.push("pollingChunks");
--            if (this.level.tickRateManager().runsNormally()) {
-+            // Throttle simulation only. Chunk loading, tracking and block broadcasts must keep running.
-+            if (this.level.tickRateManager().runsNormally()
-+                && ServerLevel.ulyxTickDue(this.level.ulyxTickCadence(gameTime), UlyxConfig.getPerformanceTickingWorldTicksBetweenChunkUpdate())) {
-+                long elapsed = gameTime - this.lastInhabitedUpdate;
-+                this.lastInhabitedUpdate = gameTime;
-                 profilerFiller.push("tickingChunks");
--                this.tickChunks(profilerFiller, l);
-+                this.tickChunks(profilerFiller, elapsed);
-                 profilerFiller.pop();
-             }
-@@ -445,29 +477,32 @@
+@@ -445,29 +481,32 @@
          profiler.push("naturalSpawnCount");
          int naturalSpawnChunkCount = this.distanceManager.getNaturalSpawnChunkCount();
 -        NaturalSpawner.SpawnState spawnState;

@@ -15,7 +15,6 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import net.minecraft.server.level.ServerLevel;
-import org.bukkit.Bukkit;
 
 public final class UlyxAsyncWorldTicking {
    private static final long WINDOW_5S_NANOS = TimeUnit.SECONDS.toNanos(5L);
@@ -28,9 +27,10 @@ public final class UlyxAsyncWorldTicking {
    }
 
    public static void reconfigure(boolean shouldEnable, int configuredThreads) {
-      timings = shouldEnable ? new ConcurrentHashMap<>() : null;
-      if (shouldEnable) {
-         Bukkit.getLogger().warning("[UlyxSpigot] asynchronous.world-ticking.enabled now collects per-world MSPT only. Worlds tick serially; thread count ignored.");
+      if (!shouldEnable) {
+         timings = null;
+      } else if (timings == null) {
+         timings = new ConcurrentHashMap<>();
       }
    }
 

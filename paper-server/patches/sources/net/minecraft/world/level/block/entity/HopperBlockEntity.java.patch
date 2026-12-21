@@ -31,28 +31,31 @@
 +    private static final int[] DOUBLE_CHEST_SLOTS = createFlatSlots(54);
      private static final int NO_COOLDOWN_TIME = -1;
      private static final Component DEFAULT_NAME = Component.translatable("container.hopper");
-@@ -53,4 +58,8 @@
+@@ -53,4 +58,10 @@
      public int cooldownTime = -1;
      private long tickedGameTime;
 +    private int idleProbeDelay;
 +    private long lastIdleProbe;
 +    private @Nullable BlockState idleSourceState;
 +    private @Nullable BlockState idleTargetState;
++    private @Nullable Container fullTarget;
++    private long lastFullTargetProbe;
      private Direction facing;
      public List<HumanEntity> transaction = new ArrayList<>();
-@@ -87,4 +96,5 @@
+@@ -87,4 +98,5 @@
      public void setMaxStackSize(int size) {
          this.maxStack = size;
 +        this.wakeFromIdle();
      }
  
-@@ -96,4 +106,5 @@
+@@ -96,4 +108,6 @@
      protected void loadAdditional(ValueInput input) {
          super.loadAdditional(input);
 +        this.wakeFromIdle();
++        this.fullTarget = null;
          this.items = NonNullList.withSize(this.getContainerSize(), ItemStack.EMPTY);
          if (!this.tryLoadLootTable(input)) {
-@@ -119,5 +130,9 @@
+@@ -119,5 +133,9 @@
      public ItemStack removeItem(int index, int count) {
          this.unpackLootTable(null);
 -        return ContainerHelper.removeItem(this.getItems(), index, count);
@@ -63,7 +66,7 @@
 +        return removed;
      }
  
-@@ -126,9 +141,19 @@
+@@ -126,9 +144,20 @@
          this.getItems().set(index, stack);
          stack.limitSize(this.getMaxStackSize(stack));
 +        this.wakeFromIdle();
@@ -72,6 +75,7 @@
      public void setBlockState(BlockState blockState) {
 +        if (this.getBlockState() != blockState) {
 +            this.wakeFromIdle();
++            this.fullTarget = null;
 +        }
          super.setBlockState(blockState);
          this.facing = (Direction)blockState.getValue(HopperBlock.FACING);
@@ -83,7 +87,7 @@
 +        super.setChanged();
      }
  
-@@ -140,16 +165,146 @@
+@@ -140,16 +169,152 @@
          blockEntity.cooldownTime--;
          blockEntity.tickedGameTime = level.getGameTime();
 -        if (!blockEntity.isOnCooldown()) {
@@ -98,36 +102,42 @@
 -    private static int getFullState(HopperBlockEntity hopper) {
 -        hopper.unpackLootTable(null);
 -        List<ItemStack> hopperItems = hopper.items;
-+        if (UlyxRedstoneLimiter.tryAcquireHopper(level)) {
-+            if (!blockEntity.isOnCooldown()) {
-+                blockEntity.setCooldown(0);
-+                int idleCap = UlyxConfig.idleHopperMaxTicks();
-+                int hopperCheck = level.spigotConfig.hopperCheck;
-+                boolean allowIdle = idleCap > 1 && blockEntity.getClass() == HopperBlockEntity.class && !level.isClientSide()
-+                    && idleCap / Math.max(1, hopperCheck) >= 2
-+                    && state.getValue(HopperBlock.ENABLED)
-+                    && HopperInventorySearchEvent.getHandlerList().getRegisteredListeners().length == 0;
-+                // Search listeners can supply an inventory even when the physical inputs are empty.
-+                if (!allowIdle) {
-+                    if (blockEntity.idleProbeDelay != 0) {
-+                        blockEntity.wakeFromIdle();
-+                    }
-+                } else if (blockEntity.waitingForIdleProbe(blockEntity.tickedGameTime, idleCap, hopperCheck)) {
-+                    if (blockEntity.checkIdleInputs(level, pos, false)) {
-+                        blockEntity.applyFailedMoveCooldown(level, PushResult.SKIPPED, true);
-+                        return;
-+                    }
-+                    blockEntity.wakeFromIdle();
++        if (blockEntity.isOnCooldown()) {
++            return;
++        }
++        blockEntity.setCooldown(0);
++        int idleCap = UlyxConfig.idleHopperMaxTicks();
++        int hopperCheck = level.spigotConfig.hopperCheck;
++        boolean allowIdle = idleCap > 1 && blockEntity.getClass() == HopperBlockEntity.class && !level.isClientSide()
++            && idleCap / Math.max(1, hopperCheck) >= 2
++            && state.getValue(HopperBlock.ENABLED)
++            && HopperInventorySearchEvent.getHandlerList().getRegisteredListeners().length == 0;
++        // Search listeners can supply an inventory even when the physical inputs are empty.
++        if (!allowIdle) {
++            if (blockEntity.idleProbeDelay != 0) {
++                blockEntity.wakeFromIdle();
++            }
++        } else if (blockEntity.waitingForIdleProbe(blockEntity.tickedGameTime, idleCap, hopperCheck)) {
++            if (blockEntity.checkIdleInputs(level, pos, false)) {
++                if (hopperCheck > 1) {
++                    blockEntity.setCooldown(hopperCheck);
 +                }
++                return;
++            }
++            blockEntity.wakeFromIdle();
++        }
 +
-+                boolean moved = tryMoveItems(level, pos, state, blockEntity, null);
-+                if (allowIdle && !moved) {
-+                    if (blockEntity.checkIdleInputs(level, pos, true)) {
-+                        blockEntity.recordIdleProbe(blockEntity.tickedGameTime, idleCap);
-+                    } else {
-+                        blockEntity.wakeFromIdle();
-+                    }
-+                }
++        if (!UlyxRedstoneLimiter.tryAcquireHopper(level) || tryMoveItems(level, pos, state, blockEntity, null)) {
++            return;
++        }
++        if (hopperCheck > 1) {
++            blockEntity.setCooldown(Math.max(blockEntity.cooldownTime, hopperCheck));
++        }
++        if (allowIdle) {
++            if (blockEntity.checkIdleInputs(level, pos, true)) {
++                blockEntity.recordIdleProbe(blockEntity.tickedGameTime, idleCap);
++            } else {
++                blockEntity.wakeFromIdle();
 +            }
 +        }
 +    }
@@ -242,8 +252,7 @@
 +        List<ItemStack> hopperItems = this.items;
          boolean empty = true;
          boolean full = true;
-@@ -175,27 +330,37 @@
-     }
+@@ -176,26 +341,19 @@
  
 -    private static boolean tryMoveItems(Level level, BlockPos pos, BlockState state, HopperBlockEntity blockEntity, BooleanSupplier validator) {
 -        if (level.isClientSide()) {
@@ -268,18 +277,12 @@
 -            }
 -
 -            return false;
-+    private enum PushResult { SKIPPED, MOVED, FULL_TARGET }
-+
 +    private static boolean tryMoveItems(Level level, BlockPos pos, BlockState state, HopperBlockEntity blockEntity, @Nullable ItemEntity pickup) {
-+        PushResult push = PushResult.SKIPPED;
 +        if (!level.isClientSide() && !blockEntity.isOnCooldown() && (Boolean)state.getValue(HopperBlock.ENABLED)) {
 +            blockEntity.unpackLootTable(null);
 +            int fullState = blockEntity.getInventoryState();
-+            if (fullState != HOPPER_EMPTY) {
-+                push = ejectItems(level, pos, blockEntity);
-+            }
++            boolean moved = fullState != HOPPER_EMPTY && ejectItems(level, pos, blockEntity);
 +
-+            boolean moved = push == PushResult.MOVED;
 +            if (fullState != HOPPER_IS_FULL || moved) {
 +                moved |= pickup == null ? suckInItems(level, blockEntity) : addItem(blockEntity, pickup);
 +            }
@@ -290,52 +293,54 @@
 +                return true;
 +            }
 +        }
-+        blockEntity.applyFailedMoveCooldown(level, push, pickup == null);
 +        return false;
-+    }
-+
-+    private void applyFailedMoveCooldown(Level level, PushResult push, boolean fromTick) {
-+        // A full output must not prevent this tick's pull or replace a successful transfer's cooldown.
-+        int check = fromTick ? level.spigotConfig.hopperCheck : 0;
-+        int throttle = push == PushResult.FULL_TARGET && UlyxConfig.isHopperOptimizationEnabled()
-+            ? UlyxConfig.getThrottleFullTargetContainer() : 0;
-+        if (throttle > 0 || check > 1) {
-+            this.setCooldown(Math.max(this.cooldownTime, Math.max(check, throttle)));
-         }
+-        }
      }
-@@ -390,12 +555,18 @@
-     }
- 
--    private static boolean ejectItems(Level level, BlockPos pos, HopperBlockEntity blockEntity) {
-+    private static PushResult ejectItems(Level level, BlockPos pos, HopperBlockEntity blockEntity) {
+@@ -393,9 +551,32 @@
          Container attachedContainer = getAttachedContainer(level, pos, blockEntity);
          if (attachedContainer == null) {
--            return false;
++            blockEntity.fullTarget = null;
+             return false;
 -        } else {
 -            Direction opposite = blockEntity.facing.getOpposite();
 -            return isFullContainer(attachedContainer, opposite) ? false : hopperPush(level, attachedContainer, opposite, blockEntity);
 -        }
-+            return PushResult.SKIPPED;
 +        }
++        int throttle = UlyxConfig.isHopperOptimizationEnabled() ? UlyxConfig.getThrottleFullTargetContainer() : 0;
++        boolean trackFullTarget = throttle > 1 && HopperInventorySearchEvent.getHandlerList().getRegisteredListeners().length == 0;
++        long gameTime = level.getGameTime();
++        long elapsed = gameTime - blockEntity.lastFullTargetProbe;
++        // Suppress only repeat pushes. Input polling and the normal transfer cooldown stay independent.
++        if (trackFullTarget && elapsed >= 0 && elapsed < throttle && sameTarget(blockEntity.fullTarget, attachedContainer)) {
++            return false;
++        }
++        blockEntity.fullTarget = null;
++
 +        Direction opposite = blockEntity.facing.getOpposite();
 +        int[] slots = getSlots(attachedContainer, opposite);
-+        if (slots.length == 0) {
-+            return PushResult.SKIPPED; // This face exposes no slots; it isn't a full inventory.
++        if (!isFullContainer(attachedContainer, slots)) {
++            return hopperPush(level, attachedContainer, opposite, blockEntity);
 +        }
-+        if (isFullContainer(attachedContainer, slots)) {
-+            return PushResult.FULL_TARGET;
++        if (trackFullTarget && slots.length > 0) {
++            blockEntity.fullTarget = attachedContainer;
++            blockEntity.lastFullTargetProbe = gameTime;
 +        }
-+        return hopperPush(level, attachedContainer, opposite, blockEntity) ? PushResult.MOVED : PushResult.SKIPPED;
++        return false;
++    }
++
++    private static boolean sameTarget(@Nullable Container previous, Container current) {
++        return previous == current || (previous instanceof CompoundContainer first && current instanceof CompoundContainer second
++            && first.container1 == second.container1 && first.container2 == second.container2);
      }
  
-@@ -414,4 +585,6 @@
+@@ -414,4 +595,6 @@
                      return ints1;
                  }
 +            } else if (containerSize == DOUBLE_CHEST_SLOTS.length && UlyxConfig.isHopperOptimizationEnabled()) {
 +                return DOUBLE_CHEST_SLOTS;
              } else {
                  return createFlatSlots(containerSize);
-@@ -431,7 +604,5 @@
+@@ -431,7 +614,5 @@
      }
  
 -    private static boolean isFullContainer(Container container, Direction direction) {
@@ -344,7 +349,7 @@
 +    private static boolean isFullContainer(Container container, int[] slots) {
          for (int i : slots) {
              ItemStack item = container.getItem(i);
-@@ -501,9 +672,10 @@
+@@ -501,9 +682,10 @@
  
      public static ItemStack addItem(@Nullable Container source, Container destination, ItemStack stack, @Nullable Direction direction) {
 +        boolean optimize = UlyxConfig.isHopperOptimizationEnabled();
@@ -356,14 +361,14 @@
 +                stack = tryMoveInItem(source, destination, stack, slotsForFace[i], direction, optimize);
              }
          } else {
-@@ -511,5 +683,5 @@
+@@ -511,5 +693,5 @@
  
              for (int i = 0; i < containerSize && !stack.isEmpty(); i++) {
 -                stack = tryMoveInItem(source, destination, stack, i, direction);
 +                stack = tryMoveInItem(source, destination, stack, i, direction, optimize);
              }
          }
-@@ -528,9 +700,10 @@
+@@ -528,9 +710,10 @@
      }
  
 -    private static ItemStack tryMoveInItem(@Nullable Container source, Container destination, ItemStack stack, int slot, @Nullable Direction direction) {
@@ -376,7 +381,7 @@
 +            boolean isEmpty = (!optimize || (destination instanceof HopperBlockEntity && item.isEmpty())) && destination.isEmpty();
              if (item.isEmpty()) {
                  ItemStack leftover = ItemStack.EMPTY;
-@@ -646,6 +819,8 @@
+@@ -646,6 +829,8 @@
  
      private static @Nullable Container getEntityContainer(Level level, double x, double y, double z) {
 +        // Entity lookup accepts interfaces as class filters, even though its generic signature requires an Entity subtype.
@@ -386,13 +391,13 @@
 +            (Class)Container.class, new AABB(x - 0.5, y - 0.5, z - 0.5, x + 0.5, y + 0.5, z + 0.5), EntitySelector.CONTAINER_ENTITY_SELECTOR
          );
          return !entities.isEmpty() ? (Container)entities.get(level.random.nextInt(entities.size())) : null;
-@@ -690,4 +865,5 @@
+@@ -690,4 +875,5 @@
      protected void setItems(NonNullList<ItemStack> items) {
          this.items = items;
 +        this.wakeFromIdle();
      }
  
-@@ -696,5 +872,6 @@
+@@ -696,5 +882,6 @@
              && !itemEntity.getItem().isEmpty()
              && entity.getBoundingBox().move(-pos.getX(), -pos.getY(), -pos.getZ()).intersects(blockEntity.getSuckAabb())) {
 -            tryMoveItems(level, pos, state, blockEntity, () -> addItem(blockEntity, itemEntity));

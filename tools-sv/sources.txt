@@ -1,4 +1,6 @@
 work/generated/ca/spottedleaf/moonrise/common/misc/SingleUserAreaMap.java
+work/generated/io/papermc/paper/ServerBuildInfoImpl.java
+paper-server/src/main/java/com/destroystokyo/paper/PaperVersionFetcher.java
 work/generated/com/destroystokyo/paper/console/PaperConsole.java
 paper-server/src/main/java/gg/pufferfish/pufferfish/PufferfishConfig.java
 work/generated/io/papermc/paper/adventure/ChatProcessor.java
@@ -54,6 +56,7 @@ work/generated/ca/spottedleaf/moonrise/patches/chunk_system/player/RegionizedPla
 work/generated/com/mojang/authlib/yggdrasil/YggdrasilGameProfileRepository.java
 work/generated/io/papermc/paper/entity/activation/ActivationRange.java
 work/generated/net/minecraft/advancements/criterion/SimpleCriterionTrigger.java
+work/generated/net/minecraft/commands/Commands.java
 work/generated/net/minecraft/commands/arguments/EntityArgument.java
 work/generated/net/minecraft/nbt/SnbtGrammar.java
 work/generated/net/minecraft/network/protocol/game/ClientboundLevelChunkPacketData.java
@@ -72,6 +75,7 @@ work/generated/net/minecraft/server/network/ServerCommonPacketListenerImpl.java
 work/generated/net/minecraft/server/network/ServerConnectionListener.java
 work/generated/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 work/generated/net/minecraft/server/network/ServerLoginPacketListenerImpl.java
+work/generated/net/minecraft/server/network/ServerTextFilter.java
 work/generated/net/minecraft/server/players/PlayerList.java
 work/generated/net/minecraft/server/players/SleepStatus.java
 work/generated/net/minecraft/stats/ServerStatsCounter.java

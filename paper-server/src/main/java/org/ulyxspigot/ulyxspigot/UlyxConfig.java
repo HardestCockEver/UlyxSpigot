@@ -133,12 +133,12 @@ public final class UlyxConfig {
    private static int performanceDynamicBrainActivationDistanceModifier = 9;
    private static List<String> performanceDynamicBrainDisabledEntities = List.of();
    private static boolean performanceOptimiseBlockEntities = false;
-   private static boolean performanceVirtualThreadsEnabled = true;
-   private static boolean performanceVirtualThreadsCommandLogging = false;
-   private static boolean performanceVirtualThreadsTabCompleting = true;
-   private static boolean performanceVirtualThreadsCommandSending = true;
-   private static boolean performanceVirtualThreadsChatTextFiltering = true;
-   private static boolean performanceVirtualThreadsAuthenticatorScheduler = true;
+   private static volatile boolean performanceVirtualThreadsEnabled = true;
+   private static volatile boolean performanceVirtualThreadsCommandLogging = false;
+   private static volatile boolean performanceVirtualThreadsTabCompleting = true;
+   private static volatile boolean performanceVirtualThreadsCommandSending = true;
+   private static volatile boolean performanceVirtualThreadsChatTextFiltering = true;
+   private static volatile boolean performanceVirtualThreadsAuthenticatorScheduler = true;
    private static boolean performanceAlwaysMoistFarmland = false;
    private static boolean performanceAlwaysMoistSugarcane = false;
    private static boolean performanceCheckIfCactusCanSurviveBeforeGrowth = false;
@@ -146,7 +146,7 @@ public final class UlyxConfig {
    private static boolean performanceOptimisePlayerMovement = false;
    private static boolean performanceOptimisePlayerPickup = false;
    private static boolean performanceOptimiseRails = false;
-   private static boolean performanceDisableCriterionTrigger = true;
+   private static boolean performanceDisableCriterionTrigger = false;
    private static boolean performanceDisableBlockEntityTicking = false;
    private static boolean performanceDisableTileSnapshotCreation = false;
    private static boolean performanceDisableBlockSnapshotCreation = false;
@@ -538,8 +538,8 @@ public final class UlyxConfig {
       performanceDynamicBrainMaximumActivationPriority = Math.max(
          1, getInt("performance.dynamic-brain.maximum-activation-priority", performanceDynamicBrainMaximumActivationPriority)
       );
-      performanceDynamicBrainActivationDistanceModifier = Math.max(
-         0, getInt("performance.dynamic-brain.activation-distance-modifier", performanceDynamicBrainActivationDistanceModifier)
+       performanceDynamicBrainActivationDistanceModifier = Math.clamp(
+          getInt("performance.dynamic-brain.activation-distance-modifier", performanceDynamicBrainActivationDistanceModifier), 0, 31
       );
       performanceDynamicBrainDisabledEntities = getStringList("performance.dynamic-brain.disabled-entities", performanceDynamicBrainDisabledEntities);
       UlyxDab.invalidate();
@@ -581,12 +581,10 @@ public final class UlyxConfig {
       performanceVirtualThreadsAuthenticatorScheduler = getBoolean(
          "performance.virtual-threads.authenticator-scheduler", performanceVirtualThreadsAuthenticatorScheduler
       );
-      UlyxVirtualThreadDispatcher.reconfigure(
-         experimentalPrestartVirtualThreads && performanceVirtualThreadsEnabled,
-         performanceVirtualThreadsCommandSending,
-         performanceVirtualThreadsCommandLogging,
-         performanceVirtualThreadsChatTextFiltering,
-         performanceVirtualThreadsTabCompleting,
+       UlyxVirtualThreadDispatcher.reconfigure(
+          experimentalPrestartVirtualThreads && performanceVirtualThreadsEnabled,
+          performanceVirtualThreadsCommandLogging,
+          performanceVirtualThreadsTabCompleting,
          performanceVirtualThreadsAuthenticatorScheduler
       );
       performanceAlwaysMoistFarmland = getBoolean("performance.alwaysMoistFarmland", performanceAlwaysMoistFarmland);

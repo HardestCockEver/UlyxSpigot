@@ -6,19 +6,13 @@
 +import gg.pufferfish.pufferfish.PufferfishConfig;
  import io.papermc.paper.adventure.ChatProcessor;
  import io.papermc.paper.adventure.PaperAdventure;
-@@ -61,4 +62,5 @@
- import java.util.concurrent.CancellationException;
- import java.util.concurrent.CompletableFuture;
-+import java.util.concurrent.Executor;
- import java.util.concurrent.ExecutorService;
- import java.util.concurrent.Executors;
-@@ -83,4 +85,5 @@
+@@ -83,4 +84,5 @@
  import net.minecraft.core.Direction;
  import net.minecraft.core.Registry;
 +import net.minecraft.core.SectionPos;
  import net.minecraft.core.Vec3i;
  import net.minecraft.core.BlockPos.MutableBlockPos;
-@@ -342,4 +345,7 @@
+@@ -342,4 +344,7 @@
  import org.spigotmc.AsyncCatcher;
  import org.spigotmc.SpigotConfig;
 +import org.ulyxspigot.ulyxspigot.UlyxConfig;
@@ -26,13 +20,13 @@
 +import org.ulyxspigot.ulyxspigot.virtual.UlyxVirtualThreadDispatcher;
  
  public class ServerGamePacketListenerImpl
-@@ -405,4 +411,5 @@
+@@ -405,4 +410,5 @@
      private float lastYaw = Float.MAX_VALUE;
      private boolean justTeleported = false;
 +    private int ulyxLastSentSwingTick = Integer.MIN_VALUE;
      private @Nullable RemoteChatSession chatSession;
      private boolean hasLoggedExpiry = false;
-@@ -785,5 +792,9 @@
+@@ -785,5 +791,9 @@
                  }
  
 -                this.player.level().getChunkSource().move(this.player);
@@ -43,7 +37,7 @@
 +
                  Vec3 vec3 = new Vec3(rootVehicle.getX() - x, rootVehicle.getY() - y, rootVehicle.getZ() - z);
                  this.handlePlayerKnownMovement(vec3);
-@@ -851,5 +862,8 @@
+@@ -851,5 +861,8 @@
              this.player.hasChangedDimension();
              this.awaitingPositionFromClient = null;
 -            this.player.level().getChunkSource().move(this.player);
@@ -53,7 +47,7 @@
 +            }
          }
      }
-@@ -898,5 +912,8 @@
+@@ -898,5 +911,8 @@
              int index;
              if (packet.getCommand().length() <= 64 || (index = packet.getCommand().indexOf(32)) != -1 && index < 64) {
 -                TAB_COMPLETE_EXECUTOR.execute(() -> this.handleCustomCommandSuggestions0(packet));
@@ -63,7 +57,7 @@
 +                    .execute(() -> this.handleCustomCommandSuggestions0(packet));
              } else {
                  this.disconnectAsync(Component.translatable("disconnect.spam"), Cause.SPAM);
-@@ -1325,55 +1342,57 @@
+@@ -1325,55 +1341,57 @@
  
      public void handleEditBook(ServerboundEditBookPacket packet) {
 -        Disabled pageMax = GlobalConfiguration.get().itemValidation.bookSize.pageMax;
@@ -170,14 +164,14 @@
 +                }
              }
          }
-@@ -1395,5 +1414,5 @@
+@@ -1395,5 +1413,5 @@
              ItemStack itemStack = item.transmuteCopy(Items.WRITTEN_BOOK);
              itemStack.remove(DataComponents.WRITABLE_BOOK_CONTENT);
 -            List<Filterable<Component>> list = pages.stream().map(filteredText -> this.filterableFromOutgoing(filteredText).map(Component::literal)).toList();
 +            List<Filterable<Component>> list = pages.stream().map(filteredText -> this.filterableFromOutgoing(filteredText).<Component>map(Component::literal)).toList();
              itemStack.set(
                  DataComponents.WRITTEN_BOOK_CONTENT, new WrittenBookContent(this.filterableFromOutgoing(title), this.player.getPlainTextName(), 0, list, true)
-@@ -1476,5 +1495,9 @@
+@@ -1476,5 +1494,9 @@
                          if (this.player.isPassenger()) {
                              this.player.absSnapTo(this.player.getX(), this.player.getY(), this.player.getZ(), f, f1);
 -                            this.player.level().getChunkSource().move(this.player);
@@ -188,14 +182,14 @@
 +
                              this.allowedPlayerTicks = 20;
                          } else {
-@@ -2247,5 +2270,5 @@
+@@ -2247,5 +2269,5 @@
      }
  
 -    private void removePlayerFromWorld(@Nullable Component quitMessage) {
 +    private void removePlayerFromWorld(net.kyori.adventure.text.@Nullable Component quitMessage) {
          this.chatMessageChain.close();
          this.player.disconnect();
-@@ -2293,5 +2316,8 @@
+@@ -2293,5 +2315,8 @@
                  }
              } else {
 -                LOGGER.warn("{} tried to set an invalid carried item", this.player.getPlainTextName());
@@ -205,29 +199,7 @@
 +
                  this.disconnect(Component.literal("Invalid hotbar selection (Hacking?)"), Cause.ILLEGAL_ACTION);
              }
-@@ -2310,11 +2336,18 @@
-                         try {
-                             signedMessage = this.getSignedMessage(packet, optional.get());
--                        } catch (DecodeException var6) {
--                            this.handleMessageDecodeFailure(var6);
-+                        } catch (DecodeException var7) {
-+                            this.handleMessageDecodeFailure(var7);
-                             return;
-                         }
- 
-+                        Executor ulyxChatTextFilteringExecutor;
-+                        if (UlyxConfig.isPerformanceVirtualThreadsEnabled() && UlyxConfig.isPerformanceVirtualThreadsChatTextFiltering()) {
-+                            ulyxChatTextFilteringExecutor = UlyxVirtualThreadDispatcher.chatTextFilteringExecutor();
-+                        } else {
-+                            ulyxChatTextFilteringExecutor = super.server.chatExecutor;
-+                        }
-+
-                         CompletableFuture<FilteredText> completableFuture = this.filterTextPacket(signedMessage.signedContent())
--                            .thenApplyAsync(Function.identity(), super.server.chatExecutor);
-+                            .thenApplyAsync(Function.identity(), ulyxChatTextFilteringExecutor);
-                         CompletableFuture<Component> componentFuture = super.server
-                             .getChatDecorator()
-@@ -2348,5 +2381,11 @@
+@@ -2348,5 +2373,11 @@
          String prefixedCommand = "/" + command;
          if (SpigotConfig.logCommands) {
 -            LOGGER.info("{} issued server command: {}", this.player.getScoreboardName(), prefixedCommand);
@@ -240,7 +212,7 @@
 +            }
          }
  
-@@ -2382,5 +2421,10 @@
+@@ -2382,5 +2413,10 @@
          String command = "/" + packet.command();
          if (SpigotConfig.logCommands) {
 -            LOGGER.info("{} issued server command: {}", this.player.getScoreboardName(), command);
@@ -252,18 +224,7 @@
 +            }
          }
  
-@@ -2479,5 +2523,9 @@
-             this.player.resetLastActionTime();
-             if (sync) {
--                super.server.execute(handler);
-+                if (UlyxConfig.isPerformanceVirtualThreadsEnabled() && UlyxConfig.isPerformanceVirtualThreadsCommandSending()) {
-+                    UlyxVirtualThreadDispatcher.executeCommandSending(() -> super.server.execute(handler));
-+                } else {
-+                    super.server.execute(handler);
-+                }
-             } else {
-                 handler.run();
-@@ -2641,5 +2689,10 @@
+@@ -2641,5 +2677,12 @@
              super.cserver.getPluginManager().callEvent(event);
              if (!event.isCancelled()) {
 -                this.player.swing(packet.getHand());
@@ -272,17 +233,19 @@
 +                    || this.ulyxLastSentSwingTick != MinecraftServer.currentTick) {
 +                    this.ulyxLastSentSwingTick = MinecraftServer.currentTick;
 +                    this.player.swing(packet.getHand());
++                } else {
++                    this.player.resetAttackStrengthTicker();
 +                }
              }
          }
-@@ -2739,5 +2792,5 @@
+@@ -2739,5 +2782,5 @@
                      }
  
 -                    if (i > 4096) {
 +                    if (i > 4096 && !UlyxConfig.isFixesDisableUnacknowledgedChatKick()) {
                          this.disconnectAsync(Component.translatable("multiplayer.disconnect.too_many_pending_chats"), Cause.TOO_MANY_PENDING_CHATS);
                      }
-@@ -2791,5 +2844,11 @@
+@@ -2791,5 +2834,11 @@
  
                      AABB boundingBox = target.getBoundingBox();
 -                    if (packet.isWithinRange(this.player, boundingBox, GlobalConfiguration.get().misc.clientInteractionLeniencyDistance.or(3.0))) {
@@ -295,7 +258,7 @@
 +                    if (packet.isWithinRange(this.player, boundingBox, ulyxInteractionRange)) {
                          packet.dispatch(
                              new Handler() {
-@@ -3452,15 +3511,14 @@
+@@ -3452,15 +3501,14 @@
                      case DENY:
                          if (packet.slotNum() >= 0) {
 -                            this.player
@@ -321,21 +284,7 @@
 +                            UlyxAsyncInventoryUpdates.send(this.player.connection, new ClientboundSetCursorItemPacket(ItemStack.EMPTY.copy()));
                          }
  
-@@ -3500,5 +3558,12 @@
- 
-         List<String> list = Stream.of(lines).<String>map(ChatFormatting::stripFormatting).collect(Collectors.toList());
--        this.filterTextPacket(list).thenAcceptAsync(texts -> this.updateSignText(packet, (List<FilteredText>)texts), super.server);
-+        Executor ulyxChatTextFilteringExecutor;
-+        if (UlyxConfig.isPerformanceVirtualThreadsEnabled() && UlyxConfig.isPerformanceVirtualThreadsChatTextFiltering()) {
-+            ulyxChatTextFilteringExecutor = UlyxVirtualThreadDispatcher.chatTextFilteringExecutor();
-+        } else {
-+            ulyxChatTextFilteringExecutor = super.server;
-+        }
-+
-+        this.filterTextPacket(list).thenAcceptAsync(texts -> this.updateSignText(packet, (List<FilteredText>)texts), ulyxChatTextFilteringExecutor);
-     }
- 
-@@ -3513,5 +3578,5 @@
+@@ -3513,5 +3561,5 @@
                          MCUtil.toPosition(pos),
                          packet.isFrontText() ? Side.FRONT : Side.BACK,
 -                        filteredText.stream().map(line -> net.kyori.adventure.text.Component.text(line.raw())).toList()

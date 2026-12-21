@@ -209,7 +209,7 @@ experimental:
   # Options: IO_URING, KQUEUE, EPOLL, NIO
   # Recommended value: EPOLL
   netty-transport-type: EPOLL
-  # Pre-starts Ulyx virtual thread workers at startup (instead of creating them on first use).
+  # Pre-starts enabled command-logging, tab-completion and authenticator virtual workers.
   prestartVirtualThreads: false
 
 developer:
@@ -387,8 +387,7 @@ performance:
     reduceHandSwingUpdates: true
   # Caches world configurations to reduce I/O operations.
   cacheWorldConfigurations: false
-  # Disables server debug logging to improve performance.
-  # Recommended value: true
+  # Disables debug checks controlled by the server's debug mode. Log levels are configured separately.
   disableServerDebug: false
   biome-seed:
     # Optimises biome seed obfuscation by using a faster algorithm.
@@ -403,12 +402,11 @@ performance:
     minimum-distance: 12
     # Max activation priority ticks for furthest entities.
     maximum-activation-priority: 20
-    # Distance modifier used in activation frequency formula.
+    # Right shift (0..31) applied to the squared distance when computing the brain interval.
     activation-distance-modifier: 9
     # Entities excluded from dynamic brain logic.
     disabled-entities: []
-  # Disables the criterion trigger for achievements which can be heavier sometimes (Advancements will not work!).
-  # Recommended value: true (causes lazy recipe suggestion updates)
+  # Disables advancement criterion checks, including some recipe unlocks.
   disableCriterionTrigger: false
   # Optimises block entities operations by using live state instead of snapshots.
   # Recommended value: false (may break plugins that expect snapshots).
@@ -416,7 +414,7 @@ performance:
   # Optimises the chunk writing I/O operation.
   optimiseChunkWriting: true
   virtual-threads:
-    # Enables the use of Java 21+ Virtual Threads.
+    # Enables the virtual-thread options below. Restart after changing scheduler options.
     enabled: true
     # Uses virtual threads for the Bukkit scheduler.
     bukkit-scheduler: false
@@ -428,9 +426,9 @@ performance:
     command-logging: false
     # Uses virtual threads for tab completing.
     tab-completing: true
-    # Uses virtual threads for sending commands.
+    # Uses virtual workers in Paper's outbound client command-tree builder.
     command-sending: true
-    # Uses virtual threads for chat text filtering.
+    # Uses virtual workers for the configured text-filter service, preserving its worker limit.
     chat-text-filtering: true
   # Disables non-critical block entity ticking such as hoppers, campfires and furnaces.
   # Moving pistons always tick to prevent stuck animations and ghost blocks.

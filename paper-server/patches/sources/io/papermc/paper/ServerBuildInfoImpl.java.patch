@@ -1,0 +1,27 @@
+--- a/io/papermc/paper/ServerBuildInfoImpl.java
++++ b/io/papermc/paper/ServerBuildInfoImpl.java
+@@ -41,6 +41,6 @@
+     private ServerBuildInfoImpl(Manifest manifest) {
+         this(
+-            getManifestAttribute(manifest, "Brand-Id").<Key>map(Key::key).orElse(BRAND_PAPER_ID),
+-            getManifestAttribute(manifest, "Brand-Name").orElse("Paper"),
++            getManifestAttribute(manifest, "Brand-Id").<Key>map(Key::key).orElse(Key.key("ulyxspigot:ulyxspigot")),
++            getManifestAttribute(manifest, "Brand-Name").orElse("UlyxSpigot"),
+             SharedConstants.getCurrentVersion().id(),
+             SharedConstants.getCurrentVersion().name(),
+@@ -55,5 +55,5 @@
+ 
+     public boolean isBrandCompatible(@NotNull Key brandId) {
+-        return brandId.equals(this.brandId);
++        return brandId.equals(this.brandId) || brandId.equals(BRAND_PAPER_ID);
+     }
+ 
+@@ -60,4 +60,8 @@
+     @NotNull
+     public String asString(@NotNull StringRepresentation representation) {
++        String version = ServerBuildInfoImpl.class.getPackage().getImplementationVersion();
++        if (version != null && this.brandId.equals(Key.key("ulyxspigot:ulyxspigot"))) {
++            return version;
++        }
+         StringBuilder sb = new StringBuilder();
+         sb.append(this.minecraftVersionId);

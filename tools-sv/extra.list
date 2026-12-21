@@ -1,4 +1,5 @@
 net/minecraft/world/entity/ai/sensing/Sensing
+io/papermc/paper/ServerBuildInfoImpl
 net/minecraft/world/level/chunk/ChunkGenerator
 net/minecraft/world/level/levelgen/feature/OreFeature
 net/minecraft/world/level/levelgen/feature/ScatteredOreFeature

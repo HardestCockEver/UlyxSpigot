@@ -59,9 +59,13 @@ with tempfile.TemporaryDirectory() as tmp:
     (root/'api.jar').write_bytes(original)
     javac=['javac','-J-Xmx560m','-J-XX:+UseSerialGC','-proc:none','-parameters','-nowarn','-Xmaxerrs','400','--add-modules','jdk.incubator.vector']
     run(*javac,'-cp',':'.join([str(root/'api.jar'),*libs]),'-d',root/'api',*api.glob('gg/pufferfish/pufferfish/simd/*.java'),api/'org/bukkit/map/MapPalette.java')
+    tool_cp = ':'.join([str(root/'api.jar'),*libs])
+    run('javac','-proc:none','-cp',tool_cp,'-d',root,'tools-sv/BrandOutput.java')
+    run('java','-Xmx128m','-cp',str(root)+':'+tool_cp,'BrandOutput',root/'api.jar',root/'api')
     overlay(io.BytesIO(original),'work/new-api.jar',root/'api')
     cp='work/new-api.jar:'+':'.join(libs)
     run(*javac,'-cp','work/latest.jar:'+cp,'-d',root/'server',*files)
+    run('java','-Xmx128m','-cp',str(root)+':'+cp,'BrandOutput','work/latest.jar',root/'server',version)
     overlay('work/latest.jar','work/source.jar',root/'server',root/'resources')
     for name in ('ulyxspigot','pufferfish'):
         with zipfile.ZipFile('work/source.jar','a') as jar:
@@ -72,5 +76,8 @@ with tempfile.TemporaryDirectory() as tmp:
     run('java','-Xmx350m','-Xverify:all','--add-modules','jdk.incubator.vector','-cp',str(root)+':work/source.jar:'+cp,'Verify',root/'server',root/'api')
     target=f'UlyxSpigot-{version}.jar'
     run('python3','tools-sv/package.py','work/source.jar',target,'work/new-api.jar')
-    run('java','-Xmx320m','-jar','../'+target,'--version',cwd='smoke')
+    output = subprocess.check_output(['java','-Xmx320m','-jar','../'+target,'--version'],cwd='smoke',text=True)
+    print(output.strip())
+    if output.strip().splitlines()[-1] != version:
+        raise ValueError('Unexpected server version')
     print('Compiled',len(files),'server sources and SIMD API')

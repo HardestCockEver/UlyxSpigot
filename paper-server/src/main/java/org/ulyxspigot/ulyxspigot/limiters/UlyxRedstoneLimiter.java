@@ -20,7 +20,8 @@ public final class UlyxRedstoneLimiter {
    }
 
    public static boolean tryAcquireRedstone(Level level, BlockState state, Block neighborBlock) {
-      if (state == null || neighborBlock == null) {
+       if (!UlyxConfig.isLimitersRedstoneEnabled() || UlyxConfig.getLimitersRedstoneMaxRedstonePerTick() < 0
+             || state == null || neighborBlock == null) {
          return true;
       } else {
          return !isRedstoneLikeBlock(state.getBlock()) && !isRedstoneLikeBlock(neighborBlock)

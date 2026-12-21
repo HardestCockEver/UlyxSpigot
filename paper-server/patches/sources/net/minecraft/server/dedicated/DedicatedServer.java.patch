@@ -128,3 +128,10 @@
 +            );
              return rconConsoleSource.getCommandResponse();
          }
+@@ -1053,5 +1058,5 @@
+     @Override
+     public boolean isDebugging() {
+-        return this.getProperties().debug;
++        return !UlyxConfig.isPerformanceDisableServerDebug() && this.getProperties().debug;
+     }
+ 

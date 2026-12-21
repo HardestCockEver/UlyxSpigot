@@ -1,0 +1,17 @@
+--- a/net/minecraft/server/network/ServerTextFilter.java
++++ b/net/minecraft/server/network/ServerTextFilter.java
+@@ -35,3 +35,4 @@
+ import org.slf4j.Logger;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public abstract class ServerTextFilter implements AutoCloseable {
+@@ -48,6 +49,9 @@
+     final ExecutorService workerPool;
+ 
+     protected static ExecutorService createWorkerPool(int size) {
++        if (UlyxConfig.isPerformanceVirtualThreadsEnabled() && UlyxConfig.isPerformanceVirtualThreadsChatTextFiltering()) {
++            return Executors.newFixedThreadPool(size, Thread.ofVirtual().name("Ulyx-ChatFilter-", 0L).factory());
++        }
+         return Executors.newFixedThreadPool(size, THREAD_FACTORY);
+     }
+ 

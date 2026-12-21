@@ -43,12 +43,19 @@ def probe(folder, restart):
     result = subprocess.run(cmd, cwd=folder, text=True, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, timeout=180)
     lines = result.stdout.splitlines()
+    brand = f'UlyxSpigot {VERSION}'
+    if (f'Loading {brand} for Minecraft' not in result.stdout or
+            f'This server is running UlyxSpigot version {VERSION}' not in result.stdout or
+            any('Paper' in line or 'papermc.io/downloads' in line for line in lines)):
+        print('\n'.join(line for line in lines if 'paper' in line.lower() or 'UlyxSpigot' in line))
+        raise RuntimeError('Unexpected bootstrap or runtime branding')
     expected = ('PASS restart conservation',) if restart else (
         'PASS cancellation, full destination', 'PASS item pickup cancellation, hopper chain')
     if result.returncode or not all(marker in result.stdout for marker in expected) or 'FAIL ' in result.stdout or ' ERROR]' in result.stdout:
         print('\n'.join(lines[-90:]))
         raise RuntimeError('Transfer probe failed')
-    print(folder.name, *[line for line in lines if 'PASS ' in line], flush=True)
+    print(folder.name, *[line for line in lines if 'PASS ' in line or 'Loading UlyxSpigot ' in line
+                        or 'running UlyxSpigot version' in line or 'UlyxSpigot updates:' in line], flush=True)
 
 
 def main(eula):

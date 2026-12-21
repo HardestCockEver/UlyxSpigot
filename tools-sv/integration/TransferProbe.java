@@ -26,6 +26,17 @@ public final class TransferProbe extends JavaPlugin implements Listener {
 
     @Override public void onEnable() {
         if (!Boolean.getBoolean("ulyx.disposableProbe")) throw new IllegalStateException("Disposable server only");
+        if (!Bukkit.getName().equals("UlyxSpigot") || Bukkit.getVersionMessage().contains("Paper")) {
+            throw new IllegalStateException("Unexpected Bukkit version: " + Bukkit.getVersionMessage());
+        }
+        var build = io.papermc.paper.ServerBuildInfo.buildInfo();
+        if (!build.isBrandCompatible(io.papermc.paper.ServerBuildInfo.BRAND_PAPER_ID)
+            || !build.brandId().asString().equals("ulyxspigot:ulyxspigot")) {
+            throw new IllegalStateException("Unexpected build identity: " + build.brandId());
+        }
+        later(2, () -> {
+            if (!Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "version")) throw new AssertionError("Missing version command");
+        });
         world = Bukkit.getWorlds().getFirst();
         world.setChunkForceLoaded(0, 0, true);
         if (Boolean.getBoolean("ulyx.verifyRestart")) {

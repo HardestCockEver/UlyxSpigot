@@ -6,13 +6,13 @@
 +import org.ulyxspigot.ulyxspigot.UlyxConfig;
  
  public class Raid {
-@@ -291,4 +292,9 @@
-         if (!this.isStopped()) {
-             if (this.status == Raid.RaidStatus.ONGOING) {
-+                int ulyxRaidTickInterval = UlyxConfig.getPerformanceTickingWorldTicksBetweenRaidTicking();
-+                if (ulyxRaidTickInterval > 1 && level.getGameTime() % ulyxRaidTickInterval != 0L) {
+@@ -306,5 +307,9 @@
+                     return;
+                 }
++                // Keep peaceful stops and chunk visibility checks responsive on every tick.
++                if (!level.ulyxWorldTickDue(UlyxConfig.getPerformanceTickingWorldTicksBetweenRaidTicking())) {
 +                    return;
 +                }
-+
-                 boolean flag = this.active;
-                 this.active = level.hasChunkAt(this.center);
+ 
+                 if (!level.isVillage(this.center)) {
+                     this.moveRaidCenterToNearbyVillageSection(level);

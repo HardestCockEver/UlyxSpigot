@@ -4,6 +4,8 @@ Minecraft Java 1.21.11 server fork based on Paper build 133 (55000b168182ade302b
 
 The UlyxSpigot version stays fixed at [`0.1.0`](VERSION). Use the Git commit to identify individual builds.
 
+The bootstrap, Bukkit version, `--version` and `/version` report the fork version. `tools-sv/BrandOutput.java` updates the inner manifest and selected display strings when packaging. Upstream build metadata, compatibility identifiers, plugin namespaces and saved data keys are retained. The version command points to this repository instead of comparing fork builds to upstream releases.
+
 ## Build from a clean clone
 
 Linux: install a full JDK 21, Python 3.10+, curl and GNU patch. Run `python3 build.py`. The first build downloads pinned inputs and verifies SHA-256. Output: `UlyxSpigot-0.1.0.jar`. No original Ulyx server or UniverseSpigot JAR is required.
@@ -33,6 +35,8 @@ These `performance` options default to off. Enable separately in `ulyxspigot/uly
 * `redundant-metadata-suppression`: skip consecutive identical single-field packets for base flags, custom-name visibility, silence or gravity on the same connection in the same tick. Packets with completion listeners, bundles and off-thread sends bypass the filter. Leave off with plugins rewriting outgoing packets.
 
 ## Checks
+
+See [the performance settings audit](PERFORMANCE.md) for scope and conditions. `PerformanceConfigRegression` changes and restores each bundled `performance` option in a temporary directory and verifies the JVM configuration state. That check covers configuration loading; gameplay effects and estimated savings require separate testing.
 
 The following `performance` switches are independent. `particle-broadcast.early-cull` checks the world and squared distance before Bukkit visibility, and creates the broadcast packet only for a valid recipient. `particle-broadcast.limit-ambient` is opt-in: the default `ambient-radius` of 24 applies to selected smoke, ash, leaves and spores. Forced particles, always-visible particles and targeted sends retain their original range.
 

@@ -6,7 +6,7 @@
 +import org.ulyxspigot.ulyxspigot.limiters.UlyxRedstoneLimiter;
  
  public interface NeighborUpdater {
-@@ -53,35 +54,37 @@
+@@ -53,35 +54,39 @@
          Level level, BlockState state, BlockPos pos, Block neighborBlock, @Nullable Orientation orientation, boolean movedByPiston, BlockPos sourcePos
      ) {
 -        try {
@@ -16,10 +16,12 @@
 -                return;
 +        if (UlyxRedstoneLimiter.tryAcquireRedstone(level, state, neighborBlock)) {
 +            try {
-+                BlockPhysicsEvent event = new BlockPhysicsEvent(CraftBlock.at(level, pos), CraftBlockData.fromData(state), CraftBlock.at(level, sourcePos));
-+                level.getCraftServer().getPluginManager().callEvent(event);
-+                if (event.isCancelled()) {
-+                    return;
++                if (BlockPhysicsEvent.getHandlerList().getRegisteredListeners().length != 0) {
++                    BlockPhysicsEvent event = new BlockPhysicsEvent(CraftBlock.at(level, pos), CraftBlockData.fromData(state), CraftBlock.at(level, sourcePos));
++                    level.getCraftServer().getPluginManager().callEvent(event);
++                    if (event.isCancelled()) {
++                        return;
++                    }
 +                }
 +
 +                state.handleNeighborChanged(level, pos, neighborBlock, orientation, movedByPiston);
