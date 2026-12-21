@@ -30,6 +30,7 @@ paper-server/src/main/java/org/ulyxspigot/ulyxspigot/UlyxAsyncChunkSend.java
 paper-server/src/main/java/org/ulyxspigot/ulyxspigot/UlyxConfig.java
 paper-server/src/main/java/org/ulyxspigot/ulyxspigot/UlyxDab.java
 paper-server/src/main/java/org/ulyxspigot/ulyxspigot/async/UlyxAsyncDataSaving.java
+paper-server/src/main/java/org/ulyxspigot/ulyxspigot/async/PlayerSaveBudget.java
 paper-server/src/main/java/org/ulyxspigot/ulyxspigot/async/UlyxAsyncInventoryUpdates.java
 paper-server/src/main/java/org/ulyxspigot/ulyxspigot/async/UlyxAsyncMobSpawning.java
 paper-server/src/main/java/org/ulyxspigot/ulyxspigot/async/UlyxAsyncPacketSending.java

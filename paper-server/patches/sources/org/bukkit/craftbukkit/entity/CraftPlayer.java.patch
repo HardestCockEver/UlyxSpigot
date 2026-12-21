@@ -48,7 +48,19 @@
 +    public void lookAt(org.bukkit.entity.@NonNull Entity entity, @NonNull LookAnchor playerAnchor, @NonNull LookAnchor entityAnchor) {
          this.getHandle().lookAt(toNmsAnchor(playerAnchor), ((CraftEntity)entity).getHandle(), toNmsAnchor(entityAnchor));
      }
-@@ -1967,5 +1972,7 @@
+@@ -1352,4 +1357,5 @@
+ 
+     public void loadData() {
++        org.ulyxspigot.ulyxspigot.async.UlyxAsyncDataSaving.awaitSave(this.getHandle().getUUID());
+         super.server
+             .getHandle()
+@@ -1361,4 +1367,5 @@
+ 
+     public void saveData() {
++        org.ulyxspigot.ulyxspigot.async.UlyxAsyncDataSaving.awaitSave(this.getHandle().getUUID());
+         super.server.getHandle().playerIo.save(this.getHandle());
+     }
+@@ -1967,5 +1974,7 @@
  
      public boolean canSee(org.bukkit.entity.Entity entity) {
 -        return this.equals(entity) || entity.isVisibleByDefault() ^ this.invertedVisibilityEntities.containsKey(entity.getUniqueId());
@@ -57,7 +69,7 @@
 +            : this.equals(entity) || entity.isVisibleByDefault() ^ this.invertedVisibilityEntities.containsKey(entity.getUniqueId());
      }
  
-@@ -2152,6 +2159,7 @@
+@@ -2152,6 +2161,7 @@
      }
  
 +    @SuppressWarnings({"unchecked", "rawtypes"})
@@ -66,21 +78,21 @@
 +        this.getHandle().connection.send(new ClientboundBundlePacket((List)packet));
      }
  
-@@ -2543,5 +2551,5 @@
+@@ -2543,5 +2553,5 @@
  
      public Locale locale() {
 -        return (R)this.getHandle().adventure$locale;
 +        return this.getHandle().adventure$locale;
      }
  
-@@ -2594,5 +2602,5 @@
+@@ -2594,5 +2604,5 @@
  
      public Component displayName() {
 -        return (R)this.getHandle().adventure$displayName;
 +        return this.getHandle().adventure$displayName;
      }
  
-@@ -2887,5 +2895,5 @@
+@@ -2887,5 +2897,5 @@
      }
  
 -    public Spigot spigot() {

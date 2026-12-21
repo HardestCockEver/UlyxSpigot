@@ -153,6 +153,13 @@ public final class UlyxConfig {
    private static boolean performanceDisableSpawnerChunkTickIteration = false;
    private static volatile boolean efficientTickLimiter, hopperOptimization, virtualBukkit, virtualChat, optimiseChunkWriting;
    private static volatile int fullTargetCooldown = -1, itemStuckInterval = 1;
+   private static volatile int idleHopperMaxTicks;
+   private static volatile boolean dirtyInventoryTracking;
+   private static volatile long playerSaveBudgetNanos;
+
+   public static int idleHopperMaxTicks() { return idleHopperMaxTicks; }
+   public static boolean isDirtyInventoryTrackingEnabled() { return dirtyInventoryTracking; }
+   public static long playerSaveBudgetNanos() { return playerSaveBudgetNanos; }
    private static volatile int fluidInterval = 1, blockInterval = 1, eventInterval = 1;
    private static volatile boolean itemMergePrefilter, skipExhaustedMergeScans, fastPacketFilters;
    private static volatile ParticlePolicy particlePolicy = new ParticlePolicy(true, false, 24);
@@ -536,6 +543,11 @@ public final class UlyxConfig {
       virtualChat = getBoolean("performance.virtual-threads.chat-scheduler", false);
       optimiseChunkWriting = getBoolean("performance.optimiseChunkWriting", true);
       hopperOptimization = getBoolean("performance.hoppers.enabled", true);
+      int idleLimit = Math.clamp(getInt("performance.hoppers.idle-backoff.max-ticks", 8), 1, 40);
+      idleHopperMaxTicks = hopperOptimization && getBoolean("performance.hoppers.idle-backoff.enabled", false) ? idleLimit : 0;
+      dirtyInventoryTracking = getBoolean("performance.dirty-inventory-tracking", false);
+      int saveMicros = Math.clamp(getInt("performance.player-autosave-budget.microseconds", 1500), 100, 20000);
+      playerSaveBudgetNanos = getBoolean("performance.player-autosave-budget.enabled", false) ? saveMicros * 1000L : 0L;
       fullTargetCooldown = Math.clamp(getInt("performance.hoppers.throttleFullTargetContainer", -1), -1, 1200);
       itemStuckInterval = Math.clamp(getInt("performance.ticking.world.ticksBetweenItemStuck", 1), 1, 20);
       efficientTickLimiter = getBoolean("performance.ticking.enableEfficientTickLimiter", false);

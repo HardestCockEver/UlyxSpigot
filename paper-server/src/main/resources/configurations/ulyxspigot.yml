@@ -346,6 +346,13 @@ sounds:
 
 
 performance:
+  # Fast path for unchanged empty inventory slots. Mutable stacks still use Paper checks.
+  dirty-inventory-tracking: false
+  player-autosave-budget:
+    # Limit periodic player saves only. Disconnects, save-all and shutdown bypass this limit.
+    enabled: false
+    # Soft main-thread time target per tick, clamped to 100..20000. Always allow one due save.
+    microseconds: 1500
   # Skip impossible merge pairs before expensive line-of-sight checks.
   item-merge-prefilter: true
   # Skip neighbour scans once the world's configured merge attempt budget is spent.
@@ -425,6 +432,10 @@ performance:
   # Check if cactus can survive before growing
   checkIfCactusCanSurviveBeforeGrowth: false
   hoppers:
+    idle-backoff:
+      # Requires hoppers.enabled. Can increase the time before an idle hopper polls again.
+      enabled: false
+      max-ticks: 8
     # Optimises hoppers by using faster logic.
     enabled: true
     # Throttles the hopper for the specified amount of ticks if target container is full

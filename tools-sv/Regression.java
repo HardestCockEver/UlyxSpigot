@@ -6,6 +6,7 @@ import org.ulyxspigot.ulyxspigot.UlyxConfig.ItemMergeSchedule;
 
 public class Regression {
     public static void main(String[] args) throws Exception {
+        checkAutosaves();
         var schedule = new ItemMergeSchedule(2,40,true);
         for (int tick=0; tick<80; tick++) {
             int count=0;
@@ -41,5 +42,31 @@ public class Regression {
         }
         if(writes.size()!=1001) throw new AssertionError();
         System.out.println("PASS: item schedule, 1001 ordered saves, cross-player progress, drain");
+    }
+
+    static void checkAutosaves() {
+        var budget = new PlayerSaveBudget();
+        List<Integer> players = new ArrayList<>(List.of(1, 2, 3, 4, 5, 6, 7));
+        List<Integer> order = new ArrayList<>();
+        long[] clock = {0};
+        for (int tick = 0; tick < 6; tick++) {
+            int before = order.size();
+            budget.run(players, 3, 1000, p -> p != 2, p -> {
+                order.add(p);
+                clock[0] += 1600;
+            }, () -> clock[0]);
+            if (order.size() != before + 1) throw new AssertionError("progress under pressure");
+        }
+        if (!order.equals(List.of(1,3,4,5,6,7))) throw new AssertionError(order);
+        players.clear();
+        budget.run(players, 2, 1000, p -> true, order::add, () -> clock[0]);
+        players.addAll(List.of(11,12,13,14));
+        order.clear();
+        budget.run(players, 2, 1000, p -> true, order::add, () -> clock[0]);
+        if (!order.equals(List.of(11,12))) throw new AssertionError("Paper cap");
+        players.remove(Integer.valueOf(11));
+        budget.run(players, 3, 1000, p -> !order.contains(p), order::add, () -> clock[0]);
+        if (new HashSet<>(order).size() != 4 || order.size() != 4) throw new AssertionError(order);
+        System.out.println("PASS: autosave progress, fairness, Paper cap and roster change");
     }
 }

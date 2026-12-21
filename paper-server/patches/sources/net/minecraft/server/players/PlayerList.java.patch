@@ -53,3 +53,23 @@
 +        return UlyxConfig.isMiscDisableQuitMessage() ? null : playerQuitEvent.quitMessage();
      }
  
+@@ -911,4 +919,6 @@
+     }
+ 
++    private final org.ulyxspigot.ulyxspigot.async.PlayerSaveBudget ulyxSaveBudget = new org.ulyxspigot.ulyxspigot.async.PlayerSaveBudget();
++
+     public void saveAll() {
+         this.saveAll(-1);
+@@ -917,4 +927,12 @@
+     public void saveAll(int interval) {
+         MCUtil.ensureMain("Save Players", () -> {
++            long budget = UlyxConfig.playerSaveBudgetNanos();
++            if (interval > 0 && budget > 0L) {
++                int tick = MinecraftServer.currentTick;
++                this.ulyxSaveBudget.run(this.players, GlobalConfiguration.get().playerAutoSave.maxPerTick(), budget,
++                    player -> tick - (int) player.lastSave >= interval && player.getBukkitEntity().isPersistent(),
++                    this::save, System::nanoTime);
++                return null;
++            }
+             int numSaved = 0;
+             long now = MinecraftServer.currentTick;
