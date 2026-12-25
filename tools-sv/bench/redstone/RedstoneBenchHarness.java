@@ -1892,7 +1892,6 @@ public final class RedstoneBenchHarness {
 
         CraftServer craftServer = (CraftServer) UNSAFE.allocateInstance(CraftServer.class);
         setIfPresent(CraftServer.class, craftServer, "pluginManager", spm);
-        setIfPresent(CraftServer.class, craftServer, "paperPluginManager", pmProxy);
         setIfPresent(CraftServer.class, craftServer, "logger", logger);
         setIfPresent(CraftServer.class, craftServer, "serverName", "UlyxSpigot");
         setIfPresent(CraftServer.class, craftServer, "warningState", org.bukkit.Warning.WarningState.DEFAULT);
@@ -2021,7 +2020,7 @@ public final class RedstoneBenchHarness {
 
     private static void setIfPresent(Class<?> owner, Object target, String fieldName, Object value) throws IllegalAccessException {
         Field f = findField(owner, fieldName);
-        if (f != null) {
+        if (f != null && (value == null || f.getType().isPrimitive() || f.getType().isInstance(value))) {
             f.set(target, value);
         }
     }
