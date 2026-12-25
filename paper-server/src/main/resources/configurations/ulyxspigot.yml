@@ -324,6 +324,22 @@ fixes:
   # Locks the current operator list - prevents new ones from being added.
   lockOpSystem: false
 
+anti-xray:
+  mining-alerts:
+    # Alerts online staff (ulyxspigot.antixray.notify) when a player shows suspicious
+    # underground ore-vein discovery rates and buried-vein mining patterns. Never auto-punishes.
+    enabled: false
+    # Sliding window duration in seconds for per-player underground mining statistics.
+    window-seconds: 300
+    # Minimum underground base/vein samples inside the window before evaluating alerts.
+    min-stone-blocks: 40
+    # Weighted ore-vein score divided by sampled underground blocks required to trigger an alert.
+    ore-ratio-threshold: 0.18
+    # Score weight applied when a newly discovered ore vein is completely buried (no air exposure on non-approach faces).
+    buried-vein-weight: 2.0
+    # Minimum seconds between consecutive alerts for the same player.
+    alert-cooldown-seconds: 30
+
 
 limiters:
   item:

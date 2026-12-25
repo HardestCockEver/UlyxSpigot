@@ -159,3 +159,4 @@ paper-server/src/main/java/org/spigotmc/SpigotConfig.java
 paper-server/src/main/java/io/papermc/paper/antixray/BitStorageReader.java
 paper-server/src/main/java/io/papermc/paper/antixray/BitStorageWriter.java
 paper-server/src/main/java/io/papermc/paper/antixray/ChunkPacketBlockControllerAntiXray.java
+paper-server/src/main/java/org/ulyxspigot/ulyxspigot/antixray/MiningPatternAlerts.java

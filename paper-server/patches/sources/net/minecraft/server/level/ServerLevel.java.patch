@@ -260,8 +260,9 @@
 +        player.remove(reason, (org.bukkit.event.entity.EntityRemoveEvent.Cause)null);
      }
  
-@@ -1689,12 +1783,14 @@
+@@ -1689,12 +1783,15 @@
      public void levelEvent(@Nullable Entity entity, int type, BlockPos pos, int data) {
++        org.ulyxspigot.ulyxspigot.antixray.MiningPatternAlerts.onLevelEvent(this, entity, type, pos, data);
 +        Packet<?> packet = UlyxPacketFilters.levelEventPacket(type, pos, data, entity instanceof Player, this.random);
 +        if (packet == null) return;
          this.server
@@ -276,7 +277,7 @@
 -                new ClientboundLevelEventPacket(type, pos, data, false)
 +                packet
              );
-@@ -2014,18 +2110,28 @@
+@@ -2014,18 +2111,28 @@
          double speed
      ) {
 -        ClientboundLevelParticlesPacket clientboundLevelParticlesPacket = new ClientboundLevelParticlesPacket(
@@ -319,7 +320,7 @@
 +        return i;
      }
  
-@@ -2043,4 +2155,7 @@
+@@ -2043,4 +2156,7 @@
          double maxSpeed
      ) {
 +        if (UlyxPacketFilters.shouldBlockParticle(particle, false)) {
@@ -327,7 +328,7 @@
 +        }
          Packet<?> packet = new ClientboundLevelParticlesPacket(
              particle, overrideLimiter, alwaysShow, posX, posY, posZ, (float)xDist, (float)yDist, (float)zDist, (float)maxSpeed, count
-@@ -2146,5 +2260,6 @@
+@@ -2146,5 +2261,6 @@
      @Override
      public boolean noSave() {
 -        return this.noSave;
@@ -335,7 +336,7 @@
 +        return this.noSave || UlyxConfig.isBehaviorDisableWorldDataSaving();
      }
  
-@@ -2437,5 +2552,5 @@
+@@ -2437,5 +2553,5 @@
              return map.object2IntEntrySet()
                  .stream()
 -                .sorted(Comparator.comparing(Entry::getIntValue).reversed())
