@@ -11,6 +11,7 @@ import io.papermc.paper.configuration.type.EngineMode;
 import java.io.File;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -20,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.logging.Logger;
 import java.util.stream.Stream;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
@@ -64,6 +66,8 @@ import net.minecraft.world.level.chunk.Palette;
 import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.PalettedContainerFactory;
 import net.minecraft.world.level.gamerules.GameRules;
+import org.bukkit.Bukkit;
+import org.bukkit.Server;
 import org.bukkit.World;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.craftbukkit.CraftWorld;
@@ -84,6 +88,7 @@ public final class AntiXrayConfigRegression {
         Unsafe unsafe = (Unsafe) field(Unsafe.class, "theUnsafe").get(null);
         YamlConfiguration previousSpigotConfig = SpigotConfig.config;
         Object previousServer = field(MinecraftServer.class, "SERVER").get(null);
+        Object previousBukkitServer = field(Bukkit.class, "server").get(null);
 
         LayeredRegistryAccess<RegistryLayer> layers = loadVanillaRegistries();
         RegistryAccess.Frozen registryAccess = layers.compositeAccess().freeze();
@@ -91,6 +96,19 @@ public final class AntiXrayConfigRegression {
         DedicatedServer dummyServer = (DedicatedServer) unsafe.allocateInstance(DedicatedServer.class);
         field(MinecraftServer.class, "registries").set(dummyServer, layers);
         field(MinecraftServer.class, "SERVER").set(null, dummyServer);
+
+        Server stubBukkitServer = (Server) Proxy.newProxyInstance(
+            Server.class.getClassLoader(),
+            new Class<?>[]{Server.class},
+            (proxy, method, methodArgs) -> switch (method.getName()) {
+                case "getViewDistance", "getSimulationDistance" -> 10;
+                case "getLogger" -> Logger.getGlobal();
+                case "isPrimaryThread" -> true;
+                case "getName", "getVersion", "getBukkitVersion" -> "UlyxSpigot-Test";
+                default -> defaultReturnValue(method.getReturnType());
+            }
+        );
+        field(Bukkit.class, "server").set(null, stubBukkitServer);
 
         SpigotConfig.config = new YamlConfiguration() {
             @Override
@@ -106,6 +124,7 @@ public final class AntiXrayConfigRegression {
             verifyYamlGenerationAndExistingConfigPreservation(registryAccess, defaults);
             System.out.println("PASS: AntiXray 1.21.11 defaults (enabled=false), registry & lighting safety, controller wire obfuscation, and YAML preservation");
         } finally {
+            field(Bukkit.class, "server").set(null, previousBukkitServer);
             field(MinecraftServer.class, "SERVER").set(null, previousServer);
             SpigotConfig.config = previousSpigotConfig;
         }
@@ -562,6 +581,19 @@ public final class AntiXrayConfigRegression {
                 }
             }
         }
+    }
+
+    private static Object defaultReturnValue(Class<?> returnType) {
+        if (!returnType.isPrimitive()) return null;
+        if (returnType == boolean.class) return false;
+        if (returnType == int.class) return 0;
+        if (returnType == long.class) return 0L;
+        if (returnType == double.class) return 0.0D;
+        if (returnType == float.class) return 0.0F;
+        if (returnType == byte.class) return (byte) 0;
+        if (returnType == short.class) return (short) 0;
+        if (returnType == char.class) return '\0';
+        return null;
     }
 
     private static Field field(Class<?> owner, String name) throws ReflectiveOperationException {
