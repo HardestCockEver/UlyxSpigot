@@ -1650,6 +1650,10 @@ public final class ChunkWireRegression {
             ClientboundLevelChunkWithLightPacket chunkPacket,
             ChunkPacketInfo<BlockState> chunkPacketInfo
         ) {
+            if (chunkPacketInfo == null) {
+                chunkPacket.setReady(true);
+                return;
+            }
             // Leave packet unready until verifyAndObfuscateInPlace() runs, mirroring async ChunkPacketInfoAntiXray.
             this.capturedInfo = chunkPacketInfo;
         }
