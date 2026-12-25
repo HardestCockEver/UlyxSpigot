@@ -3,7 +3,6 @@ package net.minecraft.world.level.block.entity;
 import com.google.common.base.Preconditions;
 import io.papermc.paper.plugin.manager.PaperPluginManagerImpl;
 import io.papermc.paper.registry.PaperRegistryAccess;
-import io.papermc.paper.util.EmptyTag;
 import java.io.File;
 import java.io.InputStreamReader;
 import java.lang.management.ManagementFactory;
@@ -467,7 +466,7 @@ public final class FurnaceRegression {
                     } else {
                         burn.setBurnTime(200);
                         burn.setBurning(true);
-                        burn.setWillConsumeFuel(false);
+                        burn.setConsumeFuel(false);
                     }
                 }
             },
@@ -489,7 +488,7 @@ public final class FurnaceRegression {
             AbstractFurnaceBlockEntity.serverTick(level, pos, level.getBlockState(pos), furnace);
             check(calls.get() == 2 && furnace.litTimeRemaining == 200 && furnace.cookingTimer == 1,
                 "custom FurnaceBurnEvent fuel override did not ignite on next tick");
-            check(furnace.getItem(1).is(Items.BUCKET) && furnace.getItem(1).getCount() == 1, "willConsumeFuel=false still consumed bucket");
+            check(furnace.getItem(1).is(Items.BUCKET) && furnace.getItem(1).getCount() == 1, "setConsumeFuel(false) still consumed bucket");
         } finally {
             FurnaceBurnEvent.getHandlerList().unregister(customBurn);
         }
@@ -891,7 +890,7 @@ public final class FurnaceRegression {
                     }
                 }
                 default -> {
-                    return new EmptyTag();
+                    return null;
                 }
             }
             return null;
