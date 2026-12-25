@@ -151,3 +151,6 @@ work/generated/net/minecraft/world/level/pathfinder/PathFinder.java
 work/generated/net/minecraft/world/level/redstone/NeighborUpdater.java
 work/generated/net/minecraft/world/level/storage/LevelStorageSource.java
 paper-server/src/main/java/org/ulyxspigot/ulyxspigot/metrics/UlyxMetrics.java
+paper-server/src/main/java/io/papermc/paper/antixray/BitStorageReader.java
+paper-server/src/main/java/io/papermc/paper/antixray/BitStorageWriter.java
+paper-server/src/main/java/io/papermc/paper/antixray/ChunkPacketBlockControllerAntiXray.java

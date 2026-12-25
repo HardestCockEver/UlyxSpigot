@@ -1,10 +1,18 @@
 package io.papermc.paper.antixray;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
+
 public final class BitStorageWriter {
+
+    private static final VarHandle LONG_BE = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.BIG_ENDIAN);
 
     private byte[] buffer;
     private int bits;
     private long mask;
+    private int valuesPerLong;
+    private int entryInLong;
     private int longInBufferIndex;
     private int bitInLongIndex;
     private long current;
@@ -17,39 +25,29 @@ public final class BitStorageWriter {
     public void setBits(int bits) {
         this.bits = bits;
         mask = (1L << bits) - 1;
+        valuesPerLong = bits == 0 ? 0 : 64 / bits;
+        entryInLong = bits == 0 ? 0 : bitInLongIndex / bits;
     }
 
     public void setIndex(int index) {
         longInBufferIndex = index;
         bitInLongIndex = 0;
+        entryInLong = 0;
         init();
     }
 
     private void init() {
-        if (buffer.length > longInBufferIndex + 7) {
-            current = ((((long) buffer[longInBufferIndex]) << 56)
-                | (((long) buffer[longInBufferIndex + 1] & 0xff) << 48)
-                | (((long) buffer[longInBufferIndex + 2] & 0xff) << 40)
-                | (((long) buffer[longInBufferIndex + 3] & 0xff) << 32)
-                | (((long) buffer[longInBufferIndex + 4] & 0xff) << 24)
-                | (((long) buffer[longInBufferIndex + 5] & 0xff) << 16)
-                | (((long) buffer[longInBufferIndex + 6] & 0xff) << 8)
-                | (((long) buffer[longInBufferIndex + 7] & 0xff)));
+        if (longInBufferIndex <= buffer.length - 8) {
+            current = (long) LONG_BE.get(buffer, longInBufferIndex);
         }
 
         dirty = false;
     }
 
     public void flush() {
-        if (dirty && buffer.length > longInBufferIndex + 7) {
-            buffer[longInBufferIndex] = (byte) (current >> 56 & 0xff);
-            buffer[longInBufferIndex + 1] = (byte) (current >> 48 & 0xff);
-            buffer[longInBufferIndex + 2] = (byte) (current >> 40 & 0xff);
-            buffer[longInBufferIndex + 3] = (byte) (current >> 32 & 0xff);
-            buffer[longInBufferIndex + 4] = (byte) (current >> 24 & 0xff);
-            buffer[longInBufferIndex + 5] = (byte) (current >> 16 & 0xff);
-            buffer[longInBufferIndex + 6] = (byte) (current >> 8 & 0xff);
-            buffer[longInBufferIndex + 7] = (byte) (current & 0xff);
+        if (dirty && longInBufferIndex <= buffer.length - 8) {
+            LONG_BE.set(buffer, longInBufferIndex, current);
+            dirty = false;
         }
     }
 
@@ -57,6 +55,7 @@ public final class BitStorageWriter {
         if (bitInLongIndex + bits > 64) {
             flush();
             bitInLongIndex = 0;
+            entryInLong = 0;
             longInBufferIndex += 8;
             init();
         }
@@ -64,16 +63,39 @@ public final class BitStorageWriter {
         current = current & ~(mask << bitInLongIndex) | (value & mask) << bitInLongIndex;
         dirty = true;
         bitInLongIndex += bits;
+        entryInLong++;
     }
 
     public void skip() {
         bitInLongIndex += bits;
+        entryInLong++;
 
         if (bitInLongIndex > 64) {
             flush();
             bitInLongIndex = bits;
+            entryInLong = 1;
             longInBufferIndex += 8;
             init();
         }
+    }
+
+    void skip(int count) {
+        if (count <= 0 || bits == 0) {
+            return;
+        }
+        int remaining = valuesPerLong - entryInLong;
+        if (count <= remaining) {
+            entryInLong += count;
+            bitInLongIndex += count * bits;
+            return;
+        }
+        flush();
+        int afterCurrent = count - remaining;
+        int fullLongsSkipped = (afterCurrent - 1) / valuesPerLong;
+        int newEntry = ((afterCurrent - 1) % valuesPerLong) + 1;
+        longInBufferIndex += (1 + fullLongsSkipped) << 3;
+        entryInLong = newEntry;
+        bitInLongIndex = newEntry * bits;
+        init();
     }
 }
