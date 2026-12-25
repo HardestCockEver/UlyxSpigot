@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.logging.Level;
+import java.util.logging.Logger;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
@@ -58,7 +59,7 @@ public class SpigotConfig {
             SpigotConfig.config.load(SpigotConfig.CONFIG_FILE);
         } catch (IOException ignored) {
         } catch (InvalidConfigurationException ex) {
-            Bukkit.getLogger().log(Level.SEVERE, "Could not load spigot.yml, please correct your syntax errors", ex);
+            (Bukkit.getServer() != null ? Bukkit.getLogger() : Logger.getLogger("SpigotConfig")).log(Level.SEVERE, "Could not load spigot.yml, please correct your syntax errors", ex);
             throw Throwables.propagate(ex);
         }
 
@@ -89,7 +90,7 @@ public class SpigotConfig {
                     } catch (InvocationTargetException ex) {
                         throw Throwables.propagate(ex.getCause());
                     } catch (Exception ex) {
-                        Bukkit.getLogger().log(Level.SEVERE, "Error invoking " + method, ex);
+                        (Bukkit.getServer() != null ? Bukkit.getLogger() : Logger.getLogger("SpigotConfig")).log(Level.SEVERE, "Error invoking " + method, ex);
                     }
                 }
             }
@@ -98,7 +99,7 @@ public class SpigotConfig {
         try {
             SpigotConfig.config.save(SpigotConfig.CONFIG_FILE);
         } catch (IOException ex) {
-            Bukkit.getLogger().log(Level.SEVERE, "Could not save " + SpigotConfig.CONFIG_FILE, ex);
+            (Bukkit.getServer() != null ? Bukkit.getLogger() : Logger.getLogger("SpigotConfig")).log(Level.SEVERE, "Could not save " + SpigotConfig.CONFIG_FILE, ex);
         }
     }
 
@@ -198,7 +199,7 @@ public class SpigotConfig {
     private static void nettyThreads() {
         int count = SpigotConfig.getInt("settings.netty-threads", 4);
         System.setProperty("io.netty.eventLoopThreads", Integer.toString(count));
-        Bukkit.getLogger().log(Level.INFO, "Using {0} threads for Netty based IO", count);
+        (Bukkit.getServer() != null ? Bukkit.getLogger() : Logger.getLogger("SpigotConfig")).log(Level.INFO, "Using {0} threads for Netty based IO", count);
     }
 
     public static boolean disableStatSaving;
@@ -217,12 +218,12 @@ public class SpigotConfig {
                 try {
                     Identifier key = Identifier.parse(name);
                     if (BuiltInRegistries.CUSTOM_STAT.get(key) == null) {
-                        Bukkit.getLogger().log(Level.WARNING, "Ignoring non existent stats.forced-stats " + name);
+                        (Bukkit.getServer() != null ? Bukkit.getLogger() : Logger.getLogger("SpigotConfig")).log(Level.WARNING, "Ignoring non existent stats.forced-stats " + name);
                         continue;
                     }
                     SpigotConfig.forcedStats.put(key, section.getInt(name));
                 } catch (Exception ex) {
-                    Bukkit.getLogger().log(Level.WARNING, "Ignoring invalid stats.forced-stats " + name);
+                    (Bukkit.getServer() != null ? Bukkit.getLogger() : Logger.getLogger("SpigotConfig")).log(Level.WARNING, "Ignoring invalid stats.forced-stats " + name);
                 }
             }
         }
@@ -235,7 +236,7 @@ public class SpigotConfig {
     public static int playerSample;
     private static void playerSample() {
         SpigotConfig.playerSample = Math.max(SpigotConfig.getInt("settings.sample-count", 12), 0); // Paper - Avoid negative counts
-        Bukkit.getLogger().log(Level.INFO, "Server Ping Player Sample Count: {0}", playerSample); // Paper - Use logger
+        (Bukkit.getServer() != null ? Bukkit.getLogger() : Logger.getLogger("SpigotConfig")).log(Level.INFO, "Server Ping Player Sample Count: {0}", playerSample); // Paper - Use logger
     }
 
     public static int playerShuffle;
@@ -287,14 +288,34 @@ public class SpigotConfig {
         SpigotConfig.saveUserCacheOnStopOnly = SpigotConfig.getBoolean("settings.save-user-cache-on-stop-only", false);
     }
 
+    private static void ulyxRaiseMovementDefault(String path, double oldDefault) {
+        String marker = "ulyxspigot-migrations." + path.substring(path.indexOf('.') + 1);
+        if (SpigotConfig.config.getBoolean(marker, false)) {
+            return;
+        }
+        if (SpigotConfig.config.isSet(path) && Double.compare(SpigotConfig.config.getDouble(path), oldDefault) == 0) {
+            SpigotConfig.config.set(path, Double.MAX_VALUE);
+            String message = "Migrated " + path + " in spigot.yml from legacy default " + oldDefault + " to " + Double.MAX_VALUE
+                + "; set " + path + ": " + oldDefault + " in spigot.yml and run /spigot reload (or restart) to restore it.";
+            if (Bukkit.getServer() != null) {
+                Bukkit.getLogger().info(message);
+            } else {
+                Logger.getLogger("SpigotConfig").info(message);
+            }
+        }
+        SpigotConfig.config.set(marker, true);
+    }
+
     public static double movedWronglyThreshold;
     private static void movedWronglyThreshold() {
-        SpigotConfig.movedWronglyThreshold = SpigotConfig.getDouble("settings.moved-wrongly-threshold", 0.0625D);
+        SpigotConfig.ulyxRaiseMovementDefault("settings.moved-wrongly-threshold", 0.0625D);
+        SpigotConfig.movedWronglyThreshold = SpigotConfig.getDouble("settings.moved-wrongly-threshold", Double.MAX_VALUE);
     }
 
     public static double movedTooQuicklyMultiplier;
     private static void movedTooQuicklyMultiplier() {
-        SpigotConfig.movedTooQuicklyMultiplier = SpigotConfig.getDouble("settings.moved-too-quickly-multiplier", 10.0D);
+        SpigotConfig.ulyxRaiseMovementDefault("settings.moved-too-quickly-multiplier", 10.0D);
+        SpigotConfig.movedTooQuicklyMultiplier = SpigotConfig.getDouble("settings.moved-too-quickly-multiplier", Double.MAX_VALUE);
     }
 
     public static double maxAbsorption = 2048;
@@ -325,7 +346,7 @@ public class SpigotConfig {
         }
 
         if (LogManager.getRootLogger().isTraceEnabled()) {
-            Bukkit.getLogger().info("Debug logging is enabled");
+            (Bukkit.getServer() != null ? Bukkit.getLogger() : Logger.getLogger("SpigotConfig")).info("Debug logging is enabled");
         }
     }
 
