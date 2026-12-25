@@ -350,6 +350,7 @@ public final class ChunkSnapshotBench {
             registries, new ChunkPos(12, -7), clientSections, List.of(), createLightPattern(false, false, 0, 0)
         );
 
+        AtomicInteger decodedBeTags = new AtomicInteger();
         FriendlyByteBuf fullReadBuf = deferred.getChunkData().getReadBuffer();
         int fullSectionStreamBytes = fullReadBuf.readableBytes();
         int remainingAfterValidRead;
@@ -357,13 +358,15 @@ public final class ChunkSnapshotBench {
             clientFixture.chunk.replaceWithPacketData(
                 fullReadBuf,
                 deferred.getChunkData().getHeightmaps(),
-                deferred.getChunkData().getBlockEntitiesTagsConsumer(12, -7)
+                tagOutput -> deferred.getChunkData().getBlockEntitiesTagsConsumer(12, -7)
+                    .accept((pos, type, tag) -> decodedBeTags.incrementAndGet())
             );
             remainingAfterValidRead = fullReadBuf.readableBytes();
         } finally {
             fullReadBuf.release();
         }
         check(remainingAfterValidRead == 0, "Client replaceWithPacketData left unread bytes: " + remainingAfterValidRead);
+        check(decodedBeTags.get() == 4, "Expected 4 decoded block-entity tags, got " + decodedBeTags.get());
         check(clientFixture.chunk.getSections()[23].getBlockState(5, 2, 7) == Blocks.SEA_LANTERN.defaultBlockState(),
             "Sky marker at Y=306 missing after valid 24-section decode");
         check(clientFixture.chunk.getSections()[8].hasOnlyAir(), "Section 8 (Y=64..79) must be empty air");
@@ -394,7 +397,7 @@ public final class ChunkSnapshotBench {
                 brokenClient.chunk.replaceWithPacketData(
                     truncatedBuf,
                     deferred.getChunkData().getHeightmaps(),
-                    deferred.getChunkData().getBlockEntitiesTagsConsumer(12, -7)
+                    tagOutput -> {}
                 );
             } catch (IndexOutOfBoundsException ex) {
                 omitFailureException = ex.getClass().getName() + ": " + ex.getMessage();
@@ -3102,13 +3105,16 @@ public final class ChunkSnapshotBench {
             this.level = (ServerLevel) unsafe.allocateInstance(ServerLevel.class);
             field(Level.class, "registryAccess").set(this.level, registries);
             field(Level.class, "chunkPacketBlockController").set(this.level, ChunkPacketBlockController.NO_OPERATION_INSTANCE);
+            field(Level.class, "capturedTileEntities").set(this.level, new LinkedHashMap<>());
 
             this.chunk = (LevelChunk) unsafe.allocateInstance(LevelChunk.class);
             field(LevelChunk.class, "level").set(this.chunk, this.level);
+            field(LevelChunk.class, "tickersInLevel").set(this.chunk, new LinkedHashMap<>());
             field(ChunkAccess.class, "chunkPos").set(this.chunk, pos);
             field(ChunkAccess.class, "levelHeightAccessor").set(this.chunk,
                 LevelHeightAccessor.create(OVERWORLD_MIN_Y, OVERWORLD_HEIGHT));
             field(ChunkAccess.class, "sections").set(this.chunk, sections);
+            field(ChunkAccess.class, "pendingBlockEntities").set(this.chunk, new LinkedHashMap<>());
 
             var heightmaps = new EnumMap<Heightmap.Types, Heightmap>(Heightmap.Types.class);
             for (Heightmap.Types type : Heightmap.Types.values()) {
