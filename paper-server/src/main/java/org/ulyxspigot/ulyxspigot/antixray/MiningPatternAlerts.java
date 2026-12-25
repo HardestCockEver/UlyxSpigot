@@ -528,8 +528,6 @@ public final class MiningPatternAlerts {
       private int veinsFound;
       private int buriedVeins;
       private int otherTunnelBlocks;
-      private long veinSequence;
-      private long lastAlertedVeinSequence;
       private boolean hasAlerted;
       private long lastAlertNanos;
       private int alertsTriggered;
@@ -565,6 +563,7 @@ public final class MiningPatternAlerts {
          this.pruneExpired(nowNanos, windowNanos);
 
          long packedPos = pos.asLong();
+         boolean newVeinDiscovered = false;
          if (valuable) {
             String oreFamily = oreFamilyKey(block);
             String blockId = blockKeyString(block);
@@ -572,8 +571,8 @@ public final class MiningPatternAlerts {
             boolean newVein = !sameVein;
             boolean buried = false;
             if (newVein) {
+               newVeinDiscovered = true;
                buried = this.isBuriedAt(worldName, pos, neighborLookup, explicitApproachFace);
-               this.veinSequence++;
                this.lastWorld = worldName;
                this.lastX = pos.getX();
                this.lastY = pos.getY();
@@ -607,6 +606,7 @@ public final class MiningPatternAlerts {
                false,
                false
             ));
+            return null;
          } else {
             if (this.otherTunnelBlocks < MAX_OTHER_TUNNEL_EVENTS) {
                this.pushEvent(new MiningEvent(
@@ -626,8 +626,12 @@ public final class MiningPatternAlerts {
             return null;
          }
 
+         if (!newVeinDiscovered) {
+            return null;
+         }
+
          int sampledBlocks = this.stoneBlocks + this.veinsFound;
-         if (sampledBlocks < policy.minStoneBlocks() || this.veinsFound <= 0 || this.veinSequence <= this.lastAlertedVeinSequence) {
+         if (sampledBlocks < policy.minStoneBlocks() || this.veinsFound <= 0) {
             return null;
          }
 
@@ -644,7 +648,6 @@ public final class MiningPatternAlerts {
 
          this.hasAlerted = true;
          this.lastAlertNanos = nowNanos;
-         this.lastAlertedVeinSequence = this.veinSequence;
          this.alertsTriggered++;
          TOTAL_ALERTS.incrementAndGet();
 
