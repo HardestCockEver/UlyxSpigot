@@ -32,6 +32,9 @@ paper-server/src/main/java/org/ulyxspigot/ulyxspigot/UlyxAsyncChunkSend.java
 paper-server/src/main/java/org/ulyxspigot/ulyxspigot/UlyxConfig.java
 paper-server/src/main/java/org/ulyxspigot/ulyxspigot/UlyxDab.java
 paper-server/src/main/java/org/ulyxspigot/ulyxspigot/AdaptiveWork.java
+paper-server/src/main/java/org/ulyxspigot/ulyxspigot/antixray/ImmutableOcclusionVolume.java
+paper-server/src/main/java/org/ulyxspigot/ulyxspigot/antixray/VoxelRayCaster.java
+paper-server/src/main/java/org/ulyxspigot/ulyxspigot/antixray/LineOfSightHider.java
 paper-server/src/main/java/org/ulyxspigot/ulyxspigot/network/MetadataWindow.java
 paper-server/src/main/java/org/ulyxspigot/ulyxspigot/async/UlyxAsyncDataSaving.java
 paper-server/src/main/java/org/ulyxspigot/ulyxspigot/async/PlayerSaveBudget.java
