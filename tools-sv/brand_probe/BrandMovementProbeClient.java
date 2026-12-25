@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.io.PrintStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
@@ -84,6 +85,7 @@ import net.minecraft.world.phys.Vec3;
  * 60-block single-packet horizontal jumps plus lateral movement across a ground obstacle.
  */
 public final class BrandMovementProbeClient implements AutoCloseable {
+    private static final PrintStream RAW_OUT = System.out;
     private record TeleportRecord(int id, double x, double y, double z, float yRot, float xRot, long timestampMs) {}
 
     private final String host;
@@ -139,7 +141,7 @@ public final class BrandMovementProbeClient implements AutoCloseable {
         this.collectBrandAndVersion = collectBrandAndVersion;
 
         this.builtinRegistries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
-        this.handshakeSbIds = mapPacketIds(HandshakeProtocols.SERVERBOUND.details());
+        this.handshakeSbIds = mapPacketIds(HandshakeProtocols.SERVERBOUND_TEMPLATE.details());
         this.loginCbIds = mapPacketIds(LoginProtocols.CLIENTBOUND_TEMPLATE.details());
         this.loginSbIds = mapPacketIds(LoginProtocols.SERVERBOUND_TEMPLATE.details());
         this.configCbIds = mapPacketIds(ConfigurationProtocols.CLIENTBOUND_TEMPLATE.details());
@@ -168,8 +170,8 @@ public final class BrandMovementProbeClient implements AutoCloseable {
     }
 
     private static void emitEvent(String line) {
-        System.out.println(line);
-        System.out.flush();
+        RAW_OUT.println(line);
+        RAW_OUT.flush();
     }
 
     private static int readRawVarInt(InputStream stream) throws IOException {
@@ -780,8 +782,6 @@ public final class BrandMovementProbeClient implements AutoCloseable {
     }
 
     public void runSession() throws IOException {
-        SharedConstants.tryDetectVersion();
-        Bootstrap.bootStrap();
         int protocolVersion = SharedConstants.getProtocolVersion();
         connectAndEnterPlay(protocolVersion);
 
@@ -861,6 +861,9 @@ public final class BrandMovementProbeClient implements AutoCloseable {
     }
 
     public static void main(String[] args) throws Exception {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+
         String host = "127.0.0.1";
         int port = -1;
         String botName = "UlyxProbe";

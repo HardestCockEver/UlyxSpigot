@@ -330,7 +330,9 @@ def run_scenario_c(abs_jar: Path, out_dir: Path) -> None:
 
 
 def parse_probe_kv(line: str) -> tuple[str, dict[str, str]]:
-    parts = line.strip().split()
+    idx = line.find('PROBE_')
+    clean = line[idx:].strip() if idx >= 0 else line.strip()
+    parts = clean.split()
     if not parts:
         return '', {}
     kv: dict[str, str] = {}
