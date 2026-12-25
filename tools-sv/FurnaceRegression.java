@@ -60,6 +60,7 @@ import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.Recipe;
 import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.RecipeManager;
+import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.level.CustomSpawner;
 import net.minecraft.world.level.DataPackConfig;
 import net.minecraft.world.level.ItemLike;
@@ -430,7 +431,8 @@ public final class FurnaceRegression {
                 100
             )
         );
-        env.recipeManager.addRecipe(holder);
+        env.recipeManager.recipes.byKey.put(customKey, holder);
+        env.recipeManager.recipes.byType.put(RecipeType.BLASTING, holder);
         env.recipeManager.finalizeRecipeLoading(FeatureFlags.VANILLA_SET);
         try {
             // Must wake on this exact tick (0-tick latency) even though backoff window has 39 ticks remaining!
@@ -438,7 +440,8 @@ public final class FurnaceRegression {
             AbstractFurnaceBlockEntity.serverTick(level, pos, level.getBlockState(pos), blast);
             check(blast.litTimeRemaining == 1600 && blast.cookingTimer == 1, "dynamic recipe registration did not wake sleeping blast furnace in 0 ticks");
         } finally {
-            env.recipeManager.removeRecipe(customKey);
+            env.recipeManager.recipes.byKey.remove(customKey);
+            env.recipeManager.recipes.byType.remove(RecipeType.BLASTING, holder);
             env.recipeManager.finalizeRecipeLoading(FeatureFlags.VANILLA_SET);
         }
     }
