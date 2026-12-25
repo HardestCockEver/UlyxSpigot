@@ -1412,17 +1412,9 @@ public final class RedstoneBenchHarness {
             swc.hopperAmount = 1;
             setIfPresent(Level.class, level, "spigotConfig", swc);
 
-            // WorldConfiguration (uses UlyxSpigot patched constructor defaults!)
+            // WorldConfiguration (recursively instantiate all ConfigurationPart sections with Paper/Ulyx defaults!)
             WorldConfiguration wc = (WorldConfiguration) UNSAFE.allocateInstance(WorldConfiguration.class);
-            wc.misc = wc.new Misc();
-            for (Class<?> inner : WorldConfiguration.class.getDeclaredClasses()) {
-                if (inner.getSimpleName().equals("Environment")) {
-                    Constructor<?> ctor = inner.getDeclaredConstructor(WorldConfiguration.class);
-                    ctor.setAccessible(true);
-                    Object env = ctor.newInstance(wc);
-                    setIfPresent(WorldConfiguration.class, wc, "environment", env);
-                }
-            }
+            populateConfigurationParts(wc);
             setIfPresent(Level.class, level, "paperConfig", wc);
 
             // LevelData proxy so final/non-final Level.getGameTime() always reads level.currentTick!
@@ -1509,31 +1501,60 @@ public final class RedstoneBenchHarness {
         private static void initEmptyEntityLookup(ServerLevel level) throws Exception {
             for (Method m : Level.class.getMethods()) {
                 if (m.getName().equals("moonrise$setEntityLookup") && m.getParameterCount() == 1) {
-                    Class<?> lookupType = m.getParameterTypes()[0];
-                    Object lookup = UNSAFE.allocateInstance(lookupType);
-                    for (Class<?> c = lookupType; c != null && c != Object.class; c = c.getSuperclass()) {
-                        for (Field f : c.getDeclaredFields()) {
-                            if (Modifier.isStatic(f.getModifiers())) continue;
-                            f.setAccessible(true);
-                            if (f.getType() == SynchronisedLong2ObjectMap.class) {
-                                f.set(lookup, new SynchronisedLong2ObjectMap<>(64));
-                            } else if (f.getType() == Level.class || f.getType() == ServerLevel.class) {
-                                f.set(lookup, level);
-                            } else if (f.getType() == Map.class || f.getType() == HashMap.class) {
-                                f.set(lookup, new HashMap<>());
-                            } else if (f.getType().getName().endsWith("ChunkEntitySlices[]")) {
-                                f.set(lookup, java.lang.reflect.Array.newInstance(f.getType().getComponentType(), 0));
-                            } else if (!f.getType().isPrimitive() && f.get(lookup) == null) {
-                                try {
-                                    Constructor<?> ctor = f.getType().getDeclaredConstructor();
-                                    ctor.setAccessible(true);
-                                    f.set(lookup, ctor.newInstance());
-                                } catch (NoSuchMethodException ignored) {
+                    Object lookup = null;
+                    try {
+                        Class<?> serverLookupClass = Class.forName(
+                            "ca.spottedleaf.moonrise.patches.chunk_system.level.entity.server.ServerEntityLookup");
+                        Class<?> callbacksClass = null;
+                        for (Class<?> inner : ServerLevel.class.getDeclaredClasses()) {
+                            if (inner.getSimpleName().equals("EntityCallbacks")) {
+                                callbacksClass = inner;
+                                break;
+                            }
+                        }
+                        if (callbacksClass != null) {
+                            Constructor<?> cbCtor = callbacksClass.getDeclaredConstructor(ServerLevel.class);
+                            cbCtor.setAccessible(true);
+                            Object callbacks = cbCtor.newInstance(level);
+                            for (Constructor<?> lCtor : serverLookupClass.getDeclaredConstructors()) {
+                                if (lCtor.getParameterCount() == 2) {
+                                    lCtor.setAccessible(true);
+                                    lookup = lCtor.newInstance(level, callbacks);
+                                    break;
                                 }
                             }
                         }
+                        if (lookup == null) {
+                            lookup = UNSAFE.allocateInstance(serverLookupClass);
+                            for (Class<?> c = serverLookupClass; c != null && c != Object.class; c = c.getSuperclass()) {
+                                for (Field f : c.getDeclaredFields()) {
+                                    if (Modifier.isStatic(f.getModifiers())) continue;
+                                    f.setAccessible(true);
+                                    Class<?> ft = f.getType();
+                                    if (ft == SynchronisedLong2ObjectMap.class) {
+                                        f.set(lookup, new SynchronisedLong2ObjectMap<>(64));
+                                    } else if (ft == Level.class || ft == ServerLevel.class) {
+                                        f.set(lookup, level);
+                                    } else if (ft == Map.class || ft == HashMap.class) {
+                                        f.set(lookup, new HashMap<>());
+                                    } else if (ft.isArray()) {
+                                        f.set(lookup, java.lang.reflect.Array.newInstance(ft.getComponentType(), 0));
+                                    } else if (!ft.isPrimitive() && !ft.isInterface() && !Modifier.isAbstract(ft.getModifiers()) && f.get(lookup) == null) {
+                                        try {
+                                            Constructor<?> ctor = ft.getDeclaredConstructor();
+                                            ctor.setAccessible(true);
+                                            f.set(lookup, ctor.newInstance());
+                                        } catch (NoSuchMethodException ignored) {
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } catch (ClassNotFoundException ignored) {
                     }
-                    m.invoke(level, lookup);
+                    if (lookup != null) {
+                        m.invoke(level, lookup);
+                    }
                     break;
                 }
             }
@@ -1792,10 +1813,42 @@ public final class RedstoneBenchHarness {
         }
     }
 
+    private static void populateConfigurationParts(Object parent) throws Exception {
+        Class<?> parentClass = parent.getClass();
+        Class<?> configPartClass = io.papermc.paper.configuration.ConfigurationPart.class;
+        for (Field f : parentClass.getDeclaredFields()) {
+            if (Modifier.isStatic(f.getModifiers())) continue;
+            Class<?> ft = f.getType();
+            if (!configPartClass.isAssignableFrom(ft) || ft.isInterface() || Modifier.isAbstract(ft.getModifiers())) {
+                continue;
+            }
+            f.setAccessible(true);
+            Object child = f.get(parent);
+            if (child == null) {
+                try {
+                    Constructor<?> innerCtor = ft.getDeclaredConstructor(parentClass);
+                    innerCtor.setAccessible(true);
+                    child = innerCtor.newInstance(parent);
+                } catch (NoSuchMethodException e1) {
+                    try {
+                        Constructor<?> noArgCtor = ft.getDeclaredConstructor();
+                        noArgCtor.setAccessible(true);
+                        child = noArgCtor.newInstance();
+                    } catch (NoSuchMethodException e2) {
+                        child = UNSAFE.allocateInstance(ft);
+                    }
+                }
+                f.set(parent, child);
+            }
+            if (child != null) {
+                populateConfigurationParts(child);
+            }
+        }
+    }
+
     private static void installBukkitStubs() throws Exception {
         GlobalConfiguration gc = new GlobalConfiguration();
-        gc.unsupportedSettings = gc.new UnsupportedSettings();
-        gc.blockUpdates = gc.new BlockUpdates();
+        populateConfigurationParts(gc);
         Field gcInstance = findField(GlobalConfiguration.class, "instance");
         gcInstance.set(null, gc);
 

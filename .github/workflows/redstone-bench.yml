@@ -47,6 +47,19 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends curl patch
 
+      - name: Cache SHA-256-pinned Paper & Maven build inputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            tools-sv/checker.jar
+            tools-sv/annotations.jar
+            tools-sv/jsr305.jar
+            tools-sv/vf112.jar
+            tools-sv/bstats-base.jar
+            work/latest-clip.jar
+            smoke/cache
+          key: ulyx-pinned-inputs-1.21.11-133-v1
+
       - name: Build UlyxSpigot 0.1.0
         run: python3 build.py
 
