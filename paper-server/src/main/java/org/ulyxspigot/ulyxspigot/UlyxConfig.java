@@ -21,6 +21,7 @@ import org.bukkit.Server;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.ulyxspigot.ulyxspigot.antixray.BlockEntityShield;
 import org.ulyxspigot.ulyxspigot.async.UlyxAsyncDataSaving;
 import org.ulyxspigot.ulyxspigot.async.UlyxAsyncInventoryUpdates;
 import org.ulyxspigot.ulyxspigot.async.UlyxAsyncMobSpawning;
@@ -73,6 +74,36 @@ public final class UlyxConfig {
    private static boolean asyncWorldTickingEnabled = false;
    private static int asyncWorldTickingThreads = 0;
    private static boolean networkTcpFastOpen = false;
+   private static volatile boolean antiXrayBlockEntitiesEnabled = false;
+   private static List<String> antiXrayBlockEntitiesTypes = BlockEntityShield.DEFAULT_TYPES;
+   private static volatile Set<String> antiXrayBlockEntitiesTypeKeys = normalizeRegistryKeys(BlockEntityShield.DEFAULT_TYPES);
+
+   private static Set<String> normalizeRegistryKeys(List<String> entries) {
+      if (entries == null || entries.isEmpty()) {
+         return Set.of();
+      }
+      Set<String> names = new java.util.LinkedHashSet<>();
+      for (String name : entries) {
+         if (name == null) continue;
+         String id = name.trim().toLowerCase(Locale.ROOT);
+         if (!id.isEmpty()) {
+            names.add(id.contains(":") ? id : "minecraft:" + id);
+         }
+      }
+      return names.isEmpty() ? Set.of() : Set.copyOf(names);
+   }
+
+   public static boolean isAntiXrayBlockEntitiesEnabled() {
+      return antiXrayBlockEntitiesEnabled;
+   }
+
+   public static List<String> getAntiXrayBlockEntitiesTypes() {
+      return antiXrayBlockEntitiesTypes;
+   }
+
+   public static Set<String> getAntiXrayBlockEntitiesTypeKeys() {
+      return antiXrayBlockEntitiesTypeKeys;
+   }
    private static boolean experimentalReducePlayerChunkSourceUpdates = false;
    private static boolean experimentalReduceChunkMidTickTaskExecution = false;
    private static boolean experimentalDisableChunkNewerVersionLoadCheck = false;
@@ -468,6 +499,10 @@ public final class UlyxConfig {
       asyncPacketSendingEnabled = getBoolean("asynchronous.packet-sending.enabled", false);
       asyncWorldTickingEnabled = getBoolean("performance.collect-world-mspt", asyncWorldTickingEnabled);
       networkTcpFastOpen = getBoolean("network.tcp-fast-open", networkTcpFastOpen);
+      antiXrayBlockEntitiesEnabled = getBoolean("anti-xray.block-entities.enabled", false);
+      antiXrayBlockEntitiesTypes = List.copyOf(getStringList("anti-xray.block-entities.types", BlockEntityShield.DEFAULT_TYPES));
+      antiXrayBlockEntitiesTypeKeys = normalizeRegistryKeys(antiXrayBlockEntitiesTypes);
+      BlockEntityShield.invalidateCache();
       experimentalReducePlayerChunkSourceUpdates = getBoolean("experimental.reducePlayerChunkSourceUpdates", experimentalReducePlayerChunkSourceUpdates);
       experimentalReduceChunkMidTickTaskExecution = getBoolean("experimental.reduceChunkMidTickTaskExecution", experimentalReduceChunkMidTickTaskExecution);
       experimentalDisableChunkNewerVersionLoadCheck = getBoolean(

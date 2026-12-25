@@ -14,7 +14,15 @@
 +    public static final WeightedList<ExplosionParticleInfo> DEFAULT_EXPLOSION_BLOCK_PARTICLES = WeightedList.<ExplosionParticleInfo>builder()
          .add(new ExplosionParticleInfo(ParticleTypes.POOF, 0.5F, 1.0F))
          .add(new ExplosionParticleInfo(ParticleTypes.SMOKE, 1.0F, 1.0F))
-@@ -1181,4 +1183,19 @@
+@@ -943,6 +945,7 @@
+                 && (!this.isClientSide() || (flags & 4) == 0)
+                 && (this.isClientSide() || chunkAt == null || chunkAt.getFullStatus() != null && chunkAt.getFullStatus().isOrAfter(FullChunkStatus.FULL))) {
+                 this.sendBlockUpdated(pos, oldState, newState, flags);
++                org.ulyxspigot.ulyxspigot.antixray.BlockEntityShield.onBlockChange(this, pos, oldState, newState);
+             }
+ 
+             if ((flags & 1) != 0) {
+@@ -1181,4 +1184,19 @@
  
          boolean runsNormally = this.tickRateManager().runsNormally();
 +        boolean ulyxDisableBlockEntityTicking = UlyxConfig.isPerformanceDisableBlockEntityTicking();
@@ -34,7 +42,7 @@
 +
          int tickedEntities = 0;
          ReferenceOpenHashSet<TickingBlockEntity> toRemove = new ReferenceOpenHashSet();
-@@ -1189,8 +1206,26 @@
+@@ -1189,8 +1207,26 @@
              if (tickingBlockEntity.isRemoved()) {
                  toRemove.add(tickingBlockEntity);
 -            } else if (runsNormally && this.shouldTickBlocksAt(tickingBlockEntity.getPos())) {
@@ -65,13 +73,13 @@
 +                    }
                  }
              }
-@@ -1454,4 +1489,5 @@
+@@ -1454,4 +1490,5 @@
      }
  
 +    @SuppressWarnings("unchecked")
      public <T extends Entity> void getEntities(
          EntityTypeTest<Entity, T> entityTypeTest, AABB boundingBox, Predicate<? super T> predicate, List<? super T> into, int maxCount
-@@ -1467,19 +1503,23 @@
+@@ -1467,19 +1504,23 @@
              }
          } else if (entityTypeTest == null) {
 +            List<Entity> entities = (List<Entity>)(List<?>)into;
@@ -99,7 +107,7 @@
 +                    T casted = entityTypeTest.tryCast(obj);
                      return casted == null ? false : predicate.test(casted);
                  };
-@@ -1488,15 +1528,15 @@
+@@ -1488,15 +1529,15 @@
              if (base != null && base != Entity.class) {
                  if (maxCount != Integer.MAX_VALUE) {
 -                    this.moonrise$getEntityLookup().getEntities(base, null, boundingBox, into, modifiedPredicate, maxCount);
