@@ -5,6 +5,7 @@ import ca.spottedleaf.moonrise.common.util.CoordinateUtils;
 import io.papermc.paper.antixray.ChunkPacketBlockController;
 import io.papermc.paper.configuration.GlobalConfiguration;
 import io.papermc.paper.configuration.WorldConfiguration;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import java.io.File;
 import java.io.InputStream;
 import java.lang.reflect.Constructor;
@@ -1395,6 +1396,7 @@ public final class RedstoneBenchHarness {
             setIfPresent(Level.class, level, "capturedTileEntities", new HashMap<>());
             setIfPresent(Level.class, level, "capturedBlockStates", new LinkedHashMap<>());
             setIfPresent(Level.class, level, "blockEntityTickers", new ArrayList<>());
+            setIfPresent(ServerLevel.class, level, "dragonParts", new Int2ObjectOpenHashMap<>());
             setIfPresent(Level.class, level, "dimension",
                 ResourceKey.create(Registries.DIMENSION, Identifier.parse("ulyx:" + worldName)));
             // Initialize height bounds if cached on Level by Moonrise/Paper
@@ -1757,6 +1759,10 @@ public final class RedstoneBenchHarness {
         }
 
         @Override
+        public void blockEntityChanged(BlockPos pos) {
+        }
+
+        @Override
         public WorldBorder getWorldBorder() {
             return this.border;
         }
@@ -1769,6 +1775,11 @@ public final class RedstoneBenchHarness {
         @Override
         public RegistryAccess registryAccess() {
             return REGISTRIES;
+        }
+
+        @Override
+        public List<Entity> getEntities(Entity except, AABB box, Predicate<? super Entity> predicate) {
+            return Collections.emptyList();
         }
 
         @Override
