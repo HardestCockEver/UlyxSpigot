@@ -1814,11 +1814,16 @@ public final class RedstoneBenchHarness {
         }
     }
 
-    private static void populateConfigurationParts(Object parent) throws Exception {
+    private static void populateConfigurationParts(Object root) throws Exception {
+        populateConfigurationParts(root, Collections.newSetFromMap(new java.util.IdentityHashMap<>()));
+    }
+
+    private static void populateConfigurationParts(Object parent, Set<Object> visited) throws Exception {
+        if (parent == null || !visited.add(parent)) return;
         Class<?> parentClass = parent.getClass();
         Class<?> configPartClass = io.papermc.paper.configuration.ConfigurationPart.class;
         for (Field f : parentClass.getDeclaredFields()) {
-            if (Modifier.isStatic(f.getModifiers())) continue;
+            if (Modifier.isStatic(f.getModifiers()) || f.isSynthetic()) continue;
             Class<?> ft = f.getType();
             if (!configPartClass.isAssignableFrom(ft) || ft.isInterface() || Modifier.isAbstract(ft.getModifiers())) {
                 continue;
@@ -1842,7 +1847,7 @@ public final class RedstoneBenchHarness {
                 f.set(parent, child);
             }
             if (child != null) {
-                populateConfigurationParts(child);
+                populateConfigurationParts(child, visited);
             }
         }
     }
