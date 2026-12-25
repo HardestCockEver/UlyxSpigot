@@ -47,7 +47,8 @@ public final class MiningPatternRegression {
         checkQuitResetAndCommandUx();
 
         MiningPatternAlerts.clearAll();
-        System.out.println("PASS: mining pattern alerts scoring, buried veins, vein dedup, cooldown, window expiry, quit/reset and /ulyx antixray UX");
+        String passMsg = "PASS: mining pattern alerts scoring, buried veins, vein dedup, cooldown, window expiry, quit/reset and /ulyx antixray UX\n";
+        new java.io.FileOutputStream(java.io.FileDescriptor.out).write(passMsg.getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
     private static void checkConfigDefaultsAndReload() throws Exception {
