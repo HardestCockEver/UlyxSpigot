@@ -1887,16 +1887,19 @@ public final class RedstoneBenchHarness {
         );
         serverRef[0] = serverProxy;
 
-        Field bukkitServer = findField(Bukkit.class, "server");
-        bukkitServer.set(null, serverProxy);
-
         SimplePluginManager spm = (SimplePluginManager) UNSAFE.allocateInstance(SimplePluginManager.class);
         spm.paperPluginManager = pmProxy;
 
         CraftServer craftServer = (CraftServer) UNSAFE.allocateInstance(CraftServer.class);
         setIfPresent(CraftServer.class, craftServer, "pluginManager", spm);
+        setIfPresent(CraftServer.class, craftServer, "paperPluginManager", pmProxy);
         setIfPresent(CraftServer.class, craftServer, "logger", logger);
+        setIfPresent(CraftServer.class, craftServer, "serverName", "UlyxSpigot");
+        setIfPresent(CraftServer.class, craftServer, "warningState", org.bukkit.Warning.WarningState.DEFAULT);
         EVENT_BUS.craftServer = craftServer;
+
+        Field bukkitServer = findField(Bukkit.class, "server");
+        bukkitServer.set(null, craftServer);
 
         DUMMY_PLUGIN = (Plugin) Proxy.newProxyInstance(
             Plugin.class.getClassLoader(),
