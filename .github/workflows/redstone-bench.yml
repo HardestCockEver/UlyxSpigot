@@ -1,0 +1,89 @@
+name: Redstone & Observer Benchmark (P6)
+
+on:
+  push:
+    branches:
+      - 'agent/p6-redstone'
+  workflow_dispatch:
+    inputs:
+      warmup_rounds:
+        description: 'Warmup ABBA interleaved pairs per benchmark'
+        required: false
+        default: '3'
+      measure_rounds:
+        description: 'Measured ABBA interleaved pairs per benchmark'
+        required: false
+        default: '5'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: redstone-bench-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  redstone-bench:
+    name: Build, verify invariants & run ABBA redstone benchmarks
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends curl patch
+
+      - name: Cache SHA-256-pinned Paper & Maven build inputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            tools-sv/checker.jar
+            tools-sv/annotations.jar
+            tools-sv/jsr305.jar
+            tools-sv/vf112.jar
+            tools-sv/bstats-base.jar
+            work/latest-clip.jar
+            smoke/cache
+          key: ulyx-pinned-inputs-1.21.11-133-v1
+
+      - name: Build UlyxSpigot 0.1.0
+        run: python3 build.py
+
+      - name: Run core regression suite
+        run: python3 test.py
+
+      - name: Run P6 Redstone, Observer, Piston & Hopper harness
+        run: |
+          warmup="${{ inputs.warmup_rounds || '3' }}"
+          measure="${{ inputs.measure_rounds || '5' }}"
+          python3 tools-sv/bench/redstone/run_redstone_bench.py \
+            --output-dir work/redstone-bench \
+            --warmup-rounds "$warmup" \
+            --measure-rounds "$measure"
+          cat work/redstone-bench/redstone-bench-summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload redstone benchmark artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: redstone-bench-${{ github.run_id }}
+          path: |
+            work/redstone-bench/redstone-bench-results.json
+            work/redstone-bench/redstone-bench-summary.md
+            work/redstone-bench/harness-stdout.log
+            work/redstone-bench/build-meta.json
+          if-no-files-found: error
+          retention-days: 30
