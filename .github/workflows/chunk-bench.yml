@@ -112,7 +112,6 @@ jobs:
           cat "$OUT_DIR/chunk-bench-summary.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload benchmark results artifact
-        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: chunk-bench-${{ github.run_id }}
@@ -122,3 +121,13 @@ jobs:
             ${{ env.out_dir }}/chunk-bench.log
           if-no-files-found: error
           retention-days: 30
+
+      - name: Upload benchmark diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chunk-bench-diagnostics-${{ github.run_id }}
+          path: |
+            ${{ env.out_dir }}/chunk-bench.log
+          if-no-files-found: ignore
+          retention-days: 7

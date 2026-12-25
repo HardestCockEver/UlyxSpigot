@@ -92,6 +92,7 @@ import net.minecraft.network.protocol.login.ServerboundLoginAcknowledgedPacket;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.PositionMoveRotation;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.Level;
@@ -117,6 +118,7 @@ import net.minecraft.world.level.chunk.Strategy;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.lighting.LayerLightEventListener;
 import net.minecraft.world.level.lighting.LevelLightEngine;
+import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.Vec3;
 import org.ulyxspigot.ulyxspigot.UlyxConfig;
 import sun.misc.Unsafe;
@@ -2886,6 +2888,43 @@ public final class ChunkSnapshotBench {
         }
 
         LevelHeightAccessor heightAccessor = LevelHeightAccessor.create(OVERWORLD_MIN_Y, OVERWORLD_HEIGHT);
+        BlockGetter tallEmptyGetter = new BlockGetter() {
+            @Override
+            public BlockEntity getBlockEntity(BlockPos pos) {
+                return EmptyBlockGetter.INSTANCE.getBlockEntity(pos);
+            }
+
+            @Override
+            public BlockState getBlockState(BlockPos pos) {
+                return EmptyBlockGetter.INSTANCE.getBlockState(pos);
+            }
+
+            @Override
+            public BlockState getBlockStateIfLoaded(BlockPos pos) {
+                return EmptyBlockGetter.INSTANCE.getBlockStateIfLoaded(pos);
+            }
+
+            @Override
+            public FluidState getFluidIfLoaded(BlockPos pos) {
+                return EmptyBlockGetter.INSTANCE.getFluidIfLoaded(pos);
+            }
+
+            @Override
+            public FluidState getFluidState(BlockPos pos) {
+                return EmptyBlockGetter.INSTANCE.getFluidState(pos);
+            }
+
+            @Override
+            public int getHeight() {
+                return heightAccessor.getHeight();
+            }
+
+            @Override
+            public int getMinY() {
+                return heightAccessor.getMinY();
+            }
+        };
+
         LightChunkGetter getter = new LightChunkGetter() {
             @Override
             public LightChunk getChunkForLighting(int x, int z) {
@@ -2893,18 +2932,8 @@ public final class ChunkSnapshotBench {
             }
 
             @Override
-            public EmptyBlockGetter getLevel() {
-                return new EmptyBlockGetter() {
-                    @Override
-                    public int getHeight() {
-                        return heightAccessor.getHeight();
-                    }
-
-                    @Override
-                    public int getMinY() {
-                        return heightAccessor.getMinY();
-                    }
-                };
+            public BlockGetter getLevel() {
+                return tallEmptyGetter;
             }
         };
 
