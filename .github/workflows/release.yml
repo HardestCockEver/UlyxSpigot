@@ -9,26 +9,33 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-main
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  release:
-    name: Build, test and release
+  build:
+    name: Build and test
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
-      contents: write
+      contents: read
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      jar: ${{ steps.meta.outputs.jar }}
+      short_sha: ${{ steps.meta.outputs.short_sha }}
     steps:
       - name: Require main branch
         if: ${{ github.ref != 'refs/heads/main' }}
         shell: bash
         run: |
+          set -euo pipefail
           echo "::error::Release workflow must run from main"
           exit 1
 
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Java 21
         uses: actions/setup-java@v4
@@ -42,24 +49,43 @@ jobs:
           python-version: '3.12'
 
       - name: Install build tools
+        shell: bash
         run: |
+          set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends curl patch
 
       - name: Build
-        run: python3 build.py
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 build.py
 
       - name: Test
-        run: python3 test.py
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 test.py
 
       - name: Package build info
         id: meta
         shell: bash
         run: |
-          version="$(cat VERSION)"
+          set -euo pipefail
+          version="$(tr -d '\r\n' < VERSION)"
+          if [ "$version" != "0.1.0" ]; then
+            echo "::error::VERSION must stay fixed at 0.1.0 (got '$version')"
+            exit 1
+          fi
           jar="UlyxSpigot-${version}.jar"
           test -s "$jar"
           sha256sum "$jar" > "${jar}.sha256"
+          sha256sum -c "${jar}.sha256"
+          head_sha="$(git rev-parse HEAD)"
+          if [ "$head_sha" != "$GITHUB_SHA" ]; then
+            echo "::error::Checked-out HEAD ($head_sha) does not match GITHUB_SHA ($GITHUB_SHA)"
+            exit 1
+          fi
           short_sha="$(git rev-parse --short=12 HEAD)"
           {
             echo "project=UlyxSpigot"
@@ -71,21 +97,6 @@ jobs:
             sha256sum "$jar" | awk '{print "jar_sha256="$1}'
             echo "built_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           } > build-info.txt
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "jar=$jar" >> "$GITHUB_OUTPUT"
-          echo "short_sha=$short_sha" >> "$GITHUB_OUTPUT"
-          cat build-info.txt
-
-      - name: Create GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: bash
-        run: |
-          version="${{ steps.meta.outputs.version }}"
-          jar="${{ steps.meta.outputs.jar }}"
-          short_sha="${{ steps.meta.outputs.short_sha }}"
-          tag="ulyxspigot-${version}-${short_sha}"
-          title="UlyxSpigot ${version} (${short_sha})"
           {
             echo "UlyxSpigot ${version} build ${short_sha}."
             echo
@@ -99,11 +110,98 @@ jobs:
             git log -1 --pretty=format:'%s%n%b'
             echo
           } > release-notes.md
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release $tag already exists; not overwriting it."
+          for required_file in "$jar" "${jar}.sha256" build-info.txt release-notes.md; do
+            if [ ! -s "$required_file" ]; then
+              echo "::error::Required release file missing or empty: $required_file"
+              exit 1
+            fi
+          done
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "jar=$jar" >> "$GITHUB_OUTPUT"
+          echo "short_sha=$short_sha" >> "$GITHUB_OUTPUT"
+          cat build-info.txt
+
+      - name: Upload verified release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle-${{ github.run_id }}
+          path: |
+            ${{ steps.meta.outputs.jar }}
+            ${{ steps.meta.outputs.jar }}.sha256
+            build-info.txt
+            release-notes.md
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 5
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified release bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: release-bundle-${{ github.run_id }}
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_VERSION: ${{ needs.build.outputs.version }}
+          RELEASE_JAR: ${{ needs.build.outputs.jar }}
+          RELEASE_SHORT_SHA: ${{ needs.build.outputs.short_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_REF:-}" != "refs/heads/main" ]; then
+            echo "::error::Release workflow must run from refs/heads/main (got '${GITHUB_REF:-}')"
+            exit 1
+          fi
+          if [ "$RELEASE_VERSION" != "0.1.0" ] || [ "$RELEASE_JAR" != "UlyxSpigot-0.1.0.jar" ]; then
+            echo "::error::Invalid release metadata: version='$RELEASE_VERSION', jar='$RELEASE_JAR'"
+            exit 1
+          fi
+          if [[ ! "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || [[ "${GITHUB_SHA}" != "${RELEASE_SHORT_SHA}"* ]]; then
+            echo "::error::Commit mismatch between GITHUB_SHA ('${GITHUB_SHA:-}') and short_sha ('$RELEASE_SHORT_SHA')"
+            exit 1
+          fi
+          tag="ulyxspigot-${RELEASE_VERSION}-${RELEASE_SHORT_SHA}"
+          if [ "$tag" = "universespigot-1.21.11-hmm" ] || [[ ! "$tag" =~ ^ulyxspigot-0\.1\.0-[0-9a-f]{12,40}$ ]]; then
+            echo "::error::Refusing invalid or protected release tag '$tag'"
+            exit 1
+          fi
+          for required_file in "$RELEASE_JAR" "${RELEASE_JAR}.sha256" build-info.txt release-notes.md; do
+            if [ ! -s "$required_file" ]; then
+              echo "::error::Missing or empty release file: $required_file"
+              exit 1
+            fi
+          done
+          sha256sum -c "${RELEASE_JAR}.sha256"
+
+          api_err="$(mktemp)"
+          trap 'rm -f "$api_err"' EXIT
+          if api_out="$(gh api -i "repos/${GITHUB_REPOSITORY}/releases/tags/${tag}" 2>"$api_err")"; then
+            api_rc=0
+          else
+            api_rc=$?
+          fi
+          http_code="$(printf '%s\n' "$api_out" | awk 'NR==1 && /^HTTP\/[0-9.]+ [0-9]{3}/ {gsub(/\r/, "", $2); print $2}')"
+          if [ "$api_rc" -eq 0 ] && [ "$http_code" = "200" ]; then
+            echo "Release $tag already exists (HTTP 200); not overwriting it."
             exit 0
           fi
-          gh release create "$tag" "$jar" "${jar}.sha256" build-info.txt \
+          if [ "$http_code" != "404" ]; then
+            cat "$api_err" >&2 || true
+            echo "::error::Failed to check release existence for '$tag' (exit=$api_rc, http=${http_code:-none})"
+            exit 1
+          fi
+
+          title="UlyxSpigot ${RELEASE_VERSION} (${RELEASE_SHORT_SHA})"
+          gh release create "$tag" "$RELEASE_JAR" "${RELEASE_JAR}.sha256" build-info.txt \
             --repo "$GITHUB_REPOSITORY" \
             --title "$title" \
             --notes-file release-notes.md \
