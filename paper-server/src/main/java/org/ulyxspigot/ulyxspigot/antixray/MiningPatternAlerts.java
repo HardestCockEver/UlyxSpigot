@@ -41,6 +41,7 @@ import org.bukkit.Bukkit;
 import org.bukkit.Server;
 import org.jspecify.annotations.Nullable;
 import org.ulyxspigot.ulyxspigot.UlyxConfig;
+import org.ulyxspigot.ulyxspigot.UlyxConfig.MiningAlertsPolicy;
 
 /**
  * Folia-safe sliding-window mining pattern detector for suspicious underground ore discovery rates.
@@ -146,7 +147,7 @@ public final class MiningPatternAlerts {
    ) {
    }
 
-   public static void onConfigReload(UlyxConfig.MiningAlertsPolicy policy) {
+   public static void onConfigReload(@Nullable MiningAlertsPolicy policy) {
       if (policy != null && !policy.enabled()) {
          WINDOWS.clear();
       }
@@ -203,7 +204,7 @@ public final class MiningPatternAlerts {
       return null;
    }
 
-   public static @Nullable PlayerMiningSnapshot inspect(@Nullable UUID playerId, UlyxConfig.MiningAlertsPolicy policy, long nowNanos) {
+   public static @Nullable PlayerMiningSnapshot inspect(@Nullable UUID playerId, @Nullable MiningAlertsPolicy policy, long nowNanos) {
       if (playerId == null || policy == null) {
          return null;
       }
@@ -218,7 +219,7 @@ public final class MiningPatternAlerts {
       if (type != LevelEvent.PARTICLES_DESTROY_BLOCK || !(entity instanceof ServerPlayer player)) {
          return;
       }
-      UlyxConfig.MiningAlertsPolicy policy = UlyxConfig.miningAlertsPolicy();
+      MiningAlertsPolicy policy = UlyxConfig.miningAlertsPolicy();
       if (!policy.enabled()) {
          return;
       }
@@ -356,7 +357,7 @@ public final class MiningPatternAlerts {
       @Nullable Direction explicitApproachFace,
       boolean creativeOrSpectator,
       boolean hasBypassPermission,
-      @Nullable UlyxConfig.MiningAlertsPolicy policy,
+      @Nullable MiningAlertsPolicy policy,
       long nowNanos
    ) {
       if (policy == null || !policy.enabled() || creativeOrSpectator || hasBypassPermission) {
@@ -556,7 +557,7 @@ public final class MiningPatternAlerts {
          boolean baseStone,
          @Nullable Function<Direction, @Nullable BlockState> neighborLookup,
          @Nullable Direction explicitApproachFace,
-         UlyxConfig.MiningAlertsPolicy policy,
+         MiningAlertsPolicy policy,
          long nowNanos
       ) {
          this.playerName = currentPlayerName;
@@ -669,7 +670,7 @@ public final class MiningPatternAlerts {
          );
       }
 
-      synchronized PlayerMiningSnapshot snapshot(UUID playerId, UlyxConfig.MiningAlertsPolicy policy, long nowNanos) {
+      synchronized PlayerMiningSnapshot snapshot(UUID playerId, MiningAlertsPolicy policy, long nowNanos) {
          long windowNanos = TimeUnit.SECONDS.toNanos(policy.windowSeconds());
          this.pruneExpired(nowNanos, windowNanos);
 
