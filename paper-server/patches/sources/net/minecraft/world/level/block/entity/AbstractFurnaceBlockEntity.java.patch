@@ -6,7 +6,7 @@
 +import org.ulyxspigot.ulyxspigot.UlyxConfig;
  
  public abstract class AbstractFurnaceBlockEntity extends BaseContainerBlockEntity implements WorldlyContainer, RecipeCraftingHolder, StackedContentsCompatible {
-@@ -80,4 +81,13 @@
+@@ -80,4 +81,15 @@
      public int cookingTimer;
      public int cookingTotalTime;
 +    private int idleProbeDelay;
@@ -16,29 +16,31 @@
 +    private ItemStack idleResultSnapshot = ItemStack.EMPTY;
 +    private int idleMaxStack = -1;
 +    private boolean idleBlockedOnFuel;
++    private @Nullable Object idleRecipeMap;
++    private int idleRecipeCount = -1;
 +    private @Nullable Object idleRecipeProperties;
 +    private @Nullable FuelValues idleFuelValues;
      protected final ContainerData dataAccess = new ContainerData() {
          public int get(int index) {
-@@ -97,4 +107,5 @@
+@@ -97,4 +109,5 @@
  
          public void set(int index, int value) {
 +            AbstractFurnaceBlockEntity.this.wakeFromIdle();
              switch (index) {
                  case 0:
-@@ -151,4 +162,5 @@
+@@ -151,4 +164,5 @@
      public void setMaxStackSize(int size) {
          this.maxStack = size;
 +        this.wakeFromIdle();
      }
  
-@@ -159,4 +171,5 @@
+@@ -159,4 +173,5 @@
      protected void loadAdditional(ValueInput input) {
          super.loadAdditional(input);
 +        this.wakeFromIdle();
          this.items = NonNullList.withSize(this.getContainerSize(), ItemStack.EMPTY);
          ContainerHelper.loadAllItems(input, this.items);
-@@ -192,4 +205,38 @@
+@@ -192,4 +207,38 @@
          boolean flag1 = !itemStack1.isEmpty();
          boolean flag2 = !itemStack.isEmpty();
 +        int idleCap = UlyxConfig.idleFurnaceMaxTicks();
@@ -77,7 +79,7 @@
 +
          if (furnace.isLit() || flag2 && flag1) {
              SingleRecipeInput singleRecipeInput = new SingleRecipeInput(itemStack1);
-@@ -202,5 +249,8 @@
+@@ -202,5 +251,8 @@
  
              int maxStackSize = furnace.getMaxStackSize();
 +            furnace.cookSpeedMultiplier = Math.max(0.01, UlyxConfig.getBehaviorCookSpeedMultiplier());
@@ -86,13 +88,13 @@
 +                attemptedFuelBurn = true;
                  CraftItemStack fuel = CraftItemStack.asCraftMirror(itemStack);
                  FurnaceBurnEvent furnaceBurnEvent = new FurnaceBurnEvent(
-@@ -208,4 +258,5 @@
+@@ -208,4 +260,5 @@
                  );
                  if (!furnaceBurnEvent.callEvent()) {
 +                    furnace.wakeFromIdle();
                      return;
                  }
-@@ -249,4 +300,20 @@
+@@ -249,4 +302,20 @@
                  furnace.cookingTimer = 0;
              }
 +
@@ -113,7 +115,7 @@
 +            }
          } else if (!furnace.isLit() && furnace.cookingTimer > 0) {
              furnace.cookingTimer = Mth.clamp(furnace.cookingTimer - 2, 0, furnace.cookingTotalTime);
-@@ -262,4 +329,68 @@
+@@ -262,4 +331,76 @@
              setChanged(level, pos, state);
          }
 +    }
@@ -149,7 +151,10 @@
 +        }
 +        this.idleMaxStack = this.maxStack;
 +        this.idleBlockedOnFuel = blockedOnFuel;
-+        this.idleRecipeProperties = level.recipeAccess().getSynchronizedItemProperties();
++        RecipeManager recipes = level.recipeAccess();
++        this.idleRecipeMap = recipes.recipes;
++        this.idleRecipeCount = recipes.recipes.byKey.size();
++        this.idleRecipeProperties = recipes.getSynchronizedItemProperties();
 +        this.idleFuelValues = level.fuelValues();
 +    }
 +
@@ -168,13 +173,18 @@
 +        this.idleResultSnapshot = ItemStack.EMPTY;
 +        this.idleMaxStack = -1;
 +        this.idleBlockedOnFuel = false;
++        this.idleRecipeMap = null;
++        this.idleRecipeCount = -1;
 +        this.idleRecipeProperties = null;
 +        this.idleFuelValues = null;
 +    }
 +
 +    private boolean matchesIdleState(ServerLevel level, ItemStack input, ItemStack fuel, ItemStack result) {
++        RecipeManager recipes = level.recipeAccess();
 +        return this.idleMaxStack == this.maxStack
-+            && this.idleRecipeProperties == level.recipeAccess().getSynchronizedItemProperties()
++            && this.idleRecipeMap == recipes.recipes
++            && this.idleRecipeCount == recipes.recipes.byKey.size()
++            && this.idleRecipeProperties == recipes.getSynchronizedItemProperties()
 +            && this.idleFuelValues == level.fuelValues()
 +            && (!this.idleBlockedOnFuel || FurnaceBurnEvent.getHandlerList().getRegisteredListeners().length == 0)
 +            && ItemStack.matches(input, this.idleInputSnapshot)
@@ -182,7 +192,7 @@
 +            && ItemStack.matches(result, this.idleResultSnapshot);
      }
  
-@@ -383,4 +514,35 @@
+@@ -383,4 +524,35 @@
      protected void setItems(NonNullList<ItemStack> items) {
          this.items = items;
 +        this.wakeFromIdle();
@@ -218,13 +228,13 @@
 +        super.setChanged();
      }
  
-@@ -390,4 +552,5 @@
+@@ -390,4 +562,5 @@
          this.items.set(index, stack);
          stack.limitSize(this.getMaxStackSize(stack));
 +        this.wakeFromIdle();
          if (index == 0 && !flag && super.level instanceof ServerLevel serverLevel) {
              this.cookingTotalTime = getTotalCookTime(serverLevel, this, this.recipeType, this.cookSpeedMultiplier);
-@@ -443,19 +606,19 @@
+@@ -443,19 +616,19 @@
      ) {
          List<RecipeHolder<?>> list = Lists.newArrayList();
 -        ObjectIterator var8 = this.recipesUsed.reference2IntEntrySet().iterator();

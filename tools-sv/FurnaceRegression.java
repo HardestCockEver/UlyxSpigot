@@ -433,7 +433,6 @@ public final class FurnaceRegression {
         );
         env.recipeManager.recipes.byKey.put(customKey, holder);
         env.recipeManager.recipes.byType.put(RecipeType.BLASTING, holder);
-        env.recipeManager.finalizeRecipeLoading(FeatureFlags.VANILLA_SET);
         try {
             // Must wake on this exact tick (0-tick latency) even though backoff window has 39 ticks remaining!
             level.gameTime = tick;

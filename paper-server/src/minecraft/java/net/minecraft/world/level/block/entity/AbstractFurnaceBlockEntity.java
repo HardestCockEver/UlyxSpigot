@@ -87,6 +87,8 @@ public abstract class AbstractFurnaceBlockEntity extends BaseContainerBlockEntit
     private ItemStack idleResultSnapshot = ItemStack.EMPTY;
     private int idleMaxStack = -1;
     private boolean idleBlockedOnFuel;
+    private @Nullable Object idleRecipeMap;
+    private int idleRecipeCount = -1;
     private @Nullable Object idleRecipeProperties;
     private @Nullable FuelValues idleFuelValues;
     protected final ContainerData dataAccess = new ContainerData() {
@@ -361,7 +363,10 @@ public abstract class AbstractFurnaceBlockEntity extends BaseContainerBlockEntit
         }
         this.idleMaxStack = this.maxStack;
         this.idleBlockedOnFuel = blockedOnFuel;
-        this.idleRecipeProperties = level.recipeAccess().getSynchronizedItemProperties();
+        RecipeManager recipes = level.recipeAccess();
+        this.idleRecipeMap = recipes.recipes;
+        this.idleRecipeCount = recipes.recipes.byKey.size();
+        this.idleRecipeProperties = recipes.getSynchronizedItemProperties();
         this.idleFuelValues = level.fuelValues();
     }
 
@@ -380,13 +385,18 @@ public abstract class AbstractFurnaceBlockEntity extends BaseContainerBlockEntit
         this.idleResultSnapshot = ItemStack.EMPTY;
         this.idleMaxStack = -1;
         this.idleBlockedOnFuel = false;
+        this.idleRecipeMap = null;
+        this.idleRecipeCount = -1;
         this.idleRecipeProperties = null;
         this.idleFuelValues = null;
     }
 
     private boolean matchesIdleState(ServerLevel level, ItemStack input, ItemStack fuel, ItemStack result) {
+        RecipeManager recipes = level.recipeAccess();
         return this.idleMaxStack == this.maxStack
-            && this.idleRecipeProperties == level.recipeAccess().getSynchronizedItemProperties()
+            && this.idleRecipeMap == recipes.recipes
+            && this.idleRecipeCount == recipes.recipes.byKey.size()
+            && this.idleRecipeProperties == recipes.getSynchronizedItemProperties()
             && this.idleFuelValues == level.fuelValues()
             && (!this.idleBlockedOnFuel || FurnaceBurnEvent.getHandlerList().getRegisteredListeners().length == 0)
             && ItemStack.matches(input, this.idleInputSnapshot)
