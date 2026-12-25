@@ -376,6 +376,8 @@ class SwarmController:
         self.proc = subprocess.Popen(
             [
                 node_bin,
+                "--expose-gc",
+                "--max-old-space-size=512",
                 str(bot_dir / "bot_swarm.mjs"),
                 "--host",
                 host,
@@ -393,6 +395,7 @@ class SwarmController:
                 str(join_delay_ms),
             ],
             cwd=bot_dir,
+            env={**os.environ, "UV_THREADPOOL_SIZE": "2"},
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -664,6 +667,8 @@ class LocalServerBackend:
             "-Xms512m",
             f"-Xmx{jvm_xmx}",
             "-XX:+UseG1GC",
+            "-XX:ParallelGCThreads=2",
+            "-XX:ConcGCThreads=1",
             "-Dulyx.benchProbe=true",
             "-Dulyxspigot.metrics.test=true",
             "-jar",

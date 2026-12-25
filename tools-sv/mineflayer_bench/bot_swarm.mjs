@@ -298,8 +298,8 @@ function createOneBot(index) {
 
     bot.on('chunkColumnLoad', (point) => {
       metrics.totalChunksLoaded++;
-      // Sample palette reads across bots to exercise prismarine-chunk decoding on every section format
-      if ((metrics.totalChunksLoaded + index) % 3 === 0 || (point.x === 0 && point.z === 0)) {
+      // Always inspect chunk (0, 0) on bots 0..4 for Anti-Xray vault verification, and sample 1/12 of all other chunks
+      if ((point.x === 0 && point.z === 0 && entry.globalIndex < 5) || (metrics.totalChunksLoaded + index) % 12 === 0) {
         inspectLoadedChunk(entry, point);
       }
     });
@@ -442,8 +442,30 @@ async function main() {
     }
   }
   await Promise.all(spawnPromises);
-  // Wait 15 ticks so initial chunk columns & player_loaded packets settle on every client
-  await sleep(800);
+  // Wait until initial login chunk columns & zlib decompression settle on every client before jumping/benchmarking
+  const settleDeadline = Date.now() + 15000;
+  let prevChunks = -1;
+  let quietIntervals = 0;
+  while (Date.now() < settleDeadline) {
+    await sleep(500);
+    const curChunks = metrics.totalChunksLoaded;
+    const minExpected = metrics.spawnedBots * 25;
+    if (curChunks >= minExpected && curChunks === prevChunks) {
+      quietIntervals++;
+      if (quietIntervals >= 2) break;
+    } else {
+      quietIntervals = 0;
+      prevChunks = curChunks;
+    }
+  }
+  if (typeof global.gc === 'function') {
+    try {
+      global.gc();
+    } catch {
+      // ignore
+    }
+  }
+  await sleep(250);
   emitEvent({
     event: 'all_spawned',
     spawned: metrics.spawnedBots,
