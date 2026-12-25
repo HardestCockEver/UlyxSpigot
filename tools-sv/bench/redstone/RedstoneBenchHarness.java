@@ -176,6 +176,9 @@ public final class RedstoneBenchHarness {
         } finally {
             HandlerList.unregisterAll();
             resetShippedConfig();
+            org.ulyxspigot.ulyxspigot.async.UlyxAsyncDataSaving.shutdown();
+            org.ulyxspigot.ulyxspigot.async.UlyxAsyncMobSpawning.shutdown();
+            org.ulyxspigot.ulyxspigot.async.UlyxAsyncTracker.shutdown();
         }
 
         double elapsedSec = (System.nanoTime() - suiteStart) / 1_000_000_000.0;
@@ -1433,15 +1436,20 @@ public final class RedstoneBenchHarness {
                 }
             );
             for (Field f : Level.class.getDeclaredFields()) {
-                if (!Modifier.isStatic(f.getModifiers()) && LevelData.class.isAssignableFrom(f.getType())) {
+                if (!Modifier.isStatic(f.getModifiers()) && f.getType().isAssignableFrom(levelData.getClass())) {
                     f.setAccessible(true);
                     f.set(level, levelData);
                 }
             }
             for (Field f : ServerLevel.class.getDeclaredFields()) {
-                if (!Modifier.isStatic(f.getModifiers()) && WritableLevelData.class.isAssignableFrom(f.getType())) {
-                    f.setAccessible(true);
-                    f.set(level, levelData);
+                if (!Modifier.isStatic(f.getModifiers())) {
+                    if (f.getType().isAssignableFrom(levelData.getClass())) {
+                        f.setAccessible(true);
+                        f.set(level, levelData);
+                    } else if (LevelData.class.isAssignableFrom(f.getType()) && !f.getType().isInterface()) {
+                        f.setAccessible(true);
+                        f.set(level, UNSAFE.allocateInstance(f.getType()));
+                    }
                 }
             }
 
@@ -1480,7 +1488,7 @@ public final class RedstoneBenchHarness {
                 }
             }
             for (Field f : ServerLevel.class.getDeclaredFields()) {
-                if (!Modifier.isStatic(f.getModifiers()) && ServerChunkCache.class.isAssignableFrom(f.getType())) {
+                if (!Modifier.isStatic(f.getModifiers()) && f.getType().isAssignableFrom(ServerChunkCache.class)) {
                     f.setAccessible(true);
                     f.set(level, chunkCache);
                 }
@@ -1511,7 +1519,7 @@ public final class RedstoneBenchHarness {
                                 f.set(lookup, new SynchronisedLong2ObjectMap<>(64));
                             } else if (f.getType() == Level.class || f.getType() == ServerLevel.class) {
                                 f.set(lookup, level);
-                            } else if (Map.class.isAssignableFrom(f.getType())) {
+                            } else if (f.getType() == Map.class || f.getType() == HashMap.class) {
                                 f.set(lookup, new HashMap<>());
                             } else if (f.getType().getName().endsWith("ChunkEntitySlices[]")) {
                                 f.set(lookup, java.lang.reflect.Array.newInstance(f.getType().getComponentType(), 0));
