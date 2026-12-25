@@ -36,6 +36,16 @@ public final class AdaptiveRegression {
         var unsupported = new ClientboundSetEntityDataPacket(3, List.of(new DataValue<>(7, EntityDataSerializers.INT, 5)));
         check(!a.duplicate(unsupported, 2, true) && !a.duplicate(unsupported, 2, true));
         check(!a.duplicate(update, 2, true));
+        check(!a.duplicate(new net.minecraft.network.protocol.common.ClientboundKeepAlivePacket(2L), 2, true));
+        check(!a.duplicate(update, 2, true));
+        var booleanFlag = new DataValue<>(3, EntityDataSerializers.BOOLEAN, true);
+        check(!a.duplicate(new ClientboundSetEntityDataPacket(3, List.of(flags, booleanFlag)), 2, true));
+        check(!a.duplicate(update, 2, true));
+        var boolUpdate = new ClientboundSetEntityDataPacket(3, List.of(booleanFlag));
+        check(!a.duplicate(boolUpdate, 2, true));
+        check(a.duplicate(new ClientboundSetEntityDataPacket(3, List.of(booleanFlag)), 2, true));
+        check(!a.duplicate(new ClientboundSetEntityDataPacket(3, List.of(new DataValue<>(3, EntityDataSerializers.BYTE, (byte) 1))), 2, true));
+        check(!a.duplicate(boolUpdate, 2, true));
         int far = 0, moving = 0, busy = 0, overloaded = 0;
         for (int i = 0; i < 120; i++) {
             check(AdaptiveWork.trackingSlot(i, 900, 0));
