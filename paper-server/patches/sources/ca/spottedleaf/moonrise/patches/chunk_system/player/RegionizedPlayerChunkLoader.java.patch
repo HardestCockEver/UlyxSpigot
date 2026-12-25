@@ -121,10 +121,10 @@
 -                for (int ix = 0; ix < maxSendsThisTick; ix++) {
 +                // PlayerChunkLoadEvent can rebuild or empty the queue while this loop runs.
 +                for (int ix = 0; ix < maxSendsThisTick && !this.sendQueue.isEmpty(); ix++) {
-+                    if (ix > 0 && budget > 0L && System.nanoTime() - start >= budget) break;
                      long pendingSend = this.sendQueue.firstLong();
                      int pendingSendX = CoordinateUtils.getChunkX(pendingSend);
                      int pendingSendZ = CoordinateUtils.getChunkZ(pendingSend);
++                    if (ix > 0 && budget > 0L && (pendingSendX != this.player.chunkPosition().x || pendingSendZ != this.player.chunkPosition().z) && System.nanoTime() - start >= budget) break;
                      LevelChunk chunkx = this.world.moonrise$getFullChunkIfLoaded(pendingSendX, pendingSendZ);
 -                    if (this.areNeighboursGenerated(pendingSendX, pendingSendZ, 1) && TickThread.isTickThreadFor(this.world, pendingSendX, pendingSendZ)) {
 +                    if (chunkx != null && this.areNeighboursGenerated(pendingSendX, pendingSendZ, 1) && TickThread.isTickThreadFor(this.world, pendingSendX, pendingSendZ)) {

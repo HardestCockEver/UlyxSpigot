@@ -592,11 +592,15 @@ public final class LineOfSightHiderRegression {
             && harness.packets.get(0).getBlockState() == Blocks.DIAMOND_ORE.defaultBlockState(),
             "Exceeding max-micros-per-tick budget MUST immediately fail-open and restore real BlockState");
 
-        // Re-mask the ore
+        // Re-mask the ore after the 20-tick overload cooldown (3 + 20 = 23)
         harness.packets.clear();
+        long epochDuringCooldown = harness.session.currentEpoch();
         harness.tick(0.5, 10.62, 0.5, 10, directWorker);
-        harness.tick(0.5, 10.62, 0.5, 11, directWorker);
-        check(harness.session.isMasked(8, 10, 0), "Ore must re-mask after budget recovers");
+        check(!harness.session.isMasked(8, 10, 0) && harness.session.currentEpoch() == epochDuringCooldown,
+            "20-tick cooldown after budget fail-open must suppress immediate rescan");
+        harness.tick(0.5, 10.62, 0.5, 23, directWorker);
+        harness.tick(0.5, 10.62, 0.5, 24, directWorker);
+        check(harness.session.isMasked(8, 10, 0), "Ore must re-mask after budget recovers post-cooldown");
 
         // 2. Fail-open when worker stalls / times out (> maxWorkerDelayTicks), and discard late worker result!
         harness.packets.clear();
@@ -617,12 +621,12 @@ public final class LineOfSightHiderRegression {
                 }
                 task.run();
             });
-            // Tick 12 submits snapshot; worker blocks on latch
-            harness.tick(0.8, 10.62, 0.5, 12, stallingExecutor);
+            // Tick 25 submits snapshot; worker blocks on latch
+            harness.tick(0.8, 10.62, 0.5, 25, stallingExecutor);
             check(workerEntered.await(5, TimeUnit.SECONDS), "Background worker did not start");
 
-            // Ticks 13..16 (delay <= 4) still waiting; Tick 17 (17 - 12 = 5 > 4) triggers timeout fail-open!
-            harness.tick(0.8, 10.62, 0.5, 17, stallingExecutor);
+            // Ticks 26..29 (delay <= 4) still waiting; Tick 30 (30 - 25 = 5 > 4) triggers timeout fail-open!
+            harness.tick(0.8, 10.62, 0.5, 30, stallingExecutor);
             check(!harness.session.isMasked(8, 10, 0)
                 && harness.packets.size() == 1
                 && harness.packets.get(0).getBlockState() == Blocks.DIAMOND_ORE.defaultBlockState(),
@@ -633,11 +637,15 @@ public final class LineOfSightHiderRegression {
             long epochAfterTimeout = harness.session.currentEpoch();
             releaseStalledWorker.countDown();
             singleBg.submit(() -> {}).get(5, TimeUnit.SECONDS);
-            // Next tick with feature still active: stale result was ignored, fresh capture starts cleanly
-            harness.tick(0.8, 10.62, 0.5, 18, directWorker);
+            // Next tick inside 20-tick timeout cooldown (30 + 20 = 50): stale result ignored and rescan suppressed
+            harness.tick(0.8, 10.62, 0.5, 31, directWorker);
+            check(harness.packets.isEmpty() && harness.session.currentEpoch() == epochAfterTimeout,
+                "Cooldown after timeout fail-open must suppress immediate rescan and discard stale result");
+            // After 20-tick cooldown expires (tick 50), fresh capture starts cleanly and self-heals on tick 51
+            harness.tick(0.8, 10.62, 0.5, 50, directWorker);
             check(harness.packets.isEmpty() && harness.session.currentEpoch() > epochAfterTimeout,
-                "Late result from timed-out epoch must be ignored");
-            harness.tick(0.8, 10.62, 0.5, 19, directWorker);
+                "Late result from timed-out epoch must be ignored when fresh capture starts");
+            harness.tick(0.8, 10.62, 0.5, 51, directWorker);
             check(harness.session.isMasked(8, 10, 0), "Session must self-heal after worker recovers");
         } finally {
             releaseStalledWorker.countDown();
@@ -646,20 +654,20 @@ public final class LineOfSightHiderRegression {
 
         // 3. Fail-open when player moves too fast (> MAX_SNAPSHOT_APPLY_DRIFT_BLOCKS / MAX_ACTIVE_MASK_DRIFT_BLOCKS)!
         harness.packets.clear();
-        harness.tick(6.0, 10.62, 0.5, 25, directWorker); // teleported/dashed 5.2 blocks in 1 tick!
+        harness.tick(6.0, 10.62, 0.5, 55, directWorker); // teleported/dashed 5.2 blocks in 1 tick!
         check(!harness.session.isMasked(8, 10, 0)
             && harness.packets.stream().anyMatch(p -> p.getPos().equals(orePos) && p.getBlockState() == Blocks.DIAMOND_ORE.defaultBlockState()),
             "Rapid player movement beyond drift threshold MUST immediately fail-open");
 
         // Re-mask at original position, then test bypass permission & dimension change & feature disable
-        harness.tick(0.5, 10.62, 0.5, 30, directWorker);
-        harness.tick(0.5, 10.62, 0.5, 31, directWorker);
+        harness.tick(0.5, 10.62, 0.5, 60, directWorker);
+        harness.tick(0.5, 10.62, 0.5, 61, directWorker);
         check(harness.session.isMasked(8, 10, 0), "Ore re-masked at (0.5, 10.62, 0.5)");
 
         // 4. Bypass permission granted -> immediate fail-open!
         harness.packets.clear();
         harness.bypassPermission = true;
-        harness.tick(0.5, 10.62, 0.5, 32, directWorker);
+        harness.tick(0.5, 10.62, 0.5, 62, directWorker);
         check(!harness.session.isMasked(8, 10, 0)
             && harness.packets.size() == 1
             && harness.packets.get(0).getBlockState() == Blocks.DIAMOND_ORE.defaultBlockState(),
@@ -667,12 +675,12 @@ public final class LineOfSightHiderRegression {
         harness.bypassPermission = false;
 
         // Re-mask, then test dimension change (client respawn wipes chunks, session drops old dimension masks cleanly)
-        harness.tick(0.5, 10.62, 0.5, 35, directWorker);
-        harness.tick(0.5, 10.62, 0.5, 36, directWorker);
+        harness.tick(0.5, 10.62, 0.5, 65, directWorker);
+        harness.tick(0.5, 10.62, 0.5, 66, directWorker);
         check(harness.session.isMasked(8, 10, 0), "Ore re-masked before dimension change");
         harness.packets.clear();
         harness.dimensionToken = "minecraft:the_nether";
-        harness.session.tick(harness.view, 100.5, 64.62, 100.5, 37, false, 48, 250_000L, 4, 4, directWorker, System::nanoTime);
+        harness.session.tick(harness.view, 100.5, 64.62, 100.5, 67, false, 48, 250_000L, 4, 4, directWorker, System::nanoTime);
         check(harness.session.maskedCount() == 0 && harness.packets.isEmpty(),
             "Dimension change must clear old dimension masks without sending old-world coordinates into new dimension");
 

@@ -26,6 +26,20 @@
 +    private int ulyxLastSentSwingTick = Integer.MIN_VALUE;
      private @Nullable RemoteChatSession chatSession;
      private boolean hasLoggedExpiry = false;
+@@ -486,5 +492,5 @@
+         this.knownMovePacketCount = this.receivedMovePacketCount;
+         if (this.clientIsFloating && !this.player.isSleeping() && !this.player.isPassenger() && !this.player.isDeadOrDying()) {
+-            if (++this.aboveGroundTickCount > this.getMaximumFlyingTicks(this.player)) {
++            if (this.player.level().moonrise$getPlayerChunkLoader().isChunkSent(this.player, this.player.chunkPosition().x, this.player.chunkPosition().z) && ++this.aboveGroundTickCount > this.getMaximumFlyingTicks(this.player)) {
+                 this.disconnect(GlobalConfiguration.get().messages.kick.flyingPlayer, Cause.FLYING_PLAYER);
+                 return true;
+@@ -504,5 +510,5 @@
+             this.vehicleLastGoodZ = this.lastVehicle.getZ();
+             if (this.clientVehicleIsFloating && this.lastVehicle.getControllingPassenger() == this.player) {
+-                if (++this.aboveGroundVehicleTickCount > this.getMaximumFlyingTicks(this.lastVehicle)) {
++                if (this.player.level().moonrise$getPlayerChunkLoader().isChunkSent(this.player, this.lastVehicle.chunkPosition().x, this.lastVehicle.chunkPosition().z) && ++this.aboveGroundVehicleTickCount > this.getMaximumFlyingTicks(this.lastVehicle)) {
+                     this.disconnect(GlobalConfiguration.get().messages.kick.flyingVehicle, Cause.FLYING_VEHICLE);
+                     return true;
 @@ -693,5 +699,5 @@
                  }
  

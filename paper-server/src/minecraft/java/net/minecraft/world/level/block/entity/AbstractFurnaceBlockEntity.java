@@ -80,17 +80,6 @@ public abstract class AbstractFurnaceBlockEntity extends BaseContainerBlockEntit
     int litTotalTime;
     public int cookingTimer;
     public int cookingTotalTime;
-    private int idleProbeDelay;
-    private long lastIdleProbe;
-    private ItemStack idleInputSnapshot = ItemStack.EMPTY;
-    private ItemStack idleFuelSnapshot = ItemStack.EMPTY;
-    private ItemStack idleResultSnapshot = ItemStack.EMPTY;
-    private int idleMaxStack = -1;
-    private boolean idleBlockedOnFuel;
-    private @Nullable Object idleRecipeMap;
-    private int idleRecipeCount = -1;
-    private @Nullable Object idleRecipeProperties;
-    private @Nullable FuelValues idleFuelValues;
     protected final ContainerData dataAccess = new ContainerData() {
         public int get(int index) {
             switch (index) {
@@ -108,7 +97,6 @@ public abstract class AbstractFurnaceBlockEntity extends BaseContainerBlockEntit
         }
 
         public void set(int index, int value) {
-            AbstractFurnaceBlockEntity.this.wakeFromIdle();
             switch (index) {
                 case 0:
                     AbstractFurnaceBlockEntity.this.litTimeRemaining = value;
@@ -163,7 +151,6 @@ public abstract class AbstractFurnaceBlockEntity extends BaseContainerBlockEntit
 
     public void setMaxStackSize(int size) {
         this.maxStack = size;
-        this.wakeFromIdle();
     }
 
     private boolean isLit() {
@@ -172,7 +159,6 @@ public abstract class AbstractFurnaceBlockEntity extends BaseContainerBlockEntit
 
     protected void loadAdditional(ValueInput input) {
         super.loadAdditional(input);
-        this.wakeFromIdle();
         this.items = NonNullList.withSize(this.getContainerSize(), ItemStack.EMPTY);
         ContainerHelper.loadAllItems(input, this.items);
         this.cookingTimer = input.getShortOr("cooking_time_spent", (short)0);
@@ -206,40 +192,6 @@ public abstract class AbstractFurnaceBlockEntity extends BaseContainerBlockEntit
         ItemStack itemStack1 = (ItemStack)furnace.items.get(0);
         boolean flag1 = !itemStack1.isEmpty();
         boolean flag2 = !itemStack.isEmpty();
-        int idleCap = UlyxConfig.idleFurnaceMaxTicks();
-        long tickClock = 0L;
-        boolean clockSampled = false;
-        if (idleCap <= 1) {
-            if (furnace.idleProbeDelay != 0) {
-                furnace.wakeFromIdle();
-            }
-        } else if (isLit == furnace.isLit() && furnace.cookingTimer == 0) {
-            if (furnace.isLit() && !flag1) {
-                furnace.cookSpeedMultiplier = Math.max(0.01, UlyxConfig.getBehaviorCookSpeedMultiplier());
-                if (furnace.idleProbeDelay != 0) {
-                    furnace.wakeFromIdle();
-                }
-                return;
-            }
-            if (!furnace.isLit() && (!flag1 || !flag2)) {
-                if (furnace.idleProbeDelay != 0) {
-                    furnace.wakeFromIdle();
-                }
-                return;
-            }
-            tickClock = furnaceClock(level);
-            clockSampled = true;
-            if (furnace.waitingForIdleProbe(tickClock, idleCap)) {
-                if (furnace.matchesIdleState(level, itemStack1, itemStack, (ItemStack)furnace.items.get(2))) {
-                    furnace.cookSpeedMultiplier = Math.max(0.01, UlyxConfig.getBehaviorCookSpeedMultiplier());
-                    return;
-                }
-                furnace.wakeFromIdle();
-            }
-        } else if (furnace.idleProbeDelay != 0) {
-            furnace.wakeFromIdle();
-        }
-
         if (furnace.isLit() || flag2 && flag1) {
             SingleRecipeInput singleRecipeInput = new SingleRecipeInput(itemStack1);
             RecipeHolder<? extends AbstractCookingRecipe> recipeHolder;
@@ -251,15 +203,12 @@ public abstract class AbstractFurnaceBlockEntity extends BaseContainerBlockEntit
 
             int maxStackSize = furnace.getMaxStackSize();
             furnace.cookSpeedMultiplier = Math.max(0.01, UlyxConfig.getBehaviorCookSpeedMultiplier());
-            boolean attemptedFuelBurn = false;
             if (!furnace.isLit() && canBurn(level.registryAccess(), recipeHolder, singleRecipeInput, furnace.items, maxStackSize)) {
-                attemptedFuelBurn = true;
                 CraftItemStack fuel = CraftItemStack.asCraftMirror(itemStack);
                 FurnaceBurnEvent furnaceBurnEvent = new FurnaceBurnEvent(
                     CraftBlock.at(level, pos), fuel, furnace.getBurnDuration(level.fuelValues(), itemStack)
                 );
                 if (!furnaceBurnEvent.callEvent()) {
-                    furnace.wakeFromIdle();
                     return;
                 }
 
@@ -301,22 +250,6 @@ public abstract class AbstractFurnaceBlockEntity extends BaseContainerBlockEntit
             } else {
                 furnace.cookingTimer = 0;
             }
-
-            if (idleCap > 1 && !flag && isLit == furnace.isLit() && furnace.cookingTimer == 0
-                && (furnace.isLit() ? flag1 : (flag1 && flag2))
-                && (!attemptedFuelBurn || FurnaceBurnEvent.getHandlerList().getRegisteredListeners().length == 0)) {
-                furnace.recordIdleProbe(
-                    clockSampled ? tickClock : furnaceClock(level),
-                    idleCap,
-                    level,
-                    (ItemStack)furnace.items.get(0),
-                    (ItemStack)furnace.items.get(1),
-                    (ItemStack)furnace.items.get(2),
-                    attemptedFuelBurn
-                );
-            } else if (furnace.idleProbeDelay != 0) {
-                furnace.wakeFromIdle();
-            }
         } else if (!furnace.isLit() && furnace.cookingTimer > 0) {
             furnace.cookingTimer = Mth.clamp(furnace.cookingTimer - 2, 0, furnace.cookingTotalTime);
         }
@@ -330,78 +263,6 @@ public abstract class AbstractFurnaceBlockEntity extends BaseContainerBlockEntit
         if (flag) {
             setChanged(level, pos, state);
         }
-    }
-
-    private static long furnaceClock(ServerLevel level) {
-        MinecraftServer server = level.getServer();
-        return server != null && server.getTickCount() > 0 ? server.getTickCount() : level.getGameTime();
-    }
-
-    void recordIdleProbe(long gameTime, int maxTicks) {
-        this.lastIdleProbe = gameTime;
-        this.idleProbeDelay = Math.min(maxTicks, Math.max(1, this.idleProbeDelay * 2));
-    }
-
-    private void recordIdleProbe(
-        long gameTime,
-        int maxTicks,
-        ServerLevel level,
-        ItemStack input,
-        ItemStack fuel,
-        ItemStack result,
-        boolean blockedOnFuel
-    ) {
-        this.recordIdleProbe(gameTime, maxTicks);
-        if (!ItemStack.matches(input, this.idleInputSnapshot)) {
-            this.idleInputSnapshot = input.isEmpty() ? ItemStack.EMPTY : input.copy();
-        }
-        if (!ItemStack.matches(fuel, this.idleFuelSnapshot)) {
-            this.idleFuelSnapshot = fuel.isEmpty() ? ItemStack.EMPTY : fuel.copy();
-        }
-        if (!ItemStack.matches(result, this.idleResultSnapshot)) {
-            this.idleResultSnapshot = result.isEmpty() ? ItemStack.EMPTY : result.copy();
-        }
-        this.idleMaxStack = this.maxStack;
-        this.idleBlockedOnFuel = blockedOnFuel;
-        RecipeManager recipes = level.recipeAccess();
-        this.idleRecipeMap = recipes.recipes;
-        this.idleRecipeCount = recipes.recipes.byKey.size();
-        this.idleRecipeProperties = recipes.getSynchronizedItemProperties();
-        this.idleFuelValues = level.fuelValues();
-    }
-
-    boolean waitingForIdleProbe(long gameTime, int maxTicks) {
-        if (this.idleProbeDelay <= 0 || maxTicks <= 1) {
-            return false;
-        }
-        long elapsed = gameTime - this.lastIdleProbe;
-        return elapsed > 0 && elapsed < Math.min(this.idleProbeDelay, maxTicks);
-    }
-
-    void wakeFromIdle() {
-        this.idleProbeDelay = 0;
-        this.idleInputSnapshot = ItemStack.EMPTY;
-        this.idleFuelSnapshot = ItemStack.EMPTY;
-        this.idleResultSnapshot = ItemStack.EMPTY;
-        this.idleMaxStack = -1;
-        this.idleBlockedOnFuel = false;
-        this.idleRecipeMap = null;
-        this.idleRecipeCount = -1;
-        this.idleRecipeProperties = null;
-        this.idleFuelValues = null;
-    }
-
-    private boolean matchesIdleState(ServerLevel level, ItemStack input, ItemStack fuel, ItemStack result) {
-        RecipeManager recipes = level.recipeAccess();
-        return this.idleMaxStack == this.maxStack
-            && this.idleRecipeMap == recipes.recipes
-            && this.idleRecipeCount == recipes.recipes.byKey.size()
-            && this.idleRecipeProperties == recipes.getSynchronizedItemProperties()
-            && this.idleFuelValues == level.fuelValues()
-            && (!this.idleBlockedOnFuel || FurnaceBurnEvent.getHandlerList().getRegisteredListeners().length == 0)
-            && ItemStack.matches(input, this.idleInputSnapshot)
-            && ItemStack.matches(fuel, this.idleFuelSnapshot)
-            && ItemStack.matches(result, this.idleResultSnapshot);
     }
 
     private static boolean canBurn(
@@ -523,37 +384,6 @@ public abstract class AbstractFurnaceBlockEntity extends BaseContainerBlockEntit
 
     protected void setItems(NonNullList<ItemStack> items) {
         this.items = items;
-        this.wakeFromIdle();
-    }
-
-    @Override
-    public ItemStack removeItem(int index, int count) {
-        ItemStack removed = super.removeItem(index, count);
-        if (!removed.isEmpty()) {
-            this.wakeFromIdle();
-        }
-        return removed;
-    }
-
-    @Override
-    public ItemStack removeItemNoUpdate(int index) {
-        ItemStack removed = super.removeItemNoUpdate(index);
-        if (!removed.isEmpty()) {
-            this.wakeFromIdle();
-        }
-        return removed;
-    }
-
-    @Override
-    public void clearContent() {
-        this.wakeFromIdle();
-        super.clearContent();
-    }
-
-    @Override
-    public void setChanged() {
-        this.wakeFromIdle();
-        super.setChanged();
     }
 
     public void setItem(int index, ItemStack stack) {
@@ -561,7 +391,6 @@ public abstract class AbstractFurnaceBlockEntity extends BaseContainerBlockEntit
         boolean flag = !stack.isEmpty() && ItemStack.isSameItemSameComponents(itemStack, stack);
         this.items.set(index, stack);
         stack.limitSize(this.getMaxStackSize(stack));
-        this.wakeFromIdle();
         if (index == 0 && !flag && super.level instanceof ServerLevel serverLevel) {
             this.cookingTotalTime = getTotalCookTime(serverLevel, this, this.recipeType, this.cookSpeedMultiplier);
             this.cookingTimer = 0;

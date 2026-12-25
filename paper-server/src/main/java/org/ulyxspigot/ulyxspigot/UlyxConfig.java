@@ -630,12 +630,12 @@ public final class UlyxConfig {
       );
       MiningPatternAlerts.onConfigReload(miningAlertsPolicy);
       limitersRedstoneEnabled = getBoolean("limiters.redstone.enabled", limitersRedstoneEnabled);
-      limitersRedstoneMaxRedstonePerTick = Math.max(0, getInt("limiters.redstone.maxRedstonePerTick", limitersRedstoneMaxRedstonePerTick));
-      limitersRedstoneMaxPistonPerTick = Math.max(0, getInt("limiters.redstone.maxPistonPerTick", limitersRedstoneMaxPistonPerTick));
-      limitersRedstoneMaxHopperPerTick = Math.max(0, getInt("limiters.redstone.maxHopperPerTick", limitersRedstoneMaxHopperPerTick));
-      limitersRedstoneMaxDispenserPerTick = Math.max(0, getInt("limiters.redstone.maxDispenserPerTick", limitersRedstoneMaxDispenserPerTick));
-      limitersRedstoneMaxDropperPerTick = Math.max(0, getInt("limiters.redstone.maxDropperPerTick", limitersRedstoneMaxDropperPerTick));
-      limitersRedstoneMaxObserverPerTick = Math.max(0, getInt("limiters.redstone.maxObserverPerTick", limitersRedstoneMaxObserverPerTick));
+      limitersRedstoneMaxRedstonePerTick = Math.max(-1, getInt("limiters.redstone.maxRedstonePerTick", limitersRedstoneMaxRedstonePerTick));
+      limitersRedstoneMaxPistonPerTick = Math.max(-1, getInt("limiters.redstone.maxPistonPerTick", limitersRedstoneMaxPistonPerTick));
+      limitersRedstoneMaxHopperPerTick = Math.max(-1, getInt("limiters.redstone.maxHopperPerTick", limitersRedstoneMaxHopperPerTick));
+      limitersRedstoneMaxDispenserPerTick = Math.max(-1, getInt("limiters.redstone.maxDispenserPerTick", limitersRedstoneMaxDispenserPerTick));
+      limitersRedstoneMaxDropperPerTick = Math.max(-1, getInt("limiters.redstone.maxDropperPerTick", limitersRedstoneMaxDropperPerTick));
+      limitersRedstoneMaxObserverPerTick = Math.max(-1, getInt("limiters.redstone.maxObserverPerTick", limitersRedstoneMaxObserverPerTick));
       limitersRedstoneMaxPistonPush = Math.max(0, getInt("limiters.redstone.maxPistonPush", limitersRedstoneMaxPistonPush));
       limitersRedstoneBlockThreshold = parseKeyIntSection("limiters.redstone.block-threshold", limitersRedstoneBlockThreshold);
       limitersItemMaxMergeAttemptsPerTick = getInt("limiters.item.max-merge-attempts-per-tick", limitersItemMaxMergeAttemptsPerTick);

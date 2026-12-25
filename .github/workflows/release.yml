@@ -191,7 +191,45 @@ jobs:
           fi
           http_code="$(printf '%s\n' "$api_out" | awk 'NR==1 && /^HTTP\/[0-9.]+ [0-9]{3}/ {gsub(/\r/, "", $2); print $2}')"
           if [ "$api_rc" -eq 0 ] && [ "$http_code" = "200" ]; then
-            echo "Release $tag already exists (HTTP 200); not overwriting it."
+            missing_file="$(mktemp)"
+            trap 'rm -f "$api_err" "$missing_file"' EXIT
+            API_RESPONSE="$api_out" python3 - "$RELEASE_JAR" "${RELEASE_JAR}.sha256" "build-info.txt" "$missing_file" <<'PY'
+          import json, os, sys
+          required = sys.argv[1:4]
+          out_path = sys.argv[4]
+          raw = os.environ["API_RESPONSE"]
+          sep = "\r\n\r\n" if "\r\n\r\n" in raw else "\n\n"
+          body = raw.split(sep, 1)[1] if sep in raw else raw
+          data = json.loads(body)
+          assets = {a.get("name"): int(a.get("size") or 0) for a in (data.get("assets") or []) if isinstance(a, dict)}
+          zero_assets = [name for name in required if name in assets and assets[name] <= 0]
+          if zero_assets:
+              print(f"::error::Existing release has empty/corrupt asset(s) (size <= 0): {', '.join(zero_assets)}", file=sys.stderr)
+              sys.exit(1)
+          missing = [name for name in required if name not in assets]
+          with open(out_path, "w", encoding="utf-8") as fh:
+              for name in missing:
+                  fh.write(name + "\n")
+          PY
+            mapfile -t missing < "$missing_file"
+            if [ "${#missing[@]}" -eq 0 ]; then
+              echo "Release $tag already exists (HTTP 200) with all 3 verified assets; not overwriting it."
+              exit 0
+            fi
+            echo "Release $tag exists (HTTP 200) but is missing ${#missing[@]} asset(s): ${missing[*]}; uploading missing asset(s) without clobber..."
+            gh release upload "$tag" "${missing[@]}" --repo "$GITHUB_REPOSITORY"
+            verify_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${tag}")"
+            VERIFY_JSON="$verify_json" python3 - "$RELEASE_JAR" "${RELEASE_JAR}.sha256" "build-info.txt" <<'PY'
+          import json, os, sys
+          required = sys.argv[1:4]
+          data = json.loads(os.environ["VERIFY_JSON"])
+          assets = {a.get("name"): int(a.get("size") or 0) for a in (data.get("assets") or []) if isinstance(a, dict)}
+          bad = [name for name in required if assets.get(name, 0) <= 0]
+          if bad:
+              print(f"::error::Post-upload verification failed for asset(s): {', '.join(bad)}", file=sys.stderr)
+              sys.exit(1)
+          PY
+            echo "Successfully uploaded missing asset(s) for $tag and verified all 3 assets have size > 0."
             exit 0
           fi
           if [ "$http_code" != "404" ]; then

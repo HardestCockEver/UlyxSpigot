@@ -969,6 +969,8 @@ public final class LineOfSightHider {
         private double lastAppliedEyeY = Double.NaN;
         private double lastAppliedEyeZ = Double.NaN;
         private boolean hasValidAppliedSnapshot;
+        private int failOpenCooldownUntilTick = Integer.MIN_VALUE;
+        public static final int FAIL_OPEN_COOLDOWN_TICKS = 20;
 
         public PlayerSession() {
             this(null);
@@ -1008,6 +1010,7 @@ public final class LineOfSightHider {
             this.completedResult.set(null);
             this.maskedPositions.clear();
             this.hasValidAppliedSnapshot = false;
+            this.failOpenCooldownUntilTick = Integer.MIN_VALUE;
         }
 
         /**
@@ -1061,6 +1064,7 @@ public final class LineOfSightHider {
                 this.maskedPositions.clear();
                 this.hasValidAppliedSnapshot = false;
                 this.lastCaptureEyeX = Double.NaN;
+                this.failOpenCooldownUntilTick = Integer.MIN_VALUE;
             } else {
                 this.lastDimensionToken = dim;
             }
@@ -1100,6 +1104,7 @@ public final class LineOfSightHider {
                 // 5. Worker still running for our current epoch -> check timeout / stall fail-open.
                 if (currentTick - this.submittedTick > maxWorkerDelayTicks) {
                     this.failOpenAndReset(view);
+                    this.failOpenCooldownUntilTick = currentTick + FAIL_OPEN_COOLDOWN_TICKS;
                 }
                 return;
             }
@@ -1109,7 +1114,12 @@ public final class LineOfSightHider {
                 // Previous abandoned worker task has not exited yet; if we have active masks and waited too long, fail open.
                 if (!this.maskedPositions.isEmpty() && currentTick - this.submittedTick > maxWorkerDelayTicks) {
                     this.failOpenAndReset(view);
+                    this.failOpenCooldownUntilTick = currentTick + FAIL_OPEN_COOLDOWN_TICKS;
                 }
+                return;
+            }
+
+            if (currentTick < this.failOpenCooldownUntilTick) {
                 return;
             }
 
@@ -1135,8 +1145,9 @@ public final class LineOfSightHider {
             );
 
             if (budgetExceeded[0] || volume == null) {
-                // Hard microsecond budget exceeded -> fail-open immediately!
+                // Hard microsecond budget exceeded -> fail-open immediately with 20-tick cooldown!
                 this.failOpenAndReset(view);
+                this.failOpenCooldownUntilTick = currentTick + FAIL_OPEN_COOLDOWN_TICKS;
                 return;
             }
 
@@ -1182,6 +1193,7 @@ public final class LineOfSightHider {
             } catch (RejectedExecutionException rejected) {
                 this.workerInFlight.set(false);
                 this.failOpenAndReset(view);
+                this.failOpenCooldownUntilTick = currentTick + FAIL_OPEN_COOLDOWN_TICKS;
             }
         }
 

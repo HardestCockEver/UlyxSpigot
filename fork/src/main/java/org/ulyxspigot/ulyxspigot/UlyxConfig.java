@@ -21,6 +21,9 @@ import org.bukkit.Server;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.ulyxspigot.ulyxspigot.antixray.BlockEntityShield;
+import org.ulyxspigot.ulyxspigot.antixray.LineOfSightHider;
+import org.ulyxspigot.ulyxspigot.antixray.MiningPatternAlerts;
 import org.ulyxspigot.ulyxspigot.async.UlyxAsyncDataSaving;
 import org.ulyxspigot.ulyxspigot.async.UlyxAsyncInventoryUpdates;
 import org.ulyxspigot.ulyxspigot.async.UlyxAsyncMobSpawning;
@@ -73,6 +76,36 @@ public final class UlyxConfig {
    private static boolean asyncWorldTickingEnabled = false;
    private static int asyncWorldTickingThreads = 0;
    private static boolean networkTcpFastOpen = false;
+   private static volatile boolean antiXrayBlockEntitiesEnabled = false;
+   private static List<String> antiXrayBlockEntitiesTypes = BlockEntityShield.DEFAULT_TYPES;
+   private static volatile Set<String> antiXrayBlockEntitiesTypeKeys = normalizeRegistryKeys(BlockEntityShield.DEFAULT_TYPES);
+
+   private static Set<String> normalizeRegistryKeys(List<String> entries) {
+      if (entries == null || entries.isEmpty()) {
+         return Set.of();
+      }
+      Set<String> names = new java.util.LinkedHashSet<>();
+      for (String name : entries) {
+         if (name == null) continue;
+         String id = name.trim().toLowerCase(Locale.ROOT);
+         if (!id.isEmpty()) {
+            names.add(id.contains(":") ? id : "minecraft:" + id);
+         }
+      }
+      return names.isEmpty() ? Set.of() : Set.copyOf(names);
+   }
+
+   public static boolean isAntiXrayBlockEntitiesEnabled() {
+      return antiXrayBlockEntitiesEnabled;
+   }
+
+   public static List<String> getAntiXrayBlockEntitiesTypes() {
+      return antiXrayBlockEntitiesTypes;
+   }
+
+   public static Set<String> getAntiXrayBlockEntitiesTypeKeys() {
+      return antiXrayBlockEntitiesTypeKeys;
+   }
    private static boolean experimentalReducePlayerChunkSourceUpdates = false;
    private static boolean experimentalReduceChunkMidTickTaskExecution = false;
    private static boolean experimentalDisableChunkNewerVersionLoadCheck = false;
@@ -187,11 +220,64 @@ public final class UlyxConfig {
    private static volatile int fluidInterval = 1, blockInterval = 1, eventInterval = 1;
    private static volatile boolean itemMergePrefilter, skipExhaustedMergeScans, fastPacketFilters;
    private static volatile ParticlePolicy particlePolicy = new ParticlePolicy(true, false, 24);
+   private static volatile MiningAlertsPolicy miningAlertsPolicy = new MiningAlertsPolicy(false, 300, 40, 0.18, 2.0, 30);
 
    public static boolean isItemMergePrefilterEnabled() { return itemMergePrefilter; }
    public static boolean isSkipExhaustedMergeScansEnabled() { return skipExhaustedMergeScans; }
    public static boolean useFastPacketFilters() { return fastPacketFilters; }
    public static ParticlePolicy particlePolicy() { return particlePolicy; }
+
+   public record MiningAlertsPolicy(
+      boolean enabled,
+      int windowSeconds,
+      int minStoneBlocks,
+      double oreRatioThreshold,
+      double buriedVeinWeight,
+      int alertCooldownSeconds
+   ) {
+      public MiningAlertsPolicy {
+         windowSeconds = Math.clamp(windowSeconds, 10, 3600);
+         minStoneBlocks = Math.clamp(minStoneBlocks, 1, 10000);
+         oreRatioThreshold = Math.clamp(oreRatioThreshold, 0.01, 10.0);
+         buriedVeinWeight = Math.clamp(buriedVeinWeight, 1.0, 20.0);
+         alertCooldownSeconds = Math.clamp(alertCooldownSeconds, 0, 3600);
+      }
+   }
+
+   public static MiningAlertsPolicy miningAlertsPolicy() {
+      ensureLoaded();
+      return miningAlertsPolicy;
+   }
+
+   public static boolean isAntiXrayMiningAlertsEnabled() {
+      ensureLoaded();
+      return miningAlertsPolicy.enabled();
+   }
+
+   public static int getAntiXrayMiningAlertsWindowSeconds() {
+      ensureLoaded();
+      return miningAlertsPolicy.windowSeconds();
+   }
+
+   public static int getAntiXrayMiningAlertsMinStoneBlocks() {
+      ensureLoaded();
+      return miningAlertsPolicy.minStoneBlocks();
+   }
+
+   public static double getAntiXrayMiningAlertsOreRatioThreshold() {
+      ensureLoaded();
+      return miningAlertsPolicy.oreRatioThreshold();
+   }
+
+   public static double getAntiXrayMiningAlertsBuriedVeinWeight() {
+      ensureLoaded();
+      return miningAlertsPolicy.buriedVeinWeight();
+   }
+
+   public static int getAntiXrayMiningAlertsCooldownSeconds() {
+      ensureLoaded();
+      return miningAlertsPolicy.alertCooldownSeconds();
+   }
 
    public record ParticlePolicy(boolean earlyCull, boolean limitAmbient, int radius) {
       public ParticlePolicy {
@@ -342,6 +428,21 @@ public final class UlyxConfig {
    private static double combatKnockbackFriction = 2.0;
    private static double combatKnockbackVerticalLimit = 0.4F;
 
+   // --- anti-xray.line-of-sight (experimental) ---
+   private static volatile boolean antiXrayLineOfSightEnabled = false;
+   private static volatile int antiXrayLineOfSightRadius = 48;
+   private static volatile int antiXrayLineOfSightMaxMicrosPerTick = 250;
+   private static volatile int antiXrayLineOfSightRaysPerBlock = 4;
+   private static volatile LineOfSightConfig antiXrayLineOfSight = new LineOfSightConfig(false, 48, 250, 4);
+
+   public record LineOfSightConfig(boolean enabled, int radius, int maxMicrosPerTick, int raysPerBlock) {
+      public LineOfSightConfig {
+         radius = Math.clamp(radius, 1, 64);
+         maxMicrosPerTick = Math.clamp(maxMicrosPerTick, 1, 10000);
+         raysPerBlock = Math.clamp(raysPerBlock, 1, 14);
+      }
+   }
+
    private UlyxConfig() {
    }
 
@@ -470,6 +571,10 @@ public final class UlyxConfig {
       asyncPacketSendingEnabled = getBoolean("asynchronous.packet-sending.enabled", false);
       asyncWorldTickingEnabled = getBoolean("performance.collect-world-mspt", asyncWorldTickingEnabled);
       networkTcpFastOpen = getBoolean("network.tcp-fast-open", networkTcpFastOpen);
+      antiXrayBlockEntitiesEnabled = getBoolean("anti-xray.block-entities.enabled", false);
+      antiXrayBlockEntitiesTypes = List.copyOf(getStringList("anti-xray.block-entities.types", BlockEntityShield.DEFAULT_TYPES));
+      antiXrayBlockEntitiesTypeKeys = normalizeRegistryKeys(antiXrayBlockEntitiesTypes);
+      BlockEntityShield.invalidateCache();
       experimentalReducePlayerChunkSourceUpdates = getBoolean("experimental.reducePlayerChunkSourceUpdates", experimentalReducePlayerChunkSourceUpdates);
       experimentalReduceChunkMidTickTaskExecution = getBoolean("experimental.reduceChunkMidTickTaskExecution", experimentalReduceChunkMidTickTaskExecution);
       experimentalDisableChunkNewerVersionLoadCheck = getBoolean(
@@ -515,13 +620,22 @@ public final class UlyxConfig {
       fixesDisableSavingSnowballs = getBoolean("fixes.disableSavingSnowballs", fixesDisableSavingSnowballs);
       fixesDisableSavingFireworks = getBoolean("fixes.disableSavingFireworks", fixesDisableSavingFireworks);
       fixesLockOpSystem = getBoolean("fixes.lockOpSystem", fixesLockOpSystem);
+      miningAlertsPolicy = new MiningAlertsPolicy(
+         getBoolean("anti-xray.mining-alerts.enabled", false),
+         getInt("anti-xray.mining-alerts.window-seconds", 300),
+         getInt("anti-xray.mining-alerts.min-stone-blocks", 40),
+         getDouble("anti-xray.mining-alerts.ore-ratio-threshold", 0.18),
+         getDouble("anti-xray.mining-alerts.buried-vein-weight", 2.0),
+         getInt("anti-xray.mining-alerts.alert-cooldown-seconds", 30)
+      );
+      MiningPatternAlerts.onConfigReload(miningAlertsPolicy);
       limitersRedstoneEnabled = getBoolean("limiters.redstone.enabled", limitersRedstoneEnabled);
-      limitersRedstoneMaxRedstonePerTick = Math.max(0, getInt("limiters.redstone.maxRedstonePerTick", limitersRedstoneMaxRedstonePerTick));
-      limitersRedstoneMaxPistonPerTick = Math.max(0, getInt("limiters.redstone.maxPistonPerTick", limitersRedstoneMaxPistonPerTick));
-      limitersRedstoneMaxHopperPerTick = Math.max(0, getInt("limiters.redstone.maxHopperPerTick", limitersRedstoneMaxHopperPerTick));
-      limitersRedstoneMaxDispenserPerTick = Math.max(0, getInt("limiters.redstone.maxDispenserPerTick", limitersRedstoneMaxDispenserPerTick));
-      limitersRedstoneMaxDropperPerTick = Math.max(0, getInt("limiters.redstone.maxDropperPerTick", limitersRedstoneMaxDropperPerTick));
-      limitersRedstoneMaxObserverPerTick = Math.max(0, getInt("limiters.redstone.maxObserverPerTick", limitersRedstoneMaxObserverPerTick));
+      limitersRedstoneMaxRedstonePerTick = Math.max(-1, getInt("limiters.redstone.maxRedstonePerTick", limitersRedstoneMaxRedstonePerTick));
+      limitersRedstoneMaxPistonPerTick = Math.max(-1, getInt("limiters.redstone.maxPistonPerTick", limitersRedstoneMaxPistonPerTick));
+      limitersRedstoneMaxHopperPerTick = Math.max(-1, getInt("limiters.redstone.maxHopperPerTick", limitersRedstoneMaxHopperPerTick));
+      limitersRedstoneMaxDispenserPerTick = Math.max(-1, getInt("limiters.redstone.maxDispenserPerTick", limitersRedstoneMaxDispenserPerTick));
+      limitersRedstoneMaxDropperPerTick = Math.max(-1, getInt("limiters.redstone.maxDropperPerTick", limitersRedstoneMaxDropperPerTick));
+      limitersRedstoneMaxObserverPerTick = Math.max(-1, getInt("limiters.redstone.maxObserverPerTick", limitersRedstoneMaxObserverPerTick));
       limitersRedstoneMaxPistonPush = Math.max(0, getInt("limiters.redstone.maxPistonPush", limitersRedstoneMaxPistonPush));
       limitersRedstoneBlockThreshold = parseKeyIntSection("limiters.redstone.block-threshold", limitersRedstoneBlockThreshold);
       limitersItemMaxMergeAttemptsPerTick = getInt("limiters.item.max-merge-attempts-per-tick", limitersItemMaxMergeAttemptsPerTick);
@@ -742,6 +856,20 @@ public final class UlyxConfig {
       combatKnockbackHorizontal = getDouble("combat.knockback.horizontal", combatKnockbackHorizontal);
       combatKnockbackFriction = getDouble("combat.knockback.friction", combatKnockbackFriction);
       combatKnockbackVerticalLimit = getDouble("combat.knockback.verticalLimit", combatKnockbackVerticalLimit);
+
+      // --- anti-xray.line-of-sight (experimental) ---
+      antiXrayLineOfSightEnabled = getBoolean("anti-xray.line-of-sight.enabled", false);
+      antiXrayLineOfSightRadius = Math.clamp(getInt("anti-xray.line-of-sight.radius", 48), 1, 64);
+      antiXrayLineOfSightMaxMicrosPerTick = Math.clamp(getInt("anti-xray.line-of-sight.max-micros-per-tick", 250), 1, 10000);
+      antiXrayLineOfSightRaysPerBlock = Math.clamp(getInt("anti-xray.line-of-sight.rays-per-block", 4), 1, 14);
+      antiXrayLineOfSight = new LineOfSightConfig(
+         antiXrayLineOfSightEnabled,
+         antiXrayLineOfSightRadius,
+         antiXrayLineOfSightMaxMicrosPerTick,
+         antiXrayLineOfSightRaysPerBlock
+      );
+      LineOfSightHider.reconfigure(antiXrayLineOfSightEnabled);
+
       asyncSystemsConfigured = false;
       maybeConfigureAsyncSystems();
 
@@ -1740,6 +1868,43 @@ public final class UlyxConfig {
    public static double getCombatKnockbackVerticalLimit() {
       ensureLoaded();
       return combatKnockbackVerticalLimit;
+   }
+
+   // --- anti-xray.line-of-sight getters ---
+   public static boolean isAntiXrayLineOfSightEnabledFast() {
+      return loaded ? antiXrayLineOfSightEnabled : isAntiXrayLineOfSightEnabled();
+   }
+
+   public static LineOfSightConfig antiXrayLineOfSightFast() {
+      if (!loaded) {
+         ensureLoaded();
+      }
+      return antiXrayLineOfSight;
+   }
+
+   public static boolean isAntiXrayLineOfSightEnabled() {
+      ensureLoaded();
+      return antiXrayLineOfSightEnabled;
+   }
+
+   public static int getAntiXrayLineOfSightRadius() {
+      ensureLoaded();
+      return antiXrayLineOfSightRadius;
+   }
+
+   public static int getAntiXrayLineOfSightMaxMicrosPerTick() {
+      ensureLoaded();
+      return antiXrayLineOfSightMaxMicrosPerTick;
+   }
+
+   public static int getAntiXrayLineOfSightRaysPerBlock() {
+      ensureLoaded();
+      return antiXrayLineOfSightRaysPerBlock;
+   }
+
+   public static LineOfSightConfig antiXrayLineOfSight() {
+      ensureLoaded();
+      return antiXrayLineOfSight;
    }
 
    private static void copyDefaultConfigIfMissing() {

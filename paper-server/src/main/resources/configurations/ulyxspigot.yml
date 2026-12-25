@@ -55,6 +55,30 @@ anti-xray:
     - furnace
     - blast_furnace
     - smoker
+  line-of-sight:
+    # Experimental: hides cave-exposed hidden-blocks occluded behind opaque walls.
+    # Default off. Reveals hidden-blocks immediately when at least one sight ray reaches them, and fails open under load.
+    enabled: false
+    # Scan and ray-trace radius around the player's eye in blocks (clamped to 1..64).
+    radius: 48
+    # Hard owning-thread snapshot time budget per player pass in microseconds (fails open if exceeded).
+    max-micros-per-tick: 250
+    # Number of 3D DDA rays cast toward faces/corners of each candidate block (clamped to 1..14).
+    rays-per-block: 4
+  mining-alerts:
+    # Alerts online staff (ulyxspigot.antixray.notify) when a player shows suspicious
+    # underground ore-vein discovery rates and buried-vein mining patterns. Never auto-punishes.
+    enabled: false
+    # Sliding window duration in seconds for per-player underground mining statistics.
+    window-seconds: 300
+    # Minimum underground base/vein samples inside the window before evaluating alerts.
+    min-stone-blocks: 40
+    # Weighted ore-vein score divided by sampled underground blocks required to trigger an alert.
+    ore-ratio-threshold: 0.18
+    # Score weight applied when a newly discovered ore vein is completely buried (no air exposure on non-approach faces).
+    buried-vein-weight: 2.0
+    # Minimum seconds between consecutive alerts for the same player.
+    alert-cooldown-seconds: 30
 
 behavior:
   # Diagnostic pauses only. Queued work may accumulate. Keep false for survival farms.
@@ -324,22 +348,6 @@ fixes:
   # Locks the current operator list - prevents new ones from being added.
   lockOpSystem: false
 
-anti-xray:
-  mining-alerts:
-    # Alerts online staff (ulyxspigot.antixray.notify) when a player shows suspicious
-    # underground ore-vein discovery rates and buried-vein mining patterns. Never auto-punishes.
-    enabled: false
-    # Sliding window duration in seconds for per-player underground mining statistics.
-    window-seconds: 300
-    # Minimum underground base/vein samples inside the window before evaluating alerts.
-    min-stone-blocks: 40
-    # Weighted ore-vein score divided by sampled underground blocks required to trigger an alert.
-    ore-ratio-threshold: 0.18
-    # Score weight applied when a newly discovered ore vein is completely buried (no air exposure on non-approach faces).
-    buried-vein-weight: 2.0
-    # Minimum seconds between consecutive alerts for the same player.
-    alert-cooldown-seconds: 30
-
 
 limiters:
   item:
@@ -597,15 +605,3 @@ performance:
       # Configure the amount of ticks should pass before updating chunks.
       # Recommended value: 1
       ticksBetweenChunkUpdate: 1
-
-# Experimental anti-xray.line-of-sight: hides cave-exposed hidden-blocks occluded behind opaque walls.
-anti-xray:
-  line-of-sight:
-    # Default off. Reveals hidden-blocks immediately when at least one sight ray reaches them, and fails open under load.
-    enabled: false
-    # Scan and ray-trace radius around the player's eye in blocks (clamped to 1..64).
-    radius: 48
-    # Hard owning-thread snapshot time budget per player pass in microseconds (fails open if exceeded).
-    max-micros-per-tick: 250
-    # Number of 3D DDA rays cast toward faces/corners of each candidate block (clamped to 1..14).
-    rays-per-block: 4

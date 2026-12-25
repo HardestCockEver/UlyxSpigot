@@ -19,7 +19,7 @@
 +            );
 +        }
 +
-+        if (!UlyxRedstoneLimiter.tryAcquirePiston(level)) {
++        if (id == 0 && !UlyxRedstoneLimiter.tryAcquirePiston(level)) {
 +            if (UlyxDebug.pistonsEnabled()) {
 +                UlyxDebug.piston(level, pos, "rejected-limiter", "eventId=" + id + " facing=" + direction);
 +            }

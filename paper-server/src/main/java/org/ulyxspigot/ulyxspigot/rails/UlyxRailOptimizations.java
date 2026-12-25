@@ -27,9 +27,7 @@ public final class UlyxRailOptimizations {
       BlockState current = level.getBlockState(pos);
       Boolean cached = checkedPos.get(pos);
       if (cached != null) {
-         return !cached
-            ? false
-            : level.hasNeighborSignal(pos) || findPoweredRailSignalFaster(self, level, pos, current, searchForward, distance + 1, checkedPos);
+         return cached.booleanValue();
       } else if (!current.is(self)) {
          checkedPos.put(pos, false);
          return false;

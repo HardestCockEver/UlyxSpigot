@@ -441,6 +441,10 @@ def tail_lines(text, count=40):
     return "\n".join(text.splitlines()[-count:])
 
 
+class SigtermInterrupt(BaseException):
+    pass
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Simple KingHost UlyxSpigot smoke test (no backup/restore)")
     parser.add_argument(
@@ -553,7 +557,7 @@ def main(argv=None):
     if hasattr(signal, "SIGTERM"):
         def _handle_sigterm(signum, frame):
             signal.signal(signal.SIGTERM, signal.SIG_IGN)
-            raise RuntimeError("Received SIGTERM during deploy_test; running emergency cleanup")
+            raise SigtermInterrupt("Received SIGTERM during deploy_test; running emergency cleanup")
 
         try:
             prev_sigterm = signal.signal(signal.SIGTERM, _handle_sigterm)
@@ -627,18 +631,10 @@ def main(argv=None):
         if properties_dirty:
             restored_level = "unknown"
             try:
-                current_props = None
-                try:
-                    current_props = client.read_file("server.properties")
-                except Exception:
-                    current_props = None
-                if current_props and current_props.strip():
-                    base_props = current_props
-                elif properties is not None:
-                    base_props = properties
+                if properties is not None:
+                    payload_to_restore = set_level_name(properties, original_level)
                 else:
-                    base_props = minimal_properties(original_level, int(allocation.get("port") or 25565))
-                payload_to_restore = set_level_name(base_props, original_level)
+                    payload_to_restore = minimal_properties(original_level, int(allocation.get("port") or 25565))
                 try:
                     client.write_file("server.properties", payload_to_restore)
                 except Exception:
@@ -650,6 +646,8 @@ def main(argv=None):
                     cleanup_errors.append(
                         f"restore level-name mismatch: expected {original_level}, got {restored_level}"
                     )
+                elif verified_props is None or sha256_bytes(verified_props) != sha256_bytes(payload_to_restore):
+                    cleanup_errors.append("restore server.properties sha256 mismatch against RAM preflight snapshot")
             except BaseException as err:
                 cleanup_errors.append(f"restore level-name: {redactor.redact(err)}")
                 try:
@@ -770,6 +768,8 @@ def main(argv=None):
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except Exception as exc:
+    except BaseException as exc:
+        if isinstance(exc, SystemExit):
+            raise
         print(f"ERROR: {GLOBAL_REDACTOR.redact(exc)}", file=sys.stderr)
         raise SystemExit(1)
