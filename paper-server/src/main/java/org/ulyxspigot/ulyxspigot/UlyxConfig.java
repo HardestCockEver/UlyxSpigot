@@ -21,6 +21,7 @@ import org.bukkit.Server;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.ulyxspigot.ulyxspigot.antixray.MiningPatternAlerts;
 import org.ulyxspigot.ulyxspigot.async.UlyxAsyncDataSaving;
 import org.ulyxspigot.ulyxspigot.async.UlyxAsyncInventoryUpdates;
 import org.ulyxspigot.ulyxspigot.async.UlyxAsyncMobSpawning;
@@ -185,11 +186,64 @@ public final class UlyxConfig {
    private static volatile int fluidInterval = 1, blockInterval = 1, eventInterval = 1;
    private static volatile boolean itemMergePrefilter, skipExhaustedMergeScans, fastPacketFilters;
    private static volatile ParticlePolicy particlePolicy = new ParticlePolicy(true, false, 24);
+   private static volatile MiningAlertsPolicy miningAlertsPolicy = new MiningAlertsPolicy(false, 300, 40, 0.18, 2.0, 30);
 
    public static boolean isItemMergePrefilterEnabled() { return itemMergePrefilter; }
    public static boolean isSkipExhaustedMergeScansEnabled() { return skipExhaustedMergeScans; }
    public static boolean useFastPacketFilters() { return fastPacketFilters; }
    public static ParticlePolicy particlePolicy() { return particlePolicy; }
+
+   public record MiningAlertsPolicy(
+      boolean enabled,
+      int windowSeconds,
+      int minStoneBlocks,
+      double oreRatioThreshold,
+      double buriedVeinWeight,
+      int alertCooldownSeconds
+   ) {
+      public MiningAlertsPolicy {
+         windowSeconds = Math.clamp(windowSeconds, 10, 3600);
+         minStoneBlocks = Math.clamp(minStoneBlocks, 1, 10000);
+         oreRatioThreshold = Math.clamp(oreRatioThreshold, 0.01, 10.0);
+         buriedVeinWeight = Math.clamp(buriedVeinWeight, 1.0, 20.0);
+         alertCooldownSeconds = Math.clamp(alertCooldownSeconds, 0, 3600);
+      }
+   }
+
+   public static MiningAlertsPolicy miningAlertsPolicy() {
+      ensureLoaded();
+      return miningAlertsPolicy;
+   }
+
+   public static boolean isAntiXrayMiningAlertsEnabled() {
+      ensureLoaded();
+      return miningAlertsPolicy.enabled();
+   }
+
+   public static int getAntiXrayMiningAlertsWindowSeconds() {
+      ensureLoaded();
+      return miningAlertsPolicy.windowSeconds();
+   }
+
+   public static int getAntiXrayMiningAlertsMinStoneBlocks() {
+      ensureLoaded();
+      return miningAlertsPolicy.minStoneBlocks();
+   }
+
+   public static double getAntiXrayMiningAlertsOreRatioThreshold() {
+      ensureLoaded();
+      return miningAlertsPolicy.oreRatioThreshold();
+   }
+
+   public static double getAntiXrayMiningAlertsBuriedVeinWeight() {
+      ensureLoaded();
+      return miningAlertsPolicy.buriedVeinWeight();
+   }
+
+   public static int getAntiXrayMiningAlertsCooldownSeconds() {
+      ensureLoaded();
+      return miningAlertsPolicy.alertCooldownSeconds();
+   }
 
    public record ParticlePolicy(boolean earlyCull, boolean limitAmbient, int radius) {
       public ParticlePolicy {
@@ -513,6 +567,15 @@ public final class UlyxConfig {
       fixesDisableSavingSnowballs = getBoolean("fixes.disableSavingSnowballs", fixesDisableSavingSnowballs);
       fixesDisableSavingFireworks = getBoolean("fixes.disableSavingFireworks", fixesDisableSavingFireworks);
       fixesLockOpSystem = getBoolean("fixes.lockOpSystem", fixesLockOpSystem);
+      miningAlertsPolicy = new MiningAlertsPolicy(
+         getBoolean("anti-xray.mining-alerts.enabled", false),
+         getInt("anti-xray.mining-alerts.window-seconds", 300),
+         getInt("anti-xray.mining-alerts.min-stone-blocks", 40),
+         getDouble("anti-xray.mining-alerts.ore-ratio-threshold", 0.18),
+         getDouble("anti-xray.mining-alerts.buried-vein-weight", 2.0),
+         getInt("anti-xray.mining-alerts.alert-cooldown-seconds", 30)
+      );
+      MiningPatternAlerts.onConfigReload(miningAlertsPolicy);
       limitersRedstoneEnabled = getBoolean("limiters.redstone.enabled", limitersRedstoneEnabled);
       limitersRedstoneMaxRedstonePerTick = Math.max(0, getInt("limiters.redstone.maxRedstonePerTick", limitersRedstoneMaxRedstonePerTick));
       limitersRedstoneMaxPistonPerTick = Math.max(0, getInt("limiters.redstone.maxPistonPerTick", limitersRedstoneMaxPistonPerTick));

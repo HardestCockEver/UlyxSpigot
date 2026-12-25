@@ -46,21 +46,22 @@
 +    public net.kyori.adventure.text.@Nullable Component remove(ServerPlayer player, net.kyori.adventure.text.Component leaveMessage) {
          ServerLevel serverLevel = player.level();
          player.awardStat(Stats.LEAVE_GAME);
-@@ -528,5 +536,5 @@
+@@ -528,5 +536,6 @@
  
          this.cserver.getScoreboardManager().removePlayer(player.getBukkitEntity());
 -        return playerQuitEvent.quitMessage();
++        org.ulyxspigot.ulyxspigot.antixray.MiningPatternAlerts.onPlayerQuit(player.getUUID());
 +        return UlyxConfig.isMiscDisableQuitMessage() ? null : playerQuitEvent.quitMessage();
      }
  
-@@ -911,4 +919,6 @@
+@@ -911,4 +920,6 @@
      }
  
 +    private final org.ulyxspigot.ulyxspigot.async.PlayerSaveBudget ulyxSaveBudget = new org.ulyxspigot.ulyxspigot.async.PlayerSaveBudget();
 +
      public void saveAll() {
          this.saveAll(-1);
-@@ -917,4 +927,12 @@
+@@ -917,4 +928,12 @@
      public void saveAll(int interval) {
          MCUtil.ensureMain("Save Players", () -> {
 +            long budget = UlyxConfig.playerSaveBudgetNanos();
