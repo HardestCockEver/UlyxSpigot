@@ -1378,6 +1378,7 @@ public final class HopperMatrixPlugin extends JavaPlugin implements Listener {
                 int th = throttleValues[this.auditStep];
                 if (this.auditTick == 0) {
                     applyMatrixSpec(new MatrixSpec("audit_th_" + th, th, false, 8), false, false);
+                    disableBlockEntityTickingField.setBoolean(null, true);
                     this.auditAccumulatorA = 0;
                     this.auditPrevLastProbe = new long[64];
                 }
@@ -1437,6 +1438,7 @@ public final class HopperMatrixPlugin extends JavaPlugin implements Listener {
                 boolean withEntity = this.auditStep == 7;
                 if (this.auditTick == 0) {
                     applyMatrixSpec(new MatrixSpec("audit_idle_" + this.auditStep, -1, idleOn, 8), true, cap40);
+                    disableBlockEntityTickingField.setBoolean(null, true);
                     this.auditAccumulatorA = 0;
                     this.auditAccumulatorB = 0;
                     if (withEntity) {

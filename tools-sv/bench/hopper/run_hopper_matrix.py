@@ -222,6 +222,10 @@ def run_server(
     log_file.write_text(proc.stdout, encoding="utf-8")
 
     lines = proc.stdout.splitlines()
+    if proc.returncode != 0 or "FAIL " in proc.stdout or " ERROR]" in proc.stdout or not result_json.is_file():
+        print("\n".join(lines[-100:]), flush=True)
+        raise RuntimeError(f"Hopper run failed ({mode}/{config_id}, rc={proc.returncode})")
+
     brand = f"UlyxSpigot {VERSION}"
     paper_hits = [ln for ln in lines if "Paper" in ln or "papermc.io/downloads" in ln]
     if (
@@ -231,10 +235,6 @@ def run_server(
     ):
         print("\n".join(paper_hits or lines[-60:]), flush=True)
         raise RuntimeError(f"Branding verification failed in {mode}/{config_id}")
-
-    if proc.returncode != 0 or "FAIL " in proc.stdout or " ERROR]" in proc.stdout or not result_json.is_file():
-        print("\n".join(lines[-100:]), flush=True)
-        raise RuntimeError(f"Hopper run failed ({mode}/{config_id}, rc={proc.returncode})")
 
     payload = json.loads(result_json.read_text(encoding="utf-8"))
     payload["wall_time_sec"] = elapsed
