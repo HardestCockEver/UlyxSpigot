@@ -54,23 +54,25 @@ import org.ulyxspigot.ulyxspigot.UlyxConfig;
  * and {@link ImmutableOcclusionVolume}).
  */
 public final class LineOfSightHiderRegression {
-    private static final List<Block> DEFAULT_HIDDEN_BLOCKS = List.of(
-        Blocks.DIAMOND_ORE,
-        Blocks.DEEPSLATE_DIAMOND_ORE,
-        Blocks.GOLD_ORE,
-        Blocks.DEEPSLATE_GOLD_ORE,
-        Blocks.IRON_ORE,
-        Blocks.DEEPSLATE_IRON_ORE,
-        Blocks.EMERALD_ORE,
-        Blocks.DEEPSLATE_EMERALD_ORE,
-        Blocks.REDSTONE_ORE,
-        Blocks.DEEPSLATE_REDSTONE_ORE,
-        Blocks.NETHER_GOLD_ORE,
-        Blocks.NETHER_QUARTZ_ORE,
-        Blocks.ANCIENT_DEBRIS,
-        Blocks.CHEST,
-        Blocks.ENDER_CHEST
-    );
+    private static List<Block> defaultHiddenBlocks() {
+        return List.of(
+            Blocks.DIAMOND_ORE,
+            Blocks.DEEPSLATE_DIAMOND_ORE,
+            Blocks.GOLD_ORE,
+            Blocks.DEEPSLATE_GOLD_ORE,
+            Blocks.IRON_ORE,
+            Blocks.DEEPSLATE_IRON_ORE,
+            Blocks.EMERALD_ORE,
+            Blocks.DEEPSLATE_EMERALD_ORE,
+            Blocks.REDSTONE_ORE,
+            Blocks.DEEPSLATE_REDSTONE_ORE,
+            Blocks.NETHER_GOLD_ORE,
+            Blocks.NETHER_QUARTZ_ORE,
+            Blocks.ANCIENT_DEBRIS,
+            Blocks.CHEST,
+            Blocks.ENDER_CHEST
+        );
+    }
 
     public static void main(String[] args) throws Exception {
         SharedConstants.tryDetectVersion();
@@ -289,7 +291,7 @@ public final class LineOfSightHiderRegression {
             Blocks.OAK_FENCE.defaultBlockState(),
             Blocks.TORCH.defaultBlockState()
         );
-        LineOfSightHider.HiddenBlocksTable hiddenTable = LineOfSightHider.hiddenBlocksTableFor(DEFAULT_HIDDEN_BLOCKS);
+        LineOfSightHider.HiddenBlocksTable hiddenTable = LineOfSightHider.hiddenBlocksTableFor(defaultHiddenBlocks());
         for (BlockState barrier : nonBlockingBarriers) {
             gapWorld.fillBox(4, 10, -1, 4, 11, 1, barrier);
             boolean[] exceeded = new boolean[1];
@@ -372,7 +374,7 @@ public final class LineOfSightHiderRegression {
         world.fillBox(35, 10, 0, 36, 11, 1, Blocks.CAVE_AIR.defaultBlockState());
         world.setBlock(37, 10, 0, Blocks.DIAMOND_ORE.defaultBlockState());
 
-        LineOfSightHider.HiddenBlocksTable hiddenTable = LineOfSightHider.hiddenBlocksTableFor(DEFAULT_HIDDEN_BLOCKS);
+        LineOfSightHider.HiddenBlocksTable hiddenTable = LineOfSightHider.hiddenBlocksTableFor(defaultHiddenBlocks());
         boolean[] exceeded = new boolean[1];
         double eyeX = 0.5;
         double eyeY = 1.62;
@@ -694,7 +696,7 @@ public final class LineOfSightHiderRegression {
             }
         }
 
-        LineOfSightHider.HiddenBlocksTable hiddenTable = LineOfSightHider.hiddenBlocksTableFor(DEFAULT_HIDDEN_BLOCKS);
+        LineOfSightHider.HiddenBlocksTable hiddenTable = LineOfSightHider.hiddenBlocksTableFor(defaultHiddenBlocks());
         double[][] botEyes = new double[30][3];
         for (int b = 0; b < 30; b++) {
             int chamber = b % 18;
@@ -937,7 +939,7 @@ public final class LineOfSightHiderRegression {
         final TestSectionWorld world = new TestSectionWorld(-3, 3, -3, 3, -64, 127);
         final LineOfSightHider.PlayerSession session = new LineOfSightHider.PlayerSession();
         final List<ClientboundBlockUpdatePacket> packets = new ArrayList<>();
-        final LineOfSightHider.HiddenBlocksTable hiddenTable = LineOfSightHider.hiddenBlocksTableFor(DEFAULT_HIDDEN_BLOCKS);
+        final LineOfSightHider.HiddenBlocksTable hiddenTable = LineOfSightHider.hiddenBlocksTableFor(defaultHiddenBlocks());
         final LineOfSightHider.WorldView view;
         final World.Environment environment;
         final int maxBlockHeight;
