@@ -2076,7 +2076,7 @@ public final class ChunkSnapshotBench {
                     Bukkit.getGlobalRegionScheduler().runDelayed(this, task -> {
                         try {
                             Files.writeString(this.benchDir.resolve("bench-ready.txt"),
-                                "READY port=" + Bukkit.getPort() + "\n", StandardCharsets.UTF_8);
+                                "READY port=" + Bukkit.getPort() + System.lineSeparator(), StandardCharsets.UTF_8);
                             this.state = State.WAITING_FOR_BOTS;
                             getLogger().info("[ChunkBenchProbe] Arena pre-generation complete; waiting for " + this.targetBots + " TCP bots.");
                         } catch (Exception e) {
@@ -2422,7 +2422,7 @@ public final class ChunkSnapshotBench {
                 out.add("antixray_per_player_abba", antiXrayResults);
 
                 Files.writeString(this.benchDir.resolve("live-server-results.json"),
-                    this.gson.toJson(out) + "\n", StandardCharsets.UTF_8);
+                    this.gson.toJson(out) + System.lineSeparator(), StandardCharsets.UTF_8);
                 this.state = State.DONE;
                 getLogger().info("[ChunkBenchProbe] All live server benchmarks PASS. Shutting down disposable server.");
                 Bukkit.shutdown();
