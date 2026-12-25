@@ -1,0 +1,557 @@
+# This is the main configuration file for UlyxSpigot.
+# These options are experimental and should be tested before production use.
+
+config-version: 2
+
+# Brand name shown in server list ping and F3 brand info.
+server-brand-name-display: UlyxSpigot
+
+# Uses /spark tps output when running /tps command.
+use-spark-tps-at-tps-command: false
+
+metrics:
+  # Anonymous bStats metrics (service 36282), sent from a background daemon
+  # thread every 30 minutes. Set to false to opt out. The global
+  # plugins/bStats/config.yml enabled flag is also respected.
+  enabled: true
+asynchronous:
+  packet-sending:
+    # Consolidate eligible Netty flushes without reordering writes.
+    enabled: false
+  chunks-sending:
+    # Experimental deferred encoding for eligible chunk sections.
+    enabled: false
+  tracker:
+    # Experimental: precompute range checks. Visibility, pairing and events stay on the tick thread.
+    enabled: false
+  mob-spawning:
+    # Count categories and biome charges from snapshots; spawn events remain on the tick thread.
+    enabled: false
+  data-saving:
+    # Compress and write independent player snapshots in UUID order.
+    enabled: true
+
+network:
+  # Enables TCP Fast Open on the server listener socket.
+  # Recommended value: false
+  tcp-fast-open: false
+
+behavior:
+  # Diagnostic pauses only. Queued work may accumulate. Keep false for survival farms.
+  disableBlockTicking: false
+  disableFluidTicking: false
+  disableBlockEvents: false
+  # Suppress water/rain sensitivity damage for mobs only.
+  disableMobWaterSensitivity: false
+  # Player and owned-wolf kill credit duration in ticks.
+  ticksBeforeKillerReset: 100
+  # Skip initial goal registration for listed mobs (e.g. [minecraft:zombie]).
+  disable-goals:
+    entities: []
+  # Skip the base Mob random armour roll. Species-specific equipment still applies.
+  disable-default-equipment-population:
+    entities: []
+  # Allows the Bukkit API to teleport entities with passengers.
+  allowTeleportationWithPassengers: false
+  # Prevents worlds from setting the player initial spawn point.
+  disableInitialWorldSpawn: false
+  # Disables world data saving.
+  disableWorldDataSaving: false
+  # Disables Minecraft Chat Signing to prevent player reporting.
+  disableChatReporting: false
+  # Disables entity portal tick handling (Affects players).
+  disablePortalHandling: false
+  # Disables 1.21.6 projectile margin expansion logic.
+  disableProjectileMarginExpansion: false
+  # Disables Spigot Activation Range System.
+  disableActivationRange: false
+  # Disables entity AI. Acts like Spigot's nerfSpawnerMobs but for all mobs.
+  disableEntityAI: false
+  # Disables turtle helmet ticking (Effects won't work).
+  disableTurtleHelmetTicking: false
+  # Makes items on death no longer spread far away from the death location.
+  oldDeathItemDropBehavior: false
+  # Reverts food regeneration to 1.8 version.
+  revertFoodRegeneration: false
+  # Makes the speed of cooking configurable.
+  cookSpeedMultiplier: 1.0
+  # Makes entities only pushable by players.
+  onlyPlayersPushEntities: false
+  # Disables entity suffocation check.
+  disableEntitySuffocationCheck: false
+  # Disables entity world border damage check.
+  disableEntityWorldBorderDamageCheck: false
+  # Disables lava from catching others blocks on fire.
+  disableLavaCatchesBlocksOnFire: false
+  # Disables leaf decay.
+  disableLeafDecay: false
+  # Disables ender dragon fight ticking.
+  disableDragonFightTicking: false
+  # Prevents warden player tracking.
+  disableWardenSpawnTracking: false
+  # Disables player sleep announcing.
+  disableSleepAnnounceStatus: false
+  # Disables entity brain.
+  disableEntityBrain: false
+  # Disables player statistic updates.
+  disablePlayerStats: false
+  # Disables entity collisions.
+  disableEntityCollisions: false
+  # Disables world weather cycle.
+  disableWeatherCycle: false
+  # Disables world sky brightness updates.
+  disableSkyBrightnessUpdates: false
+  # Disables dolphin treasure search goals.
+  disableDolphinTreasureGoal: false
+  pistons:
+    # Allows vanilla TNT duplication without enabling Paper's broad piston-duplication setting.
+    # Only piston moves containing TNT use vanilla duplication behavior; normal pistons keep Paper's anti-desync fixes.
+    allowTntDuplication: false
+  structures:
+    # Disables trial chambers structure generation.
+    disableTrialChambersGeneration: false
+    # Disables ancient debris structure generation.
+    disableAncientDebrisGeneration: false
+    # Allows controlling the minimum y level for mineshaft structures.
+    mineshaftMinYLevel: -65
+    # Allows controlling the minimum y level for stronghold structures.
+    strongholdMinYLevel: -65
+    # Allows controlling the maximum y level for stronghold structures.
+    strongholdMaxYLevel: 321
+
+load-chunks:
+  # Specify which entities should load chunks when moving.
+  entities:
+  - EXAMPLE
+
+water-sensitive:
+  # Specify which entities should take damage from water.
+  entities:
+  - EXAMPLE
+
+# Specify the entity tracking update interval of entities. Supported format: `EntityType:Number`.
+entity-update-interval:
+- PLAYER:2
+
+# Disables grass light checks.
+disableGrassLightChecks: true
+# Disables snow light checks.
+disableSnowLightChecks: true
+# Disables spawner light checks.
+disableSpawnerLightChecks: false
+
+spawner:
+  # Configure the spawner minimum spawn delay.
+  minSpawnDelay: 200
+  # Configure the spawner maximum spawn delay.
+  maxSpawnDelay: 800
+  # Configure the amount of spawner spawn count.
+  spawnCount: 4
+  # Configure the maximum amount of nearby entities before cancelling spawners ticking.
+  maxNearbyEntities: 6
+  # Configure the required player range for spawners to work.
+  requiredPlayerRange: 16
+  # Configure the maximum position range for spawned entities.
+  spawnRange: 4
+  # Disables spawner max nearby entities check.
+  disableMaxNearbyEntitiesCheck: false
+  # Disables spawner checking for nearby players.
+  disableNearbyPlayersCheck: false
+  # Disables spawner obstruction checks.
+  disableObstructionCheck: false
+  # Disables spawner water obstruction checks.
+  disableWaterPreventSpawnCheck: false
+
+alternative-farms:
+  raids:
+    # Reverts raid behaviors to 1.20.
+    old-behavior: false
+    # Decides whether raiders should drop ominous bottles. Only works when old raid behavior is false.
+    drop-ominous-bottles: false
+
+combat:
+  mace:
+    # Limits mace fall distance calculations to mitigate infinite damage.
+    limit-fall-distance: -1.0
+    # Skips mace fall distance calculation to disable damage scaling.
+    ignore-fall-distance: false
+
+  # Uses an alternative hit registration system to make pvp more smooth.
+  alternative-hit-registration: false
+  # Enabling this option makes players always take rising knockback.
+  disableKnockbackScaling: false
+  # Uses the old blast protection logic.
+  legacyBlastProtection: false
+  # Disables shield effectiveness.
+  disableShieldEffectiveness: false
+  # Reverts enchanted golden apple effects to 1.8 version.
+  oldEnchantedGappleEffects: false
+  # Imitates 1.8 sword blocking using shields.
+  imitateSwordBlocking: false
+  # Reverts armor protection to 1.8 version.
+  revertArmorProtection: false
+  # Disables Netherite Armor Knockback Resistance.
+  disableNetheriteKnockbackResistance: false
+  # Reverts sharpness buff to 1.8 version.
+  oldSharpnessDamageBuff: false
+  # Disables criticals if player is sprinting.
+  preventCriticalsIfSprinting: true
+  # Disables 1.9+ hit delay.
+  disableHitDelay: false
+  # Enables 1.8 Bow Boosting.
+  enableBowBoosting: true
+  # This will cause projectiles to have old collision from 1.8.
+  oldCollisionsProjectile: false
+  # Disables the sweeping edge effect of swords.
+  disableSweepingEdge: false
+  # This will make fishing hooks knockback entities when struck.
+  fishingHooksDoKnockback: false
+  # This will make fishing hooks pull entities toward the player when reeling.
+  fishingHooksPullEntities: true
+  # This will make tools (axes, swords, pickaxes...) damage to be what it was in 1.8.
+  oldToolAttackDamage: false
+  # Configures the amount of damage modifier per critical hit.
+  criticalModifier: 1.5
+
+  knockback:
+    # This will make knockback to be what it was in 1.8.
+    oldKnockback: false
+    # Modifier for vertical knockback.
+    vertical: 0.4
+    # Modifier for horizontal knockback.
+    horizontal: 0.4
+    # Modifier for knockback friction.
+    friction: 2.0
+    # Vertical limit of applied knockback.
+    verticalLimit: 0.4000000059604645
+
+experimental:
+  # Optimizes player movement by reducing chunk source updates.
+  # Recommended value: false (can leave player-driven ticking maps stale).
+  reducePlayerChunkSourceUpdates: false
+  # Reduces chunk mid tick tasks execution.
+  # Recommended value: false
+  reduceChunkMidTickTaskExecution: false
+  # Disables the Paper chunk load version check (This allows, for example, to load chunks from 1.20.2 to 1.20.1).
+  # Requires restart while enabled; /ulyx reload is blocked until this is false.
+  disableChunkNewerVersionLoadCheck: false
+  # Rewrites the block palette to be more compact which may reduce cache misses.
+  compactPalettes: false
+  # Allows changing the transport type used by Netty.
+  # Options: IO_URING, KQUEUE, EPOLL, NIO
+  # Recommended value: EPOLL
+  netty-transport-type: EPOLL
+  # Pre-starts enabled command-logging, tab-completion and authenticator virtual workers.
+  prestartVirtualThreads: false
+
+developer:
+  # Allows the recalculation of out of bounds region files to allow instantaneous region pasting.
+  recalculateChunksOutOfBounds: false
+  # Skips validation for vanilla enchantment levels.
+  allowInvalidEnchantLevels: false
+  # Disables Spigot AsyncCatcher to allow operations like world loading to happen async.
+  disableAsyncCatcher: false
+  # Skips world session.lock file validation
+  # Requires restart while enabled; /ulyx reload is blocked until this is false.
+  disableSessionLockFile: false
+  # Enables thread inspection commands /threadslist and /thread.
+  enable-threads-command: false
+  debug:
+    # Logs piston triggers, cancellations, movement resolution and moving-piston completion.
+    pistons: false
+    # Logs item movement/ticking and each player pickup decision.
+    item-entities: false
+    # Logs block-entity tick decisions, including moving pistons and stale chunk ticking maps.
+    chunk-ticking: false
+    # Minimum delay between repeated messages for the same object and stage. 0 disables throttling.
+    rate-limit-ms: 1000
+
+misc:
+  log-cleaner:
+    # Clean old logs inside server logs folder.
+    enabled: true
+    # Delete logs older than X days on server startup.
+    older-than: 30
+    # Retains only X number of log files on server startup.
+    # Recommended value: -1 (disabled)
+    max-count: -1
+  # Disables vanilla join messages broadcast to all players.
+  disableJoinMessage: false
+  # Disables vanilla quit messages broadcast to all players.
+  disableQuitMessage: false
+
+
+
+fixes:
+  # Prevents tracking unacknowledged chat messages to avoid player kicks.
+  disableUnacknowledgedChatKick: true
+  # Prevents plugins from parsing placeholders in unintended ways.
+  fixPluginPlaceholderExploits: false
+  # Allows tripwire hook duplication to work again.
+  allowTripwireDisarmingExploit: false
+  # Disables console warnings for invalid items.
+  disableInvalidItemWarn: false
+  # Enables running secure seed logic.
+  useSecureSeedLogic: false
+  # Uses an alternative approach to gather profile data reducing possibility of rate limitation to Mojang.
+  alternativeProfileLookup: false
+  # Disables saving snowball entities. This patches certain lag machines.
+  # Recommended value: true
+  disableSavingSnowballs: true
+  # Disables saving firework entities. This patches certain lag machines.
+  # Recommended value: true
+  disableSavingFireworks: true
+  # Locks the current operator list - prevents new ones from being added.
+  lockOpSystem: false
+
+
+limiters:
+  item:
+    # Limits the amount of item merging attempts per tick.
+    # Recommended value: 100-200
+    max-merge-attempts-per-tick: -1
+  redstone:
+    # Enables Redstone Limiter.
+    enabled: false
+    # Max redstone updates per tick.
+    maxRedstonePerTick: 2000
+    # Max piston updates per tick.
+    maxPistonPerTick: 2000
+    # Max hopper updates per tick.
+    maxHopperPerTick: 2000
+    # Max dispenser updates per tick.
+    maxDispenserPerTick: 2000
+    # Max dropper updates per tick.
+    maxDropperPerTick: 2000
+    # Max observer updates per tick.
+    maxObserverPerTick: 2000
+    # Max blocks piston can push
+    maxPistonPush: 12
+    block-threshold:
+      OBSERVER: 2000
+  remove-excess:
+    # Removes excess minecarts vehicles on collision.
+    removeExcessMinecarts: true
+    # Removes excess boats vehicles on collision.
+    removeExcessBoats: true
+    # Configures the limit of minecart per collision before removing them.
+    excessMinecartsLimit: 5
+    # Configures the limit of boat per collision before removing them.
+    excessBoatsLimit: 5
+  # Specify which entities should not be ticked.
+  non-tickable-entities:
+  - EXAMPLE
+
+particles:
+  # Disables entity sprinting particles.
+  disableSprintParticles: false
+  # Disables entity fall particles.
+  disableFallParticles: false
+  # Disables entity death particles.
+  disableDeathParticles: false
+  # Disables player block break particles.
+  disableBlockBreakParticles: false
+  # Disables effect particles.
+  disableEffectParticles: false
+  # Disables entity water splash particles.
+  disableWaterSplashParticles: false
+  # Disables bubble columns particles.
+  disableBubbleColumnParticles: false
+  # Disables mob spawner particles.
+  disableSpawnerParticles: false
+  # Disables new combat particles.
+  disableNewCombatParticles: false
+
+sounds:
+  # Disables shoulder entity ambient sound.
+  disableShoulderEntityAmbientSound: false
+  # Disables piglin angry sound.
+  disablePiglinAngerSound: false
+  # Disables entity footstep particle.
+  disableFootStepSounds: false
+  # Disables new combat sounds.
+  disableNewCombatSounds: false
+  # Disables shield sounds.
+  disableShieldSounds: false
+  # Disables piston sounds.
+  disablePistonSounds: false
+
+
+performance:
+  # Slow distant idle animal updates; use the closest tracking player.
+  adaptive-entity-tracking: false
+  # Reduce goal searches for distant idle animals at >= 45 average MSPT.
+  adaptive-mob-ai: false
+  # Suppress consecutive identical base metadata packets within one tick.
+  redundant-metadata-suppression: false
+  chunk-send-budget:
+    enabled: false
+    # Soft per-player time limit, including post-processing.
+    microseconds: 1000
+  # Fast path for unchanged empty inventory slots. Mutable stacks still use Paper checks.
+  dirty-inventory-tracking: false
+  player-autosave-budget:
+    # Limit periodic player saves only. Disconnects, save-all and shutdown bypass this limit.
+    enabled: false
+    # Soft main-thread time target per tick, clamped to 100..20000. Always allow one due save.
+    microseconds: 1500
+  # Skip impossible merge pairs before expensive line-of-sight checks.
+  item-merge-prefilter: true
+  # Skip neighbour scans once the world's configured merge attempt budget is spent.
+  skip-exhausted-merge-scans: true
+  # Avoid reflection and unrelated packet checks; never load chunks to inspect particles.
+  fast-packet-filters: true
+  particle-broadcast:
+    # Discard distant recipients before Bukkit visibility checks and allocate the packet lazily.
+    early-cull: true
+    # Opt in to reduced range for decorative smoke, ash and falling leaves only.
+    limit-ambient: false
+    # Blocks (4..32). Forced and always-visible particles keep the Paper range.
+    ambient-radius: 24
+  # Record per-world timing on the tick thread.
+  collect-world-mspt: false
+  # Deduplicate repeated colors per map image. High-entropy images fall back automatically.
+  map-palette-deduplication: false
+  packet-reducer:
+    # Enables the packet reducer logic.
+    enabled: true
+    # Reduces hand swinging updates to reduce overall packet sending count.
+    reduceHandSwingUpdates: true
+  # Caches world configurations to reduce I/O operations.
+  cacheWorldConfigurations: false
+  # Disables debug checks controlled by the server's debug mode. Log levels are configured separately.
+  disableServerDebug: false
+  biome-seed:
+    # Optimises biome seed obfuscation by using a faster algorithm.
+    # Recommended value: true
+    enabled: false
+    # Defines the obfuscation key used for biome generation.
+    obfuscation-key: -5021727204291115347
+  dynamic-brain:
+    # Throttles entity brain logic based on distance to nearest player.
+    enabled: false
+    # Minimum distance before throttling starts.
+    minimum-distance: 12
+    # Max activation priority ticks for furthest entities.
+    maximum-activation-priority: 20
+    # Right shift (0..31) applied to the squared distance when computing the brain interval.
+    activation-distance-modifier: 9
+    # Entities excluded from dynamic brain logic.
+    disabled-entities: []
+  # Disables advancement criterion checks, including some recipe unlocks.
+  disableCriterionTrigger: false
+  # Optimises block entities operations by using live state instead of snapshots.
+  # Recommended value: false (may break plugins that expect snapshots).
+  optimiseBlockEntities: false
+  # Optimises the chunk writing I/O operation.
+  optimiseChunkWriting: true
+  virtual-threads:
+    # Enables the virtual-thread options below. Restart after changing scheduler options.
+    enabled: true
+    # Uses virtual threads for the Bukkit scheduler.
+    bukkit-scheduler: false
+    # Uses virtual threads for the Chat scheduler.
+    chat-scheduler: false
+    # Uses virtual threads for the Authenticator scheduler.
+    authenticator-scheduler: true
+    # Uses virtual threads for logging commands.
+    command-logging: false
+    # Uses virtual threads for tab completing.
+    tab-completing: true
+    # Uses virtual workers in Paper's outbound client command-tree builder.
+    command-sending: true
+    # Uses virtual workers for the configured text-filter service, preserving its worker limit.
+    chat-text-filtering: true
+  # Disables non-critical block entity ticking such as hoppers, campfires and furnaces.
+  # Moving pistons always tick to prevent stuck animations and ghost blocks.
+  disableBlockEntityTicking: false
+  # Disables moist checks for farmlands. This setting will cause farmland to never dry out
+  alwaysMoistFarmland: false
+  # Disables moist checks for sugarcane. This setting will cause sugarcane to never dry out
+  alwaysMoistSugarcane: false
+  # Check if cactus can survive before growing
+  checkIfCactusCanSurviveBeforeGrowth: false
+  hoppers:
+    idle-backoff:
+      # Requires hoppers.enabled. Can increase the time before an idle hopper polls again.
+      enabled: false
+      max-ticks: 8
+    # Optimises hoppers by using faster logic.
+    enabled: true
+    # Throttles the hopper for the specified amount of ticks if target container is full
+    # Recommended value: 8
+    throttleFullTargetContainer: -1
+  # Prevents tile snapshots from being created when using InventoryHolder API (Might cause issues due to breaking original API behavior).
+  disableTileSnapshotCreation: false
+  # Prevents block snapshots from being created when using BlockState API. Might cause plugin issues (Might cause issues due to breaking original API behavior).
+  disableBlockSnapshotCreation: false
+  # Only runs unpack loot table for players.
+  # Recommended value: true
+  onlyPlayersUnpackLootTable: true
+  # Optimises player movement by skipping redundant chunk-area updates.
+  # Recommended value: false while using farms or packet-based plugins.
+  optimisePlayerMovement: false
+  # Optimises player pickup (adds pickup delay).
+  # Recommended value: false
+  optimisePlayerPickup: false
+  # Optimises rails logic to improve minecart performance.
+  # Recommended value: true
+  optimiseRails: false
+  # Disables Bukkit Vanish API.
+  disableBukkitVanishAPI: false
+  ticking:
+    # Enables an efficient tick limiter that acts when the server performance is compromised.
+    # Recommended value: true
+    enableEfficientTickLimiter: false
+    entity:
+      # Configure the amount of ticks should pass before executing entity collisions.
+      # 1 preserves Paper timing. Increase only after testing mob farms.
+      ticksBetweenCollisions: 1
+      # Configure the amount of ticks should pass before updating entity line of sight.
+      # Recommended value: 10
+      ticksBetweenLineOfSightUpdate: 10
+      # Configure the amount of ticks should pass before checking for entities in water.
+      # Recommended value: 4-5
+      ticksBetweenWaterChecks: 5
+      # Configure the amount of ticks should pass before checking for entity equipment changes.
+      # 1 checks every tick. Higher values may delay mob equipment updates.
+      ticksBetweenEquipmentUpdate: 1
+      # Configure the amount of ticks should pass before updating fluids on entity eyes.
+      # Recommended value: 2
+      ticksBetweenFluidOnEyes: 2
+      # Configure the amount of ticks should pass before checking for entities suffocation.
+      # Recommended value: 1
+      ticksBetweenSuffocation: 1
+      # Configure the amount of ticks should pass before activating entities.
+      # Recommended value: 3
+      ticksBetweenActivationRangeDelay: 3
+    world:
+      # Configure the amount of ticks should pass before ticking fluids.
+      # Recommended value: 1
+      ticksBetweenFluidTicking: 1
+      # Configure the amount of ticks should pass before ticking blocks.
+      # Recommended value: 1
+      ticksBetweenBlockTicking: 1
+      # configure the amount of ticks should pass before running block events.
+      # Recommended value: 1
+      ticksBetweenBlockEvents: 1
+      # Configure the amount of ticks should pass before ticking raids.
+      # Recommended value: 1
+      ticksBetweenRaidTicking: 1
+      # Configure the amount of ticks should pass before searching moving items to merge (2 = vanilla).
+      # Recommended value: 2
+      ticksBetweenMovingItemMergeSearch: 2
+      # Configure the amount of ticks should pass before searching static items to merge (40 = vanilla).
+      # Recommended value: 40
+      ticksBetweenStaticItemMergeSearch: 40
+      # Spread merge scans by entity ID instead of scanning a batch on the same tick.
+      staggerItemMergeSearch: false
+      # Configure the amount of ticks should pass before handling item movement stuck.
+      # Recommended value: 2
+      ticksBetweenItemStuck: 1
+      # Configure the amount of ticks should pass before updating chunk precipitation.
+      # Recommended value: 2-5
+      ticksBetweenPrecipitationUpdates: 5
+      # Configure the amount of ticks should pass before updating chunks.
+      # Recommended value: 1
+      ticksBetweenChunkUpdate: 1

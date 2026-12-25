@@ -44,6 +44,7 @@ public final class UlyxConfig {
    public static boolean disableAncientDebris() { return skipAncientDebris; }
    private static String serverBrandNameDisplay = "UlyxSpigot";
    private static boolean useSparkTpsAtTpsCommand = false;
+   private static boolean metricsEnabled = true;
    public static volatile boolean disableBlockTicking, disableFluidTicking, disableBlockEvents, disableMobWaterSensitivity;
    public static volatile int ticksBeforeKillerReset = 100;
    private static volatile Set<String> disabledGoals = Set.of(), disabledEquipment = Set.of();
@@ -459,6 +460,7 @@ public final class UlyxConfig {
       skipAncientDebris = getBoolean("behavior.structures.disableAncientDebrisGeneration", false);
       serverBrandNameDisplay = getString("server-brand-name-display", serverBrandNameDisplay);
       useSparkTpsAtTpsCommand = getBoolean("use-spark-tps-at-tps-command", useSparkTpsAtTpsCommand);
+      metricsEnabled = getBoolean("metrics.enabled", metricsEnabled);
       asyncDataSavingEnabled = getBoolean("asynchronous.data-saving.enabled", asyncDataSavingEnabled);
       asyncMobSpawningEnabled = getBoolean("asynchronous.mob-spawning.enabled", false);
       asyncTrackerEnabled = getBoolean("asynchronous.tracker.enabled", false);
@@ -754,6 +756,11 @@ public final class UlyxConfig {
    public static boolean isUseSparkTpsAtTpsCommand() {
       ensureLoaded();
       return useSparkTpsAtTpsCommand;
+   }
+
+   public static boolean isMetricsEnabled() {
+      ensureLoaded();
+      return metricsEnabled;
    }
 
    public static boolean isAsyncTrackerEnabled() {

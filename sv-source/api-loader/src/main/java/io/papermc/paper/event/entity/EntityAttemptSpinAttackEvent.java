@@ -1,0 +1,48 @@
+package io.papermc.paper.event.entity;
+
+import org.bukkit.entity.LivingEntity;
+import org.bukkit.event.Cancellable;
+import org.bukkit.event.HandlerList;
+import org.bukkit.event.entity.EntityEvent;
+import org.jetbrains.annotations.ApiStatus.Internal;
+import org.jspecify.annotations.NullMarked;
+
+@NullMarked
+public class EntityAttemptSpinAttackEvent extends EntityEvent implements Cancellable {
+    private static final HandlerList HANDLER_LIST = new HandlerList();
+    private final LivingEntity target;
+    private boolean cancelled;
+
+    @Internal
+    public EntityAttemptSpinAttackEvent(LivingEntity entity, LivingEntity target) {
+        super(entity);
+        this.target = target;
+    }
+
+    public LivingEntity getEntity() {
+        return (LivingEntity)this.entity;
+    }
+
+    public LivingEntity getTarget() {
+        return this.target;
+    }
+
+    @Override
+    public void setCancelled(boolean cancel) {
+        this.cancelled = cancel;
+    }
+
+    @Override
+    public boolean isCancelled() {
+        return this.cancelled;
+    }
+
+    @Override
+    public HandlerList getHandlers() {
+        return HANDLER_LIST;
+    }
+
+    public static HandlerList getHandlerList() {
+        return HANDLER_LIST;
+    }
+}

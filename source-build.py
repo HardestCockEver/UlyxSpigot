@@ -48,7 +48,7 @@ sys.path.insert(0, str(Path("tools-sv").resolve()))
 from materialize import prepare
 prepare()
 libs = [str(p) for p in Path('smoke/libraries').rglob('*.jar') if 'paper-api-' not in p.name]
-libs += ['tools-sv/'+n+'.jar' for n in ('checker','annotations','jsr305')]
+libs += ['tools-sv/'+n+'.jar' for n in ('checker','annotations','jsr305','bstats-base')]
 main = Path('paper-server/src/main')
 api = Path('paper-api/src/main/java')
 files = [Path(s) for s in Path('tools-sv/sources.txt').read_text().splitlines()]
@@ -66,7 +66,20 @@ with tempfile.TemporaryDirectory() as tmp:
     cp='work/new-api.jar:'+':'.join(libs)
     run(*javac,'-cp','work/latest.jar:'+cp,'-d',root/'server',*files)
     run('java','-Xmx128m','-cp',str(root)+':'+cp,'BrandOutput','work/latest.jar',root/'server',version)
-    overlay('work/latest.jar','work/source.jar',root/'server',root/'resources')
+    bstats_root = root/'bstats'
+    with zipfile.ZipFile('tools-sv/bstats-base.jar') as bstats:
+        for name in bstats.namelist():
+            if not name.endswith('.class') or name.startswith('META-INF/'):
+                continue
+            target = bstats_root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(bstats.read(name))
+    license_file = Path('licenses/BSTATS-LICENSE.txt')
+    if license_file.is_file():
+        license_target = bstats_root / 'META-INF/licenses/bStats-LICENSE.txt'
+        license_target.parent.mkdir(parents=True, exist_ok=True)
+        license_target.write_bytes(license_file.read_bytes())
+    overlay('work/latest.jar','work/source.jar',root/'server',root/'resources',bstats_root)
     for name in ('ulyxspigot','pufferfish'):
         with zipfile.ZipFile('work/source.jar','a') as jar:
             jar.write(main/f'resources/configurations/{name}.yml',f'configurations/{name}.yml')

@@ -18,6 +18,14 @@ See [the UniverseSpigot comparison and port status](UNIVERSE.md) and [world tick
 
 Run the built JAR in a dedicated directory with `java --add-modules jdk.incubator.vector -jar UlyxSpigot-0.1.0.jar --nogui`. Follow the Minecraft EULA instructions on first launch. See [defaults](paper-server/src/main/resources/configurations/ulyxspigot.yml). Back up existing configurations and worlds when migrating. Legacy settings are reported in the server log; the template is version 2.
 
+### Metrics (bStats)
+
+UlyxSpigot registers anonymous [bStats](https://bstats.org) metrics as service `36282` so usage can be counted in aggregate. Data is sent every 30 minutes from a background daemon thread — never from the tick thread — and contains only platform fields (player count, online mode, versions, Java/OS, core count) plus the fixed fork version. Opt out with `metrics.enabled: false` in `ulyxspigot/ulyxspigot.yml`; the global `enabled: false` in `plugins/bStats/config.yml` is also respected. Setting `-Dulyxspigot.metrics.test=true` disables metrics entirely (used by the test suite so tests never touch the network). The embedded bStats library is the official `bstats-base` 3.2.1 under the MIT license in [`licenses/BSTATS-LICENSE.txt`](licenses/BSTATS-LICENSE.txt).
+
+### GitHub Actions, releases and KingHost
+
+Pushes and pull requests build and test on GitHub-hosted Ubuntu runners (`.github/workflows/ci.yml`) and upload the JAR, its SHA-256 and build info as an artifact. Pushes to `main` (or a manual dispatch from `main`) additionally publish a GitHub Release tagged `ulyxspigot-0.1.0-<shortcommit>` with the fixed asset name `UlyxSpigot-0.1.0.jar`; an existing release with that tag is never overwritten. The manual KingHost workflow (`.github/workflows/kinghost-test.yml`, secrets `KINGHOST_API_TOKEN` and `KINGHOST_SERVER_ID`) defaults to a read-only `dry_run`. A `deploy_test` run replaces `server.jar` (the new JAR stays in place; there is no backup/restore), starts the server once in an isolated temporary world, checks the `Done` log line, stops the server, deletes only that test world, restores the original `level-name` and leaves the panel server offline. Original plugins, configs and world are not moved.
+
 * `performance.map-palette-deduplication`: optional bounded per-image dictionary for plugin map images. Transparent pixels use index zero. A noisy image or large palette falls back to the normal matcher. Off by default. Paper cache integrations take precedence.
 * `performance.ticking.world.staggerItemMergeSearch`: spread merge scans by entity ID. The moving and stationary intervals default to 2 and 40 ticks.
 * `performance.hoppers.throttleFullTargetContainer`: positive cooldown in ticks, disabled at -1. Test with redstone farms before enabling.
@@ -50,4 +58,4 @@ Run `python3 tools-sv/integration/test_transfers.py /path/to/eula.txt` with PyYA
 
 ## Upstream
 
-Based on [Paper](https://github.com/PaperMC/Paper), including Bukkit, CraftBukkit, Spigot and Moonrise. Includes recovered UlyxSpigot and Pufferfish-derived changes. See [licensing](LICENSE.md). Minecraft and the upstream server binaries are not included.
+Based on [Paper](https://github.com/PaperMC/Paper), including Bukkit, CraftBukkit, Spigot and Moonrise. Includes recovered UlyxSpigot and Pufferfish-derived changes. See [licensing](LICENSE.md) and [where each part of this tree came from](PROVENANCE.md). Minecraft and the upstream server binaries are not included.

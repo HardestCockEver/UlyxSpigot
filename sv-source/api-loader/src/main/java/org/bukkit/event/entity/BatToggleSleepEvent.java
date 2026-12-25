@@ -1,0 +1,44 @@
+package org.bukkit.event.entity;
+
+import org.bukkit.entity.Bat;
+import org.bukkit.event.Cancellable;
+import org.bukkit.event.HandlerList;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.ApiStatus.Internal;
+
+public class BatToggleSleepEvent extends EntityEvent implements Cancellable {
+    private static final HandlerList HANDLER_LIST = new HandlerList();
+    private final boolean awake;
+    private boolean cancelled;
+
+    @Internal
+    public BatToggleSleepEvent(@NotNull Bat bat, boolean awake) {
+        super(bat);
+        this.awake = awake;
+    }
+
+    public boolean isAwake() {
+        return this.awake;
+    }
+
+    @Override
+    public void setCancelled(boolean cancel) {
+        this.cancelled = cancel;
+    }
+
+    @Override
+    public boolean isCancelled() {
+        return this.cancelled;
+    }
+
+    @NotNull
+    @Override
+    public HandlerList getHandlers() {
+        return HANDLER_LIST;
+    }
+
+    @NotNull
+    public static HandlerList getHandlerList() {
+        return HANDLER_LIST;
+    }
+}

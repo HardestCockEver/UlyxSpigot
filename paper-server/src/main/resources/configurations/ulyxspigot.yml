@@ -8,6 +8,12 @@ server-brand-name-display: UlyxSpigot
 
 # Uses /spark tps output when running /tps command.
 use-spark-tps-at-tps-command: false
+
+metrics:
+  # Anonymous bStats metrics (service 36282), sent from a background daemon
+  # thread every 30 minutes. Set to false to opt out. The global
+  # plugins/bStats/config.yml enabled flag is also respected.
+  enabled: true
 asynchronous:
   packet-sending:
     # Consolidate eligible Netty flushes without reordering writes.

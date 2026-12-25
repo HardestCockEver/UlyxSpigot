@@ -11,6 +11,7 @@ DEPS = {
     'annotations.jar': ('org/jetbrains/annotations/26.0.2/annotations-26.0.2.jar', '2037be378980d3ba9333e97955f3b2cde392aa124d04ca73ce2eee6657199297'),
     'jsr305.jar': ('com/google/code/findbugs/jsr305/3.0.2/jsr305-3.0.2.jar', '766ad2a0783f2687962c8ad74ceecc38a28b9f72a2d085ee438b7813e928d0c7'),
     'vf112.jar': ('org/vineflower/vineflower/1.11.2/vineflower-1.11.2.jar','e1e2415e7f78b34960402c4beddfc88e033d7842a23ecd132a8ec2eadd54f6bf'),
+    'bstats-base.jar': ('org/bstats/bstats-base/3.2.1/bstats-base-3.2.1.jar','ea9af6291004e1e7b1ae820105c48803f513ffdd0229edfd5f2402ea7e8ff9a0'),
 }
 
 def run(*cmd):

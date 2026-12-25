@@ -51,14 +51,22 @@
 +
                  serverLevelData.setInitialized(true);
                  if (isDebugWorld) {
-@@ -1052,4 +1061,7 @@
+@@ -1052,4 +1061,8 @@
              this.playerList.saveAll();
              this.playerList.removeAll(this.isRestarting);
 +            org.ulyxspigot.ulyxspigot.async.UlyxAsyncDataSaving.shutdown();
 +            org.ulyxspigot.ulyxspigot.async.UlyxAsyncMobSpawning.shutdown();
 +            org.ulyxspigot.ulyxspigot.async.UlyxAsyncTracker.shutdown();
++            org.ulyxspigot.ulyxspigot.metrics.UlyxMetrics.shutdown();
  
              try {
+@@ -1250,5 +1262,6 @@
+             this.server.getScheduler().mainThreadHeartbeat();
+             long actualDoneTimeMs = System.currentTimeMillis() - Main.BOOT_TIME.toEpochMilli();
+             LOGGER.info("Done ({})! For help, type \"help\"", String.format(Locale.ROOT, "%.3fs", actualDoneTimeMs / 1000.0));
++            org.ulyxspigot.ulyxspigot.metrics.UlyxMetrics.start();
+             WatchdogThread.tick();
+             WatchdogThread.hasStarted = true;
 @@ -1274,5 +1284,5 @@
                      l = this.tickRateManager.nanosecondsPerTick();
                      long ticksBehind = Math.max(1L, this.tickSchedule.getPeriodsAhead(l, tickStart));

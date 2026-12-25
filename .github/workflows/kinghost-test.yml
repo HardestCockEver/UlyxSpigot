@@ -1,0 +1,68 @@
+name: KingHost deploy test
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Read-only preflight, or replace server.jar (left in place), test in an isolated world, then delete that world
+        required: true
+        default: dry_run
+        type: choice
+        options:
+          - dry_run
+          - deploy_test
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kinghost-deploy-test
+  cancel-in-progress: false
+
+jobs:
+  kinghost:
+    name: KingHost isolated smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends curl patch
+
+      - name: Build exact JAR to test
+        run: python3 build.py
+
+      - name: Test exact JAR to test
+        run: python3 test.py
+
+      - name: Run KingHost preflight or isolated deploy test
+        env:
+          KINGHOST_API_TOKEN: ${{ secrets.KINGHOST_API_TOKEN }}
+          KINGHOST_SERVER_ID: ${{ secrets.KINGHOST_SERVER_ID }}
+          KINGHOST_ACTION: ${{ inputs.action }}
+        shell: bash
+        run: |
+          if [ -z "$KINGHOST_API_TOKEN" ] || [ -z "$KINGHOST_SERVER_ID" ]; then
+            echo "::error::KINGHOST_API_TOKEN and KINGHOST_SERVER_ID repository secrets are required"
+            exit 1
+          fi
+          args=(--mode "$KINGHOST_ACTION")
+          if [ "$KINGHOST_ACTION" = "deploy_test" ]; then
+            args+=(--confirm replace-jar-delete-world)
+          fi
+          python3 tools-sv/kinghost_deploy_test.py "${args[@]}"
