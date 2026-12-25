@@ -60,9 +60,7 @@
 +            org.ulyxspigot.ulyxspigot.metrics.UlyxMetrics.shutdown();
  
              try {
-@@ -1249,5 +1262,6 @@
-             this.server.getScheduler().mainThreadHeartbeat();
-             long actualDoneTimeMs = System.currentTimeMillis() - Main.BOOT_TIME.toEpochMilli();
+@@ -1251,3 +1264,4 @@
              LOGGER.info("Done ({})! For help, type \"help\"", String.format(Locale.ROOT, "%.3fs", actualDoneTimeMs / 1000.0));
 +            org.ulyxspigot.ulyxspigot.metrics.UlyxMetrics.start();
              WatchdogThread.tick();
