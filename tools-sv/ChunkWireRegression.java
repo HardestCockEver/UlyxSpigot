@@ -605,7 +605,9 @@ public final class ChunkWireRegression {
             assertDecodedBe(received.get(0), new BlockPos(-48, -64, 80), BlockEntityType.CHEST, false);
             CompoundTag chestTag = received.get(0).tag();
             check(!chestTag.contains("PublicBukkitValues"), "sanitizeSentNbt failed to strip PublicBukkitValues");
-            check(chestTag.getIntOr("marker", -1) == 11, "CHEST marker tag mismatch");
+            check(chestTag.getIntOr("gamma", -1) == 11, "CHEST gamma tag mismatch");
+            check(chestTag.getIntOr("tier", -1) == 2 && chestTag.getIntOr("mode", -1) == 3
+                && chestTag.getLongOr("seed", -1L) == 9876543210L, "CHEST auxiliary primitive tags mismatch");
             check(chestTag.getCompoundOrEmpty("nested").getStringOr("owner", "").equals("ulyx"),
                 "CHEST nested CompoundTag mismatch");
             check(Arrays.equals(chestTag.getIntArray("slots").orElseThrow(), new int[]{3, 1, 4, 1, 5}),
@@ -684,6 +686,42 @@ public final class ChunkWireRegression {
             listBuf.release();
         }
 
+        // Also verify compact 4-key CompoundTag copy semantics (fastutil Object2ObjectOpenHashMap shrinks 16 -> 8 buckets on copy()
+        // for 2..6 keys, preserving exact wire byte length and CompoundTag#equals while isolating post-snapshot mutations).
+        CompoundTag compactLive = new CompoundTag();
+        compactLive.putInt("a", 1);
+        compactLive.putInt("b", 2);
+        compactLive.putString("c", "three");
+        compactLive.putIntArray("d", new int[]{4, 5});
+        ClientboundLevelChunkPacketData.BlockEntityInfo eagerCompact = ClientboundLevelChunkPacketData.BlockEntityInfo.create(
+            new FixtureBlockEntity(fixture.level, new BlockPos(-47, -10, 81), BlockEntityType.CHEST,
+                Blocks.CHEST.defaultBlockState(), compactLive, true, () -> true),
+            false
+        );
+        ClientboundLevelChunkPacketData.BlockEntityInfo deferredCompact = ClientboundLevelChunkPacketData.BlockEntityInfo.create(
+            new FixtureBlockEntity(fixture.level, new BlockPos(-47, -10, 81), BlockEntityType.CHEST,
+                Blocks.CHEST.defaultBlockState(), compactLive, true, () -> true),
+            true
+        );
+        RegistryFriendlyByteBuf eagerCompactBuf = new RegistryFriendlyByteBuf(Unpooled.buffer(), registries);
+        RegistryFriendlyByteBuf deferredCompactBuf = new RegistryFriendlyByteBuf(Unpooled.buffer(), registries);
+        try {
+            ClientboundLevelChunkPacketData.BlockEntityInfo.STREAM_CODEC.encode(eagerCompactBuf, eagerCompact);
+            CompoundTag expectedCompactSnapshot = compactLive.copy();
+            compactLive.putInt("a", 999);
+            compactLive.getIntArray("d").orElseThrow()[0] = 888;
+            ClientboundLevelChunkPacketData.BlockEntityInfo.STREAM_CODEC.encode(deferredCompactBuf, deferredCompact);
+            check(eagerCompactBuf.readableBytes() == deferredCompactBuf.readableBytes(),
+                "Compact multi-key CompoundTag copy changed serialized wire byte length");
+            ClientboundLevelChunkPacketData.BlockEntityInfo decodedDeferredCompact =
+                ClientboundLevelChunkPacketData.BlockEntityInfo.STREAM_CODEC.decode(deferredCompactBuf);
+            check(expectedCompactSnapshot.equals(decodedDeferredCompact.tag),
+                "Compact multi-key CompoundTag copy failed deep isolation after live mutation");
+        } finally {
+            eagerCompactBuf.release();
+            deferredCompactBuf.release();
+        }
+
         // Verify overflow extraPackets wire round-trip.
         verifyExtraPacketsWireAndValues(deferred.getExtraPackets(), registries);
     }
@@ -731,7 +769,7 @@ public final class ChunkWireRegression {
                 check(tag != null && !tag.contains("PublicBukkitValues"),
                     "Wire BE[" + i + "] null or leaked PublicBukkitValues");
                 if (i == 0 && !mutated) {
-                    check(tag.getIntOr("marker", -1) == 11, "Wire BE[0] marker mismatch");
+                    check(tag.getIntOr("gamma", -1) == 11, "Wire BE[0] gamma mismatch");
                 }
             }
         }
@@ -1191,9 +1229,13 @@ public final class ChunkWireRegression {
             int baseX = this.chunkPos.getMinBlockX(); // -48
             int baseZ = this.chunkPos.getMinBlockZ(); // 80
 
-            // BE #1 (inline #1): local (0, 0) -> packedXZ=0x00, y=-64, CHEST, nested CompoundTag + int[] + ListTag + PublicBukkitValues
+            // BE #1 (inline #1): local (0, 0) -> packedXZ=0x00, y=-64, CHEST, 7 collision-free keys (16-bucket fastutil table parity
+            // across new CompoundTag() and CompoundTag#copy()) + nested CompoundTag + int[] + ListTag + PublicBukkitValues
             CompoundTag chestTag = new CompoundTag();
-            chestTag.putInt("marker", 11);
+            chestTag.putInt("gamma", 11);
+            chestTag.putInt("tier", 2);
+            chestTag.putInt("mode", 3);
+            chestTag.putLong("seed", 9876543210L);
             CompoundTag nested = new CompoundTag();
             nested.putString("owner", "ulyx");
             chestTag.put("nested", nested);
@@ -1361,7 +1403,8 @@ public final class ChunkWireRegression {
         void mutateBlockEntityTagsOnly() {
             // Mutate BE #1 nested compound, int[] elements in-place, ListTag, and top-level primitives
             CompoundTag chest = this.blockEntities.get(0).liveTag;
-            chest.putInt("marker", 999);
+            chest.putInt("gamma", 999);
+            chest.putInt("tier", 999);
             chest.getCompoundOrEmpty("nested").putString("owner", "corrupted");
             chest.getIntArray("slots").orElseThrow()[0] = 9999;
             chest.getListOrEmpty("hist").set(0, IntTag.valueOf(9999));
