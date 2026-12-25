@@ -309,23 +309,24 @@ public final class LineOfSightHiderRegression {
         check(!VoxelRayCaster.hasLineOfSight(doubleSlabVol, 0.5, 10.62, 0.5, 8, 10, 0, 4),
             "Full opaque double stone slab wall MUST occlude ore");
 
-        // 4. Diagonal cave corner peeking: center ray (rays=1) is blocked by corner pillar (1, y, 2),
-        //    whereas corner silhouette rays (rays=4) see the exposed +X corner of ore (2, 10, 2)!
-        var cornerBuilder = new ImmutableOcclusionVolume.Builder(5L, -4, 8, -4, 14, 8, 14, -0.2, 10.62, 0.5, 16);
+        // 4. Diagonal cave corner peeking: wall z=2 spans x=-2..1 (opening at x>=2), ore recessed at (1, 10, 3).
+        //    From (2.3, 10.62, 1.5), single face-center ray (rays=1) hits corner pillar (1, 10, 2),
+        //    whereas 4-ray silhouette check sees the exposed +X face of (1, 10, 3) through the doorway!
+        var cornerBuilder = new ImmutableOcclusionVolume.Builder(5L, -4, 8, -4, 14, 8, 14, 2.3, 10.62, 1.5, 16);
         for (int y = 9; y <= 12; y++) {
-            cornerBuilder.setOccluderWorld(1, y, 2);
-            cornerBuilder.setOccluderWorld(0, y, 2);
-            cornerBuilder.setOccluderWorld(-1, y, 2);
+            for (int wx = -2; wx <= 1; wx++) {
+                cornerBuilder.setOccluderWorld(wx, y, 2);
+            }
         }
-        cornerBuilder.setOccluderWorld(2, 10, 2);
-        cornerBuilder.addCandidateWorld(2, 10, 2, diamondId);
+        cornerBuilder.setOccluderWorld(1, 10, 3);
+        cornerBuilder.addCandidateWorld(1, 10, 3, diamondId);
         ImmutableOcclusionVolume cornerVol = cornerBuilder.build(true);
-        check(!VoxelRayCaster.hasLineOfSight(cornerVol, -0.2, 10.62, 0.5, 2, 10, 2, 1),
-            "Single face-center ray from (-0.2, 10.62, 0.5) should hit corner wall (1, 10, 2)");
-        check(VoxelRayCaster.hasLineOfSight(cornerVol, -0.2, 10.62, 0.5, 2, 10, 2, 4),
+        check(!VoxelRayCaster.hasLineOfSight(cornerVol, 2.3, 10.62, 1.5, 1, 10, 3, 1),
+            "Single face-center ray from (2.3, 10.62, 1.5) should hit corner wall (1, 10, 2)");
+        check(VoxelRayCaster.hasLineOfSight(cornerVol, 2.3, 10.62, 1.5, 1, 10, 3, 4),
             "4-ray silhouette check MUST reveal ore peeking past diagonal cave corner");
-        check(!VoxelRayCaster.hasLineOfSight(cornerVol, -2.5, 10.62, 1.5, 2, 10, 2, 4),
-            "Stepping deep behind the L-wall (-2.5, 10.62, 1.5) must fully occlude all 4 rays");
+        check(!VoxelRayCaster.hasLineOfSight(cornerVol, -0.5, 10.62, 0.5, 1, 10, 3, 4),
+            "Stepping behind the wall (-0.5, 10.62, 0.5) must fully occlude all 4 rays");
 
         // 5. Closed diagonal 2-pillar stone seam [(1, y, 0) + (0, y, 1)] must NOT leak diagonal rays!
         var closedSeam = new ImmutableOcclusionVolume.Builder(6L, -2, 8, -2, 10, 8, 10, 0.2, 10.5, 0.2, 12);
