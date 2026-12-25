@@ -8,6 +8,7 @@ import io.papermc.paper.antixray.BitStorageReader;
 import io.papermc.paper.antixray.BitStorageWriter;
 import io.papermc.paper.antixray.ChunkPacketBlockController;
 import io.papermc.paper.antixray.ChunkPacketInfo;
+import io.papermc.paper.configuration.GlobalConfiguration;
 import java.io.PrintStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
@@ -923,6 +924,11 @@ public final class ChunkWireRegression {
 
     private static ServerGamePacketListenerImpl allocateListener(io.netty.channel.Channel channel)
         throws ReflectiveOperationException {
+        if (GlobalConfiguration.get() == null) {
+            GlobalConfiguration globalCfg = new GlobalConfiguration();
+            globalCfg.misc = globalCfg.new Misc();
+            field(GlobalConfiguration.class, "instance").set(null, globalCfg);
+        }
         Unsafe unsafe = unsafe();
         Connection connection = (Connection) unsafe.allocateInstance(Connection.class);
         connection.channel = channel;
