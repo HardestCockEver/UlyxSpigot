@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -26,7 +27,13 @@ MODULE = Path(__file__).resolve().parent
 VERSION = (ROOT / "VERSION").read_text().strip()
 SERVER_JAR = ROOT / f"UlyxSpigot-{VERSION}.jar"
 
-PORT_RE = re.compile(r"Starting Minecraft server on 127\.0\.0\.1:(\d+)")
+PORT_RE = re.compile(r"ANTI_XRAY_PROBE_READY port=(\d+)")
+
+
+def pick_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
 
 
 def build_probe_artifacts(target: Path) -> Path:
@@ -111,9 +118,10 @@ def run_disposable_probe(report_path: Path | None, log_path: Path | None, engine
             "    use-permission: false\n",
             encoding="utf-8",
         )
+        chosen_port = pick_free_port()
         (server_dir / "server.properties").write_text(
             "server-ip=127.0.0.1\n"
-            "server-port=0\n"
+            f"server-port={chosen_port}\n"
             "online-mode=false\n"
             "enforce-secure-profile=false\n"
             "network-compression-threshold=-1\n"
@@ -161,9 +169,11 @@ def run_disposable_probe(report_path: Path | None, log_path: Path | None, engine
                 line = raw.rstrip("\r\n")
                 server_lines.append(line)
                 m = PORT_RE.search(line)
-                if m:
+                if m and int(m.group(1)) > 0:
                     bound_port.append(int(m.group(1)))
                 if "ANTI_XRAY_PROBE_READY" in line:
+                    if not bound_port:
+                        bound_port.append(chosen_port)
                     ready_event.set()
                 if "Done (" in line:
                     done_event.set()

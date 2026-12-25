@@ -70,6 +70,32 @@ jobs:
             --report /tmp/antixray-artifacts/antixray-probe.json \
             --log /tmp/antixray-artifacts/antixray-probe.log
 
+      - name: Publish summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## AntiXrayBench ABBA"
+            if [ -f /tmp/antixray-artifacts/antixray-bench.txt ]; then
+              cat /tmp/antixray-artifacts/antixray-bench.txt
+            fi
+            echo ""
+            echo "## Bench JSON"
+            echo '```json'
+            [ -f /tmp/antixray-artifacts/antixray-bench.json ] && cat /tmp/antixray-artifacts/antixray-bench.json
+            echo '```'
+            echo ""
+            echo "## Probe JSON"
+            echo '```json'
+            [ -f /tmp/antixray-artifacts/antixray-probe.json ] && cat /tmp/antixray-artifacts/antixray-probe.json
+            echo '```'
+            echo ""
+            echo "## Probe Log Tail"
+            echo '```text'
+            [ -f /tmp/antixray-artifacts/antixray-probe.log ] && tail -n 80 /tmp/antixray-artifacts/antixray-probe.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload Anti-Xray benchmark and probe artifacts
         if: always()
         uses: actions/upload-artifact@v4

@@ -52,7 +52,7 @@ public final class AntiXrayProbePlugin extends JavaPlugin implements Listener {
             Bukkit.shutdown();
         }, timeoutTicks);
 
-        getLogger().info("ANTI_XRAY_PROBE_READY scenarios=" + String.join(",", enabledIds));
+        getLogger().info("ANTI_XRAY_PROBE_READY port=" + Bukkit.getPort() + " scenarios=" + String.join(",", enabledIds));
     }
 
     public void registerScenario(ProbeScenario scenario) {
