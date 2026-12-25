@@ -106,6 +106,7 @@ import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.RegisteredListener;
 import org.ulyxspigot.ulyxspigot.UlyxConfig;
+import org.ulyxspigot.ulyxspigot.async.UlyxAsyncDataSaving;
 import sun.misc.Unsafe;
 
 /**
@@ -115,6 +116,7 @@ import sun.misc.Unsafe;
 public final class FurnaceRegression {
     private static Field idleFurnaceMaxTicksField;
     private static Field cookSpeedMultiplierField;
+    private static Field disableAsyncCatcherField;
 
     public static void main(String[] args) throws Exception {
         SharedConstants.tryDetectVersion();
@@ -125,9 +127,12 @@ public final class FurnaceRegression {
         idleFurnaceMaxTicksField.setAccessible(true);
         cookSpeedMultiplierField = UlyxConfig.class.getDeclaredField("behaviorCookSpeedMultiplier");
         cookSpeedMultiplierField.setAccessible(true);
+        disableAsyncCatcherField = UlyxConfig.class.getDeclaredField("developerDisableAsyncCatcher");
+        disableAsyncCatcherField.setAccessible(true);
 
         int originalMaxTicks = idleFurnaceMaxTicksField.getInt(null);
         double originalCookSpeed = cookSpeedMultiplierField.getDouble(null);
+        boolean originalDisableAsyncCatcher = disableAsyncCatcherField.getBoolean(null);
         checkShippedDefaultsAndReload();
 
         Field bukkitServerField = Bukkit.class.getDeclaredField("server");
@@ -135,6 +140,7 @@ public final class FurnaceRegression {
         Object previousServer = bukkitServerField.get(null);
 
         try (Harness env = Harness.create(bukkitServerField)) {
+            disableAsyncCatcherField.setBoolean(null, true);
             checkBackoffSchedule();
             checkSmeltingEquivalence(env);
             checkOutputFullAndMirrorWake(env);
@@ -145,6 +151,8 @@ public final class FurnaceRegression {
         } finally {
             idleFurnaceMaxTicksField.setInt(null, originalMaxTicks);
             cookSpeedMultiplierField.setDouble(null, originalCookSpeed);
+            disableAsyncCatcherField.setBoolean(null, originalDisableAsyncCatcher);
+            UlyxAsyncDataSaving.shutdown();
             bukkitServerField.set(null, previousServer);
         }
         System.out.println("PASS: idle-furnace-backoff deadlines, 0-tick wakes, smelting equivalence, NBT preservation and ABBA benchmark");
