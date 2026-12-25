@@ -6,6 +6,9 @@ import ca.spottedleaf.moonrise.patches.chunk_system.player.RegionizedPlayerChunk
 import io.papermc.paper.configuration.WorldConfiguration;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import java.lang.ref.Reference;
+import java.lang.ref.ReferenceQueue;
+import java.lang.ref.WeakReference;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
@@ -75,8 +78,10 @@ public final class LineOfSightHider {
     private static final byte SEC_MIXED = 3;
 
     private static final ConcurrentHashMap<UUID, PlayerSession> SESSIONS = new ConcurrentHashMap<>();
+    private static final ReferenceQueue<ServerPlayer> PLAYER_REF_QUEUE = new ReferenceQueue<>();
     private static final ConcurrentHashMap<List<Block>, HiddenBlocksTable> HIDDEN_TABLES = new ConcurrentHashMap<>();
     private static final AtomicInteger WORKER_ID = new AtomicInteger();
+    private static final AtomicInteger SWEEP_COUNTER = new AtomicInteger();
     private static volatile @Nullable ThreadPoolExecutor executor;
 
     private LineOfSightHider() {
@@ -246,6 +251,41 @@ public final class LineOfSightHider {
     public static void shutdown() {
         reconfigure(false);
         SESSIONS.clear();
+        while (PLAYER_REF_QUEUE.poll() != null) {
+            // drain queue
+        }
+    }
+
+    private static void drainDisconnectedSessions() {
+        Reference<? extends ServerPlayer> polled;
+        while ((polled = PLAYER_REF_QUEUE.poll()) != null) {
+            if (polled instanceof TrackedPlayerRef tracked) {
+                PlayerSession removed = SESSIONS.remove(tracked.uuid);
+                if (removed != null) {
+                    removed.invalidateOnQuit();
+                }
+            }
+        }
+        if ((SWEEP_COUNTER.incrementAndGet() & 255) == 0) {
+            for (var entry : SESSIONS.entrySet()) {
+                PlayerSession s = entry.getValue();
+                ServerPlayer p = s.boundPlayer();
+                if (p != null && (p.hasDisconnected() || p.isRemoved())) {
+                    if (SESSIONS.remove(entry.getKey(), s)) {
+                        s.invalidateOnQuit();
+                    }
+                }
+            }
+        }
+    }
+
+    private static final class TrackedPlayerRef extends WeakReference<ServerPlayer> {
+        final UUID uuid;
+
+        TrackedPlayerRef(UUID uuid, ServerPlayer referent) {
+            super(referent, PLAYER_REF_QUEUE);
+            this.uuid = uuid;
+        }
     }
 
     public static boolean isWorkerRunning() {
@@ -276,6 +316,9 @@ public final class LineOfSightHider {
         boolean enabled = UlyxConfig.isAntiXrayLineOfSightEnabledFast();
         UUID uuid = player.getUUID();
         if (!enabled) {
+            if (!SESSIONS.isEmpty()) {
+                drainDisconnectedSessions();
+            }
             PlayerSession existing = SESSIONS.get(uuid);
             if (existing == null) {
                 return; // Zero-overhead fast path when feature is disabled (default).
@@ -291,6 +334,7 @@ public final class LineOfSightHider {
             return;
         }
 
+        drainDisconnectedSessions();
         if (player.hasDisconnected() || player.isRemoved() || player.connection == null) {
             PlayerSession removed = SESSIONS.remove(uuid);
             if (removed != null) {
@@ -305,7 +349,8 @@ public final class LineOfSightHider {
             pool = executor;
         }
 
-        PlayerSession session = SESSIONS.computeIfAbsent(uuid, ignored -> new PlayerSession());
+        PlayerSession session = SESSIONS.computeIfAbsent(uuid, id -> new PlayerSession(new TrackedPlayerRef(id, player)));
+        session.rebindIfReplaced(uuid, player);
         UlyxConfig.LineOfSightConfig cfg = UlyxConfig.antiXrayLineOfSightFast();
         ServerPlayerWorldView view = new ServerPlayerWorldView(player);
         session.tick(
@@ -860,6 +905,7 @@ public final class LineOfSightHider {
         private final AtomicBoolean workerInFlight = new AtomicBoolean(false);
         private final AtomicReference<VoxelRayCaster.@Nullable RayCastResult> completedResult = new AtomicReference<>();
 
+        private volatile @Nullable TrackedPlayerRef playerRef;
         private @Nullable Object lastDimensionToken;
         private long epoch = 1L;
         private long awaitingEpoch = -1L;
@@ -872,6 +918,26 @@ public final class LineOfSightHider {
         private double lastAppliedEyeY = Double.NaN;
         private double lastAppliedEyeZ = Double.NaN;
         private boolean hasValidAppliedSnapshot;
+
+        public PlayerSession() {
+            this(null);
+        }
+
+        PlayerSession(@Nullable TrackedPlayerRef playerRef) {
+            this.playerRef = playerRef;
+        }
+
+        @Nullable ServerPlayer boundPlayer() {
+            TrackedPlayerRef ref = this.playerRef;
+            return ref == null ? null : ref.get();
+        }
+
+        void rebindIfReplaced(UUID uuid, ServerPlayer current) {
+            TrackedPlayerRef ref = this.playerRef;
+            if (ref == null || ref.get() != current) {
+                this.playerRef = new TrackedPlayerRef(uuid, current);
+            }
+        }
 
         public int maskedCount() {
             return this.maskedPositions.size();

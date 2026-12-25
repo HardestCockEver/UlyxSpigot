@@ -41,21 +41,14 @@
 +                        loot.add(new Entity.DefaultDrop(item, stack -> this.drop(stack, !UlyxConfig.isBehaviorOldDeathItemDropBehavior(), false, false, null)));
                      }
                  }
-@@ -2082,5 +2090,6 @@
- 
-     public void disconnect() {
-         this.disconnected = true;
-+        org.ulyxspigot.ulyxspigot.antixray.LineOfSightHider.onPlayerDisconnect(this);
-         this.ejectPassengers();
-         if (this.isPassenger() && this.getVehicle() instanceof ServerPlayer) {
-@@ -2352,5 +2361,5 @@
+@@ -2352,5 +2360,5 @@
      }
  
 -    public void sendChatMessage(OutgoingChatMessage message, boolean filtered, Bound boundChatType, @Nullable Component unsigned) {
 +    public void sendChatMessage(OutgoingChatMessage message, boolean filtered, Bound boundChatType, net.minecraft.network.chat.@Nullable Component unsigned) {
          if (this.acceptsChatMessages()) {
              message.sendToPlayer(this, filtered, boundChatType, unsigned);
-@@ -2537,5 +2546,5 @@
+@@ -2537,5 +2545,5 @@
      }
  
 -    public @Nullable Component getTabListDisplayName() {
