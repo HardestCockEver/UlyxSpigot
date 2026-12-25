@@ -8,6 +8,8 @@ function parseArgs(argv) {
     host: '127.0.0.1',
     port: 25565,
     bots: 50,
+    offset: 0,
+    totalBots: 0,
     version: '1.21.11',
     joinDelayMs: 75,
     prefix: 'UlyxBot',
@@ -19,10 +21,15 @@ function parseArgs(argv) {
     if (k === '--host' && v) { out.host = v; i++; }
     else if (k === '--port' && v) { out.port = Number(v); i++; }
     else if (k === '--bots' && v) { out.bots = Number(v); i++; }
+    else if (k === '--offset' && v) { out.offset = Number(v); i++; }
+    else if (k === '--total-bots' && v) { out.totalBots = Number(v); i++; }
     else if (k === '--version' && v) { out.version = v; i++; }
     else if (k === '--join-delay-ms' && v) { out.joinDelayMs = Number(v); i++; }
     else if (k === '--prefix' && v) { out.prefix = v; i++; }
     else if (k === '--spawn-timeout-ms' && v) { out.spawnTimeoutMs = Number(v); i++; }
+  }
+  if (!out.totalBots || out.totalBots < out.bots) {
+    out.totalBots = out.offset + out.bots;
   }
   return out;
 }
@@ -95,8 +102,8 @@ function clearControls(bot) {
 }
 
 function applyModeOnTick(entry) {
-  const { bot, index } = entry;
-  if (!bot.entity || !bot.entity.position || shuttingDown) return;
+  const { bot, globalIndex } = entry;
+  if (!entry.online || !bot.entity || !bot.entity.position || shuttingDown) return;
 
   entry.tickCount++;
   metrics.totalPhysicsTicks++;
@@ -135,25 +142,25 @@ function applyModeOnTick(entry) {
     bot.setControlState('sprint', true);
 
     // Periodic jump with physics collision inside central chunk (0, 0)
-    const jumpPhase = (t + index * 5) % 16;
+    const jumpPhase = (t + globalIndex * 5) % 16;
     bot.setControlState('jump', jumpPhase < 2);
 
     // Immediate inward turn whenever approaching the glass perimeter (x or z outside [3.0, 13.0])
     // so 50-75 colliding bots stay packed inside chunk (0,0) without clipping into the glass walls
     const nearWall = pos.x < 3.0 || pos.x > 13.0 || pos.z < 3.0 || pos.z > 13.0;
-    if (nearWall && (t + index) % 3 === 0) {
+    if (nearWall && (t + globalIndex) % 3 === 0) {
       const toCenterX = 8.0 - pos.x;
       const toCenterZ = 8.0 - pos.z;
       const baseYaw = Math.atan2(-toCenterX, -toCenterZ);
       bot.look(baseYaw + (Math.random() - 0.5) * 0.4, 0, true);
-    } else if ((t + index * 3) % 14 === 0) {
+    } else if ((t + globalIndex * 3) % 14 === 0) {
       const yaw = (Math.random() * Math.PI * 2) - Math.PI;
       const pitch = (Math.random() - 0.5) * 0.3;
       bot.look(yaw, pitch, true);
     }
 
     // Exercise packet-reducer (hand swing) without flooding packet-limiter
-    if ((t + index * 7) % 30 === 0) {
+    if ((t + globalIndex * 7) % 30 === 0) {
       try {
         bot.swingArm('right');
       } catch {
@@ -162,7 +169,7 @@ function applyModeOnTick(entry) {
     }
   } else if (currentMode === 'chunk_dash') {
     // Radial fan-out across chunk borders in all 360 degrees
-    const angle = (2 * Math.PI * index) / Math.max(1, cfg.bots);
+    const angle = (2 * Math.PI * globalIndex) / Math.max(1, cfg.totalBots);
     const targetYaw = Math.atan2(-Math.cos(angle), -Math.sin(angle));
     if (t % 10 === 1) {
       bot.look(targetYaw, 0, true);
@@ -170,7 +177,7 @@ function applyModeOnTick(entry) {
     bot.setControlState('sneak', false);
     bot.setControlState('forward', true);
     bot.setControlState('sprint', true);
-    bot.setControlState('jump', (t + index) % 11 < 2);
+    bot.setControlState('jump', (t + globalIndex) % 11 < 2);
   } else if (currentMode === 'torture_packets') {
     // Metadata toggles (sprint), look sweeps, valid hotbar switches (0..8), and arm swings
     bot.setControlState('sneak', false);
@@ -178,12 +185,12 @@ function applyModeOnTick(entry) {
     bot.setControlState('sprint', (t % 8) < 4);
     bot.setControlState('jump', (t % 18) === 0);
     if (t % 8 === 0) {
-      const yaw = ((t * 0.3 + index) % (Math.PI * 2)) - Math.PI;
+      const yaw = ((t * 0.3 + globalIndex) % (Math.PI * 2)) - Math.PI;
       bot.look(yaw, Math.sin(t * 0.2) * 0.35, true);
     }
     if (t % 12 === 0) {
       try {
-        bot.setQuickBarSlot((t + index) % 9);
+        bot.setQuickBarSlot((t + globalIndex) % 9);
         bot.swingArm('right');
       } catch {
         // ignore
@@ -204,7 +211,7 @@ function inspectLoadedChunk(entry, point) {
       metrics.totalChunkPaletteReads += 3;
     }
     // Check the buried vault at chunk (0, 0) coordinate (5, baseY - 4, 5)
-    if (point.x === 0 && point.z === 0 && entry.index < 5) {
+    if (point.x === 0 && point.z === 0 && entry.globalIndex < 5) {
       const vaultBlock = bot.blockAt(new Vec3(5, Math.max(-63, baseY - 4), 5), false);
       if (vaultBlock) {
         if (vaultBlock.name === 'diamond_ore') {
@@ -228,7 +235,8 @@ function sleep(ms) {
 
 function createOneBot(index) {
   return new Promise((resolve) => {
-    const username = `${cfg.prefix}_${String(index).padStart(2, '0')}`;
+    const globalIndex = cfg.offset + index;
+    const username = `${cfg.prefix}_${String(globalIndex).padStart(2, '0')}`;
     const bot = mineflayer.createBot({
       host: cfg.host,
       port: cfg.port,
@@ -242,6 +250,7 @@ function createOneBot(index) {
 
     const entry = {
       index,
+      globalIndex,
       username,
       bot,
       spawned: false,
@@ -365,6 +374,7 @@ function buildSummary() {
     minBotPhysicsTicks: minBotTicks,
     totalDistanceBlocks: Number(metrics.totalDistanceBlocks.toFixed(2)),
     maxSingleBotDistanceBlocks: Number(maxBotDistance.toFixed(2)),
+    visitedChunks: Array.from(uniqueChunksAcrossSwarm),
     uniqueChunksVisitedBySwarm: uniqueChunksAcrossSwarm.size,
     totalChunksLoaded: metrics.totalChunksLoaded,
     totalChunksUnloaded: metrics.totalChunksUnloaded,
