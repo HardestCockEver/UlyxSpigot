@@ -1,5 +1,54 @@
 --- a/io/papermc/paper/configuration/WorldConfiguration.java
 +++ b/io/papermc/paper/configuration/WorldConfiguration.java
+@@ -118,24 +118,46 @@
+                 Blocks.RAW_COPPER_BLOCK,
+                 Blocks.GOLD_ORE,
+                 Blocks.DEEPSLATE_GOLD_ORE,
++                Blocks.RAW_GOLD_BLOCK,
+                 Blocks.IRON_ORE,
+                 Blocks.DEEPSLATE_IRON_ORE,
+                 Blocks.RAW_IRON_BLOCK,
+                 Blocks.COAL_ORE,
+                 Blocks.DEEPSLATE_COAL_ORE,
+                 Blocks.LAPIS_ORE,
+                 Blocks.DEEPSLATE_LAPIS_ORE,
+                 Blocks.MOSSY_COBBLESTONE,
+                 Blocks.OBSIDIAN,
+                 Blocks.CHEST,
++                Blocks.TRAPPED_CHEST,
+                 Blocks.DIAMOND_ORE,
+                 Blocks.DEEPSLATE_DIAMOND_ORE,
+                 Blocks.REDSTONE_ORE,
+                 Blocks.DEEPSLATE_REDSTONE_ORE,
+                 Blocks.CLAY,
+                 Blocks.EMERALD_ORE,
+                 Blocks.DEEPSLATE_EMERALD_ORE,
+-                Blocks.ENDER_CHEST
++                Blocks.ENDER_CHEST,
++                Blocks.AMETHYST_BLOCK,
++                Blocks.BUDDING_AMETHYST,
++                Blocks.SPAWNER,
++                Blocks.ANCIENT_DEBRIS,
++                Blocks.NETHER_GOLD_ORE,
++                Blocks.NETHER_QUARTZ_ORE,
++                Blocks.GILDED_BLACKSTONE
+             );
+-            public List<Block> replacementBlocks = List.of(Blocks.STONE, Blocks.OAK_PLANKS, Blocks.DEEPSLATE);
++            public List<Block> replacementBlocks = List.of(
++                Blocks.STONE,
++                Blocks.OAK_PLANKS,
++                Blocks.DEEPSLATE,
++                Blocks.TUFF,
++                Blocks.ANDESITE,
++                Blocks.DIORITE,
++                Blocks.GRANITE,
++                Blocks.CALCITE,
++                Blocks.SMOOTH_BASALT,
++                Blocks.NETHERRACK,
++                Blocks.BLACKSTONE,
++                Blocks.BASALT
++            );
+         }
 @@ -528,5 +528,5 @@
          public boolean updatePathfindingOnBlockUpdate = true;
          public boolean showSignClickCommandFailureMsgsToPlayer = false;

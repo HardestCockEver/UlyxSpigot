@@ -82,6 +82,9 @@ jobs:
       - name: Build server and materialize base sources
         run: python3 build.py
 
+      - name: Run full regression test suite including AntiXrayConfigRegression
+        run: python3 test.py
+
       - name: Inspect Vineflower WorldConfiguration and 1.21.11 Worldgen Data
         shell: bash
         run: |
@@ -884,16 +887,29 @@ jobs:
                   System.out.println("Columns: workload | preset | mode | hide(Y<64) | hide(allY) | lavaRimGhost | chunkLatency(ns/activeSec) | raw & zlib bytes | paletteBits | hostRockObf");
                   System.out.println("-".repeat(175));
 
+                  Constructor<WorldConfiguration> wcCtor = WorldConfiguration.class.getDeclaredConstructor(
+                      org.spigotmc.SpigotWorldConfig.class, Identifier.class
+                  );
+                  wcCtor.setAccessible(true);
+                  WorldConfiguration compiledWc = wcCtor.newInstance(null, Configurations.WORLD_DEFAULTS_KEY);
+                  WorldConfiguration.Anticheat.AntiXray compiledAx = compiledWc.new Anticheat().new AntiXray();
+                  System.out.println("Compiled WorldConfiguration.AntiXray defaults -> enabled=" + compiledAx.enabled
+                      + ", mode=" + compiledAx.engineMode
+                      + ", maxBlockHeight=" + compiledAx.maxBlockHeight
+                      + ", updateRadius=" + compiledAx.updateRadius
+                      + ", lavaObscures=" + compiledAx.lavaObscures
+                      + ", hiddenBlocks=" + compiledAx.hiddenBlocks.size()
+                      + ", replacementBlocks=" + compiledAx.replacementBlocks.size());
+
                   for (EngineMode mode : new EngineMode[]{EngineMode.HIDE, EngineMode.OBFUSCATE, EngineMode.OBFUSCATE_LAYER}) {
                       List<PresetSpec> specs = List.of(
-                          new PresetSpec("P0_PAPER_STOCK_H64", mode, 64, 2, false, paperHidden, paperRepl),
+                          new PresetSpec("OLD_PAPER_STOCK_H64", mode, 64, 2, false, paperHidden, paperRepl),
+                          new PresetSpec("NEW_COMPILED_DEFAULT", mode, compiledAx.maxBlockHeight, compiledAx.updateRadius, compiledAx.lavaObscures, compiledAx.hiddenBlocks, compiledAx.replacementBlocks),
                           new PresetSpec("P1A_TIGHT28_H64_5REPL", mode, 64, 2, false, optHiddenTight, replTuffNetherrack),
-                          new PresetSpec("P1_OPT32_H64_4REPL", mode, 64, 2, false, optHidden, replTuffOnly),
                           new PresetSpec("P1_OPT32_H64_5REPL", mode, 64, 2, false, optHidden, replTuffNetherrack),
-                          new PresetSpec("P2_OPT32_H64_12REPL", mode, 64, 2, false, optHidden, replRich),
-                          new PresetSpec("P3_OPT32_H96_5REPL", mode, 96, 2, false, optHidden, replTuffNetherrack),
-                          new PresetSpec("P4_OPT32_H128_5REPL", mode, 128, 2, false, optHidden, replTuffNetherrack),
-                          new PresetSpec("P5_OPT32_H64_LAVA_ON", mode, 64, 2, true, optHidden, replTuffNetherrack)
+                          new PresetSpec("P3_OPT32_H96_12REPL", mode, 96, 2, false, compiledAx.hiddenBlocks, compiledAx.replacementBlocks),
+                          new PresetSpec("P4_OPT32_H128_12REPL", mode, 128, 2, false, compiledAx.hiddenBlocks, compiledAx.replacementBlocks),
+                          new PresetSpec("P5_OPT32_H64_LAVA_ON", mode, 64, 2, true, compiledAx.hiddenBlocks, compiledAx.replacementBlocks)
                       );
                       for (PresetSpec spec : specs) {
                           evaluatePreset("OW_PLAINS", registryAccess, World.Environment.NORMAL, -64, owPlains, valuableOverworld(), spec);
