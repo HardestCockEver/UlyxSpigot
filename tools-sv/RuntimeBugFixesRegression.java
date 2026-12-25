@@ -490,7 +490,7 @@ public final class RuntimeBugFixesRegression {
         int neighborSignalQueries;
 
         private MiniServerLevel() {
-            super(null, null, null, null, null, null, false, 0L, List.of(), false, null, null, null);
+            super(null, null, null, null, null, null, false, 0L, List.of(), false, null, null, null, null);
             throw new AssertionError("Allocated via Unsafe only");
         }
 
