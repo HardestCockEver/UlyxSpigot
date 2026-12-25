@@ -8,6 +8,7 @@ import io.papermc.paper.antixray.BitStorageReader;
 import io.papermc.paper.antixray.BitStorageWriter;
 import io.papermc.paper.antixray.ChunkPacketBlockController;
 import io.papermc.paper.antixray.ChunkPacketInfo;
+import java.io.PrintStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
@@ -94,6 +95,19 @@ public final class ChunkWireRegression {
     private static final int TWO_MEGABYTES = 2_097_152;
 
     public static void main(String[] args) throws Exception {
+        // Capture raw descriptors before Bootstrap.bootStrap() wraps System.out/err in async Log4j streams.
+        PrintStream rawOut = System.out;
+        PrintStream rawErr = System.err;
+        try {
+            runAll(rawOut);
+        } catch (Throwable t) {
+            t.printStackTrace(rawErr);
+            rawErr.flush();
+            System.exit(1);
+        }
+    }
+
+    private static void runAll(PrintStream rawOut) throws Exception {
         // Must be configured before ClientboundLevelChunkPacketData class initialization reads Paper.excessiveTELimit.
         System.setProperty("Paper.excessiveTELimit", Integer.toString(TEST_TE_LIMIT));
         SharedConstants.tryDetectVersion();
@@ -125,7 +139,8 @@ public final class ChunkWireRegression {
         //    in-place BitStorageWriter obfuscation across 64-bit word boundaries, and per-player isolation.
         verifyAntiXrayHookOffsetsAndPerPlayerObfuscation(registries, stateCatalog, globalBlockBits);
 
-        System.out.println("PASS: chunk wire layout, reverse section decode, deferred snapshot byte parity, BlockEntityInfo wire codec and anti-xray ChunkPacketInfo offsets");
+        rawOut.println("PASS: chunk wire layout, reverse section decode, deferred snapshot byte parity, BlockEntityInfo wire codec and anti-xray ChunkPacketInfo offsets");
+        rawOut.flush();
     }
 
     private static byte[] verifyChunkDataWireLayoutAndReverseDecode(
@@ -619,11 +634,17 @@ public final class ChunkWireRegression {
         try {
             List<ClientboundLevelChunkPacketData.BlockEntityInfo> directList = List.of(
                 ClientboundLevelChunkPacketData.BlockEntityInfo.create(
-                    new FixtureBlockEntity(fixture.level, new BlockPos(-33, -2032, 95), BlockEntityType.COMPARATOR, tagWithValue("cmp", 9), true, () -> true),
+                    new FixtureBlockEntity(
+                        fixture.level, new BlockPos(-33, -2032, 95), BlockEntityType.COMPARATOR,
+                        Blocks.COMPARATOR.defaultBlockState(), tagWithValue("cmp", 9), true, () -> true
+                    ),
                     true
                 ),
                 ClientboundLevelChunkPacketData.BlockEntityInfo.create(
-                    new FixtureBlockEntity(fixture.level, new BlockPos(-48, 2031, 80), BlockEntityType.HOPPER, new CompoundTag(), true, () -> true),
+                    new FixtureBlockEntity(
+                        fixture.level, new BlockPos(-48, 2031, 80), BlockEntityType.HOPPER,
+                        Blocks.HOPPER.defaultBlockState(), new CompoundTag(), true, () -> true
+                    ),
                     true
                 )
             );
@@ -1179,12 +1200,14 @@ public final class ChunkWireRegression {
             pdc.putString("plugin:secret", "strip-me");
             chestTag.put("PublicBukkitValues", pdc);
             this.blockEntities.add(new FixtureBlockEntity(
-                this.level, new BlockPos(baseX, -64, baseZ), BlockEntityType.CHEST, chestTag, true, () -> this.allowLiveAccess
+                this.level, new BlockPos(baseX, -64, baseZ), BlockEntityType.CHEST,
+                Blocks.CHEST.defaultBlockState(), chestTag, true, () -> this.allowLiveAccess
             ));
 
             // BE #2 (inline #2): local (15, 15) -> packedXZ=0xFF ((byte)-1), y=-1, HOPPER, empty tag -> null on wire
             this.blockEntities.add(new FixtureBlockEntity(
-                this.level, new BlockPos(baseX + 15, -1, baseZ + 15), BlockEntityType.HOPPER, new CompoundTag(), true, () -> this.allowLiveAccess
+                this.level, new BlockPos(baseX + 15, -1, baseZ + 15), BlockEntityType.HOPPER,
+                Blocks.HOPPER.defaultBlockState(), new CompoundTag(), true, () -> this.allowLiveAccess
             ));
 
             // BE #3 (inline #3): local (15, 0) -> packedXZ=0xF0, y=0, SIGN, ONLY PublicBukkitValues -> stripped to empty -> null on wire
@@ -1193,27 +1216,32 @@ public final class ChunkWireRegression {
             innerPdc.putInt("k", 1);
             onlyPdc.put("PublicBukkitValues", innerPdc);
             this.blockEntities.add(new FixtureBlockEntity(
-                this.level, new BlockPos(baseX + 15, 0, baseZ), BlockEntityType.SIGN, onlyPdc, true, () -> this.allowLiveAccess
+                this.level, new BlockPos(baseX + 15, 0, baseZ), BlockEntityType.SIGN,
+                Blocks.OAK_SIGN.defaultBlockState(), onlyPdc, true, () -> this.allowLiveAccess
             ));
 
             // BE #4 (inline #4, exact limit=4): local (0, 15) -> packedXZ=0x0F, y=319, BEACON
             this.blockEntities.add(new FixtureBlockEntity(
-                this.level, new BlockPos(baseX, 319, baseZ + 15), BlockEntityType.BEACON, tagWithValue("Levels", 4), true, () -> this.allowLiveAccess
+                this.level, new BlockPos(baseX, 319, baseZ + 15), BlockEntityType.BEACON,
+                Blocks.BEACON.defaultBlockState(), tagWithValue("Levels", 4), true, () -> this.allowLiveAccess
             ));
 
             // BE #5 (overflow #1, count=5 > 4, non-null update packet -> extraPackets[0]): local (9, 6), y=-2032, COMPARATOR
             this.blockEntities.add(new FixtureBlockEntity(
-                this.level, new BlockPos(baseX + 9, -2032, baseZ + 6), BlockEntityType.COMPARATOR, tagWithValue("overflow", 55), true, () -> this.allowLiveAccess
+                this.level, new BlockPos(baseX + 9, -2032, baseZ + 6), BlockEntityType.COMPARATOR,
+                Blocks.COMPARATOR.defaultBlockState(), tagWithValue("overflow", 55), true, () -> this.allowLiveAccess
             ));
 
             // BE #6 (overflow #2, count=6 > 4, NULL update packet -> falls back to inline blockEntitiesData[4]!): local (8, 7) -> 0x87, y=2031, BARREL
             this.blockEntities.add(new FixtureBlockEntity(
-                this.level, new BlockPos(baseX + 8, 2031, baseZ + 7), BlockEntityType.BARREL, tagWithValue("fallback", 66), false, () -> this.allowLiveAccess
+                this.level, new BlockPos(baseX + 8, 2031, baseZ + 7), BlockEntityType.BARREL,
+                Blocks.BARREL.defaultBlockState(), tagWithValue("fallback", 66), false, () -> this.allowLiveAccess
             ));
 
             // BE #7 (overflow #3, count=7 > 4, non-null update packet -> extraPackets[1]): local (14, 14), y=63, ENDER_CHEST
             this.blockEntities.add(new FixtureBlockEntity(
-                this.level, new BlockPos(baseX + 14, 63, baseZ + 14), BlockEntityType.ENDER_CHEST, tagWithValue("overflow", 77), true, () -> this.allowLiveAccess
+                this.level, new BlockPos(baseX + 14, 63, baseZ + 14), BlockEntityType.ENDER_CHEST,
+                Blocks.ENDER_CHEST.defaultBlockState(), tagWithValue("overflow", 77), true, () -> this.allowLiveAccess
             ));
 
             Map<BlockPos, BlockEntity> beMap = new LinkedHashMap<>();
@@ -1353,11 +1381,12 @@ public final class ChunkWireRegression {
             ServerLevel level,
             BlockPos pos,
             BlockEntityType<?> type,
+            BlockState validBlockState,
             CompoundTag initialTag,
             boolean hasUpdatePacket,
             BooleanSupplier liveAccessAllowed
         ) {
-            super(type, pos, Blocks.CHEST.defaultBlockState());
+            super(type, pos, validBlockState);
             this.setLevel(level);
             this.liveTag = initialTag;
             this.hasUpdatePacket = hasUpdatePacket;
