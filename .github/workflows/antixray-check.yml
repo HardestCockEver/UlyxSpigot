@@ -1,0 +1,106 @@
+name: Anti-Xray Check
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'agent/ax-**'
+      - 'integration/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: antixray-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  antixray:
+    name: Build, ABBA bench, equivalence & runtime wire probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends curl patch
+
+      - name: Build UlyxSpigot
+        run: python3 build.py
+
+      - name: Run regression suite (including AntiXrayEquivalenceRegression)
+        run: python3 test.py
+
+      - name: Run AntiXrayBench ABBA benchmark (Paper baseline vs Optimized)
+        shell: bash
+        run: |
+          mkdir -p /tmp/antixray-artifacts /tmp/antixray-bench-classes /tmp/antixray-bench-workdir
+          repo_root="$(pwd)"
+          cp_libs="$(find "$repo_root/smoke/libraries" -name '*.jar' | paste -sd: -)"
+          full_cp="$repo_root/work/source.jar:$repo_root/work/new-api.jar:$repo_root/tools-sv/annotations.jar:$repo_root/tools-sv/checker.jar:$repo_root/tools-sv/bstats-base.jar:${cp_libs}"
+          javac -proc:none -nowarn --add-modules jdk.incubator.vector -cp "$full_cp" -d /tmp/antixray-bench-classes tools-sv/AntiXrayBench.java
+          (
+            cd /tmp/antixray-bench-workdir
+            java -Xms512m -Xmx1024m -XX:+UseParallelGC --add-modules jdk.incubator.vector \
+              -Dantixray.baselineJar="$repo_root/work/latest.jar" \
+              -cp "/tmp/antixray-bench-classes:${full_cp}" \
+              io.papermc.paper.antixray.AntiXrayBench \
+              --json /tmp/antixray-artifacts/antixray-bench.json
+          ) | tee /tmp/antixray-artifacts/antixray-bench.txt
+
+      - name: Run disposable runtime server + TCP wire probe
+        shell: bash
+        run: |
+          mkdir -p /tmp/antixray-artifacts
+          python3 tools-sv/antixray_probe/run_probe.py \
+            --report /tmp/antixray-artifacts/antixray-probe.json \
+            --log /tmp/antixray-artifacts/antixray-probe.log
+
+      - name: Publish summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## AntiXrayBench ABBA"
+            if [ -f /tmp/antixray-artifacts/antixray-bench.txt ]; then
+              cat /tmp/antixray-artifacts/antixray-bench.txt
+            fi
+            echo ""
+            echo "## Bench JSON"
+            echo '```json'
+            [ -f /tmp/antixray-artifacts/antixray-bench.json ] && cat /tmp/antixray-artifacts/antixray-bench.json
+            echo '```'
+            echo ""
+            echo "## Probe JSON"
+            echo '```json'
+            [ -f /tmp/antixray-artifacts/antixray-probe.json ] && cat /tmp/antixray-artifacts/antixray-probe.json
+            echo '```'
+            echo ""
+            echo "## Probe Log Tail"
+            echo '```text'
+            [ -f /tmp/antixray-artifacts/antixray-probe.log ] && tail -n 80 /tmp/antixray-artifacts/antixray-probe.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Anti-Xray benchmark and probe artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: antixray-evidence-${{ github.run_id }}
+          path: /tmp/antixray-artifacts/*
+          if-no-files-found: warn
+          retention-days: 14

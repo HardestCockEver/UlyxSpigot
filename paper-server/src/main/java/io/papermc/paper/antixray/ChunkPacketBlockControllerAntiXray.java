@@ -3,6 +3,7 @@ package io.papermc.paper.antixray;
 import io.papermc.paper.configuration.WorldConfiguration;
 import io.papermc.paper.configuration.type.EngineMode;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.LinkedList;
 import java.util.List;
@@ -16,6 +17,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.ServerPlayerGameMode;
@@ -39,6 +41,11 @@ public final class ChunkPacketBlockControllerAntiXray extends ChunkPacketBlockCo
 
     private static final Palette<BlockState> GLOBAL_BLOCKSTATE_PALETTE = new GlobalPalette<>(Block.BLOCK_STATE_REGISTRY);
     private static final LevelChunkSection EMPTY_SECTION = null;
+    private static final byte FLAG_TRANSPARENT = 1;
+    private static final byte FLAG_NON_OBFUSCATE = 2;
+
+    private static final ThreadLocal<ObfuscateContext> CONTEXT = ThreadLocal.withInitial(ObfuscateContext::new);
+
     private final Executor executor;
     private final EngineMode engineMode;
     private final int maxBlockHeight;
@@ -55,9 +62,11 @@ public final class ChunkPacketBlockControllerAntiXray extends ChunkPacketBlockCo
     private final int[] presetBlockStateBitsDeepslateGlobal;
     private final int[] presetBlockStateBitsNetherrackGlobal;
     private final int[] presetBlockStateBitsEndStoneGlobal;
-    private final boolean[] solidGlobal = new boolean[Block.BLOCK_STATE_REGISTRY.size()];
-    private final boolean[] obfuscateGlobal = new boolean[Block.BLOCK_STATE_REGISTRY.size()];
-    private final LevelChunkSection[] emptyNearbyChunkSections = {EMPTY_SECTION, EMPTY_SECTION, EMPTY_SECTION, EMPTY_SECTION};
+    private final int presetBlockStatesFullLength;
+    // Packed per-global-BlockState flags: bit 0 = !solid (transparent), bit 1 = !obfuscate.
+    // Replaces separate solidGlobal + obfuscateGlobal boolean[] tables so lookup fits in L1 cache.
+    private final byte[] flagsGlobal = new byte[Block.BLOCK_STATE_REGISTRY.size()];
+    private final boolean anyGlobalObfuscatable;
     private final int maxBlockHeightUpdatePosition;
 
     public ChunkPacketBlockControllerAntiXray(Level level, Executor executor) {
@@ -78,16 +87,16 @@ public final class ChunkPacketBlockControllerAntiXray extends ChunkPacketBlockCo
             presetBlockStatesNetherrack = new BlockState[]{Blocks.NETHERRACK.defaultBlockState()};
             presetBlockStatesEndStone = new BlockState[]{Blocks.END_STONE.defaultBlockState()};
             presetBlockStateBitsGlobal = null;
-            presetBlockStateBitsStoneGlobal = new int[]{GLOBAL_BLOCKSTATE_PALETTE.idFor(Blocks.STONE.defaultBlockState(), PaletteResize.noResizeExpected())};
-            presetBlockStateBitsDeepslateGlobal = new int[]{GLOBAL_BLOCKSTATE_PALETTE.idFor(Blocks.DEEPSLATE.defaultBlockState(), PaletteResize.noResizeExpected())};
-            presetBlockStateBitsNetherrackGlobal = new int[]{GLOBAL_BLOCKSTATE_PALETTE.idFor(Blocks.NETHERRACK.defaultBlockState(), PaletteResize.noResizeExpected())};
-            presetBlockStateBitsEndStoneGlobal = new int[]{GLOBAL_BLOCKSTATE_PALETTE.idFor(Blocks.END_STONE.defaultBlockState(), PaletteResize.noResizeExpected())};
+            presetBlockStateBitsStoneGlobal = new int[]{stateId(Blocks.STONE.defaultBlockState())};
+            presetBlockStateBitsDeepslateGlobal = new int[]{stateId(Blocks.DEEPSLATE.defaultBlockState())};
+            presetBlockStateBitsNetherrackGlobal = new int[]{stateId(Blocks.NETHERRACK.defaultBlockState())};
+            presetBlockStateBitsEndStoneGlobal = new int[]{stateId(Blocks.END_STONE.defaultBlockState())};
+            presetBlockStatesFullLength = 1;
         } else {
             toObfuscate = new ArrayList<>(paperWorldConfig.replacementBlocks);
             List<BlockState> presetBlockStateList = new LinkedList<>();
 
             for (Block block : paperWorldConfig.hiddenBlocks) {
-
                 if (!(block instanceof EntityBlock)) {
                     toObfuscate.add(block);
                     presetBlockStateList.add(block.defaultBlockState());
@@ -107,45 +116,61 @@ public final class ChunkPacketBlockControllerAntiXray extends ChunkPacketBlockCo
             presetBlockStateBitsGlobal = new int[presetBlockStatesFull.length];
 
             for (int i = 0; i < presetBlockStatesFull.length; i++) {
-                presetBlockStateBitsGlobal[i] = GLOBAL_BLOCKSTATE_PALETTE.idFor(presetBlockStatesFull[i], PaletteResize.noResizeExpected());
+                presetBlockStateBitsGlobal[i] = stateId(presetBlockStatesFull[i]);
             }
 
             presetBlockStateBitsStoneGlobal = null;
             presetBlockStateBitsDeepslateGlobal = null;
             presetBlockStateBitsNetherrackGlobal = null;
             presetBlockStateBitsEndStoneGlobal = null;
+            presetBlockStatesFullLength = presetBlockStatesFull.length;
         }
 
-        for (Block block : toObfuscate) {
+        Arrays.fill(flagsGlobal, FLAG_NON_OBFUSCATE);
+        boolean hasAnyObfuscate = false;
 
+        for (Block block : toObfuscate) {
             // Don't obfuscate air because air causes unnecessary block updates and causes block updates to fail in the void
             if (block != null && !block.defaultBlockState().isAir()) {
                 // Replace all block states of a specified block
                 for (BlockState blockState : block.getStateDefinition().getPossibleStates()) {
-                    obfuscateGlobal[GLOBAL_BLOCKSTATE_PALETTE.idFor(blockState, PaletteResize.noResizeExpected())] = true;
+                    flagsGlobal[stateId(blockState)] &= ~FLAG_NON_OBFUSCATE;
+                    hasAnyObfuscate = true;
                 }
             }
         }
+        anyGlobalObfuscatable = hasAnyObfuscate;
 
         EmptyLevelChunk emptyChunk = new EmptyLevelChunk(level, new ChunkPos(0, 0), MinecraftServer.getServer().registryAccess().lookupOrThrow(Registries.BIOME).getOrThrow(Biomes.PLAINS));
         BlockPos zeroPos = new BlockPos(0, 0, 0);
 
-        for (int i = 0; i < solidGlobal.length; i++) {
+        for (int i = 0; i < flagsGlobal.length; i++) {
             BlockState blockState = GLOBAL_BLOCKSTATE_PALETTE.valueFor(i);
 
             if (blockState != null) {
-                solidGlobal[i] = blockState.isRedstoneConductor(emptyChunk, zeroPos)
-                    && !blockState.is(Blocks.SPAWNER) && !blockState.is(Blocks.BARRIER) && !blockState.is(Blocks.SHULKER_BOX) && !blockState.is(Blocks.SLIME_BLOCK) && !blockState.is(Blocks.MANGROVE_ROOTS) || paperWorldConfig.lavaObscures && blockState == Blocks.LAVA.defaultBlockState();
+                boolean solid = blockState.isRedstoneConductor(emptyChunk, zeroPos)
+                    && !blockState.is(Blocks.SPAWNER) && !blockState.is(Blocks.BARRIER) && !blockState.is(Blocks.SHULKER_BOX) && !blockState.is(Blocks.SLIME_BLOCK) && !blockState.is(Blocks.MANGROVE_ROOTS)
+                    || paperWorldConfig.lavaObscures && blockState == Blocks.LAVA.defaultBlockState();
                 // Comparing blockState == Blocks.LAVA.defaultBlockState() instead of blockState.is(Blocks.LAVA) ensures that only "stationary lava" is used
                 // shulker box checks TE.
+                if (!solid) {
+                    flagsGlobal[i] |= FLAG_TRANSPARENT;
+                }
+            } else {
+                flagsGlobal[i] |= FLAG_TRANSPARENT;
             }
         }
 
         maxBlockHeightUpdatePosition = maxBlockHeight + updateRadius - 1;
     }
 
+    private static int stateId(BlockState state) {
+        int id = Block.BLOCK_STATE_REGISTRY.getId(state);
+        return id == -1 ? 0 : id;
+    }
+
     private int getPresetBlockStatesFullLength() {
-        return engineMode == EngineMode.HIDE ? 1 : presetBlockStatesFull.length;
+        return presetBlockStatesFullLength;
     }
 
     @Override
@@ -200,416 +225,557 @@ public final class ChunkPacketBlockControllerAntiXray extends ChunkPacketBlockCo
         executor.execute((Runnable) chunkPacketInfo);
     }
 
-    // Actually these fields should be variables inside the obfuscate method but in sync mode or with SingleThreadExecutor in async mode it's okay (even without ThreadLocal)
-    // If an ExecutorService with multiple threads is used, ThreadLocal must be used here
-    private final ThreadLocal<int[]> presetBlockStateBits = ThreadLocal.withInitial(() -> new int[getPresetBlockStatesFullLength()]);
-    private static final ThreadLocal<boolean[]> SOLID = ThreadLocal.withInitial(() -> new boolean[Block.BLOCK_STATE_REGISTRY.size()]);
-    private static final ThreadLocal<boolean[]> OBFUSCATE = ThreadLocal.withInitial(() -> new boolean[Block.BLOCK_STATE_REGISTRY.size()]);
-    // These boolean arrays represent chunk layers, true means don't obfuscate, false means obfuscate
-    private static final ThreadLocal<boolean[][]> CURRENT = ThreadLocal.withInitial(() -> new boolean[16][16]);
-    private static final ThreadLocal<boolean[][]> NEXT = ThreadLocal.withInitial(() -> new boolean[16][16]);
-    private static final ThreadLocal<boolean[][]> NEXT_NEXT = ThreadLocal.withInitial(() -> new boolean[16][16]);
-
     public void obfuscate(ChunkPacketInfoAntiXray chunkPacketInfoAntiXray) {
-        int[] presetBlockStateBits = this.presetBlockStateBits.get();
-        boolean[] solid = SOLID.get();
-        boolean[] obfuscate = OBFUSCATE.get();
-        boolean[][] current = CURRENT.get();
-        boolean[][] next = NEXT.get();
-        boolean[][] nextNext = NEXT_NEXT.get();
-        // bitStorageReader, bitStorageWriter and nearbyChunkSections could also be reused (with ThreadLocal if necessary) but it's not worth it
-        BitStorageReader bitStorageReader = new BitStorageReader();
-        BitStorageWriter bitStorageWriter = new BitStorageWriter();
-        LevelChunkSection[] nearbyChunkSections = new LevelChunkSection[4];
-        LevelChunk chunk = chunkPacketInfoAntiXray.getChunk();
-        Level level = chunk.getLevel();
-        int maxChunkSectionIndex = Math.min((maxBlockHeight >> 4) - chunk.getMinSectionY(), chunk.getSectionsCount()) - 1;
-        boolean[] solidTemp = null;
-        boolean[] obfuscateTemp = null;
-        bitStorageReader.setBuffer(chunkPacketInfoAntiXray.getBuffer());
-        bitStorageWriter.setBuffer(chunkPacketInfoAntiXray.getBuffer());
-        int numberOfBlocks = presetBlockStateBits.length;
-        // Keep the lambda expressions as simple as possible. They are used very frequently.
-        LayeredIntSupplier random = numberOfBlocks == 1 ? (() -> 0) : engineMode == EngineMode.OBFUSCATE_LAYER ? new LayeredIntSupplier() {
-            // engine-mode: 3
-            private int state;
-            private int next;
+        obfuscateInternal(chunkPacketInfoAntiXray, null, null);
+    }
 
-            {
-                while ((state = ThreadLocalRandom.current().nextInt()) == 0) ;
-            }
+    /**
+     * Deterministic entrypoint using a custom per-block replacement index supplier (invoked once per
+     * obfuscated block in exact (section, y, z, x) order), or default RNG if {@code blockRandom == null}.
+     */
+    public void obfuscate(ChunkPacketInfoAntiXray chunkPacketInfoAntiXray, IntSupplier blockRandom) {
+        obfuscateInternal(chunkPacketInfoAntiXray, null, blockRandom);
+    }
 
-            @Override
-            public void nextLayer() {
-                // https://en.wikipedia.org/wiki/Xorshift
-                state ^= state << 13;
-                state ^= state >>> 17;
-                state ^= state << 5;
-                // https://www.pcg-random.org/posts/bounded-rands.html
-                next = (int) ((Integer.toUnsignedLong(state) * numberOfBlocks) >>> 32);
-            }
+    /**
+     * Deterministic entrypoint seeding Paper's xorshift RNG from {@code seedSupplier} instead of
+     * {@link ThreadLocalRandom}.
+     */
+    public void obfuscateWithSeed(ChunkPacketInfoAntiXray chunkPacketInfoAntiXray, IntSupplier seedSupplier) {
+        obfuscateInternal(chunkPacketInfoAntiXray, seedSupplier, null);
+    }
 
-            @Override
-            public int getAsInt() {
-                return next;
-            }
-        } : new LayeredIntSupplier() {
-            // engine-mode: 2
-            private int state;
+    private void obfuscateInternal(ChunkPacketInfoAntiXray chunkPacketInfoAntiXray, IntSupplier seedSupplier, IntSupplier customBlockRandom) {
+        final ObfuscateContext ctx = CONTEXT.get();
+        final int numberOfBlocks = getPresetBlockStatesFullLength();
+        final int[] presetBlockStateBits = ctx.ensurePresetBits(numberOfBlocks);
+        final BitStorageReader bitStorageReader = ctx.reader;
+        final BitStorageWriter bitStorageWriter = ctx.writer;
+        int[] current = ctx.current;
+        int[] next = ctx.next;
+        int[] nextNext = ctx.nextNext;
 
-            {
-                while ((state = ThreadLocalRandom.current().nextInt()) == 0) ;
-            }
+        final LevelChunk chunk = chunkPacketInfoAntiXray.getChunk();
+        final Level level = chunk.getLevel();
+        final LevelChunkSection[] chunkSections = chunk.getSections();
+        final int sectionsCount = chunk.getSectionsCount();
+        final int minSectionY = chunk.getMinSectionY();
+        final int maxChunkSectionIndex = Math.min((maxBlockHeight >> 4) - minSectionY, sectionsCount) - 1;
 
-            @Override
-            public int getAsInt() {
-                // https://en.wikipedia.org/wiki/Xorshift
-                state ^= state << 13;
-                state ^= state >>> 17;
-                state ^= state << 5;
-                // https://www.pcg-random.org/posts/bounded-rands.html
-                return (int) ((Integer.toUnsignedLong(state) * numberOfBlocks) >>> 32);
+        // RNG mode (initialized before early-exit so even ThreadLocalRandom draw count matches Paper when maxChunkSectionIndex < 0):
+        // 0 = single replacement block (constant index 0, zero RNG draws)
+        // 2 = EngineMode.OBFUSCATE (xorshift draw per obfuscated block)
+        // 3 = EngineMode.OBFUSCATE_LAYER (xorshift draw once per nextLayer(), constant within layer)
+        // 4 = custom IntSupplier passed directly
+        final int rngMode;
+        int rngState = 0;
+        int layerRandomIndex = 0;
+        if (customBlockRandom != null) {
+            rngMode = 4;
+        } else if (numberOfBlocks == 1) {
+            rngMode = 0;
+        } else if (engineMode == EngineMode.OBFUSCATE_LAYER) {
+            rngMode = 3;
+            if (seedSupplier != null) {
+                while ((rngState = seedSupplier.getAsInt()) == 0) ;
+            } else {
+                while ((rngState = ThreadLocalRandom.current().nextInt()) == 0) ;
             }
-        };
+        } else {
+            rngMode = 2;
+            if (seedSupplier != null) {
+                while ((rngState = seedSupplier.getAsInt()) == 0) ;
+            } else {
+                while ((rngState = ThreadLocalRandom.current().nextInt()) == 0) ;
+            }
+        }
+
+        if (maxChunkSectionIndex < 0) {
+            chunkPacketInfoAntiXray.getChunkPacket().setReady(true);
+            return;
+        }
+
+        final byte[] buffer = chunkPacketInfoAntiXray.getBuffer();
+        bitStorageReader.setBuffer(buffer);
+        bitStorageWriter.setBuffer(buffer);
+
+        final LevelChunk[] nearbyChunks = chunkPacketInfoAntiXray.getNearbyChunks();
+        final LevelChunk nearby0 = nearbyChunks[0];
+        final LevelChunk nearby1 = nearbyChunks[1];
+        final LevelChunk nearby2 = nearbyChunks[2];
+        final LevelChunk nearby3 = nearbyChunks[3];
+        final LevelChunkSection[] nearbySections0 = nearby0 == null ? null : nearby0.getSections();
+        final LevelChunkSection[] nearbySections1 = nearby1 == null ? null : nearby1.getSections();
+        final LevelChunkSection[] nearbySections2 = nearby2 == null ? null : nearby2.getSections();
+        final LevelChunkSection[] nearbySections3 = nearby3 == null ? null : nearby3.getSections();
+
+        byte[] flagsTemp = null;
 
         for (int chunkSectionIndex = 0; chunkSectionIndex <= maxChunkSectionIndex; chunkSectionIndex++) {
             if (chunkPacketInfoAntiXray.isWritten(chunkSectionIndex) && chunkPacketInfoAntiXray.getPresetValues(chunkSectionIndex) != null) {
-                int[] presetBlockStateBitsTemp;
+                final boolean belowNotObfuscated = chunkSectionIndex == 0
+                    || !chunkPacketInfoAntiXray.isWritten(chunkSectionIndex - 1)
+                    || chunkPacketInfoAntiXray.getPresetValues(chunkSectionIndex - 1) == null;
 
-                if (chunkPacketInfoAntiXray.getPalette(chunkSectionIndex) instanceof GlobalPalette) {
+                if (belowNotObfuscated) {
+                    flagsTemp = readPaletteFlags(chunkPacketInfoAntiXray.getPalette(chunkSectionIndex), ctx);
+                }
+
+                final boolean aboveNotObfuscated = chunkSectionIndex == maxChunkSectionIndex
+                    || !chunkPacketInfoAntiXray.isWritten(chunkSectionIndex + 1)
+                    || chunkPacketInfoAntiXray.getPresetValues(chunkSectionIndex + 1) == null;
+
+                // Fast path: section palette contains zero obfuscatable block states (very common in HIDE mode).
+                // Zero blocks in this section can ever be written or trigger block-level RNG draws; we only preserve
+                // exact layer-RNG advancement and (if section S + 1 is obfuscated) prime S + 1 from layer y = 15.
+                if (!ctx.paletteHasObfuscatable) {
+                    if (rngMode == 3) {
+                        for (int y = 0; y < 15; y++) {
+                            rngState ^= rngState << 13;
+                            rngState ^= rngState >>> 17;
+                            rngState ^= rngState << 5;
+                        }
+                    } else if (rngMode == 4 && customBlockRandom instanceof LayeredIntSupplier layered) {
+                        for (int y = 0; y < 15; y++) {
+                            layered.nextLayer();
+                        }
+                    }
+
+                    if (aboveNotObfuscated) {
+                        if (chunkSectionIndex != sectionsCount - 1 && chunkSections[chunkSectionIndex + 1] != EMPTY_SECTION) {
+                            if (rngMode == 3) {
+                                rngState ^= rngState << 13;
+                                rngState ^= rngState >>> 17;
+                                rngState ^= rngState << 5;
+                                layerRandomIndex = (int) ((Integer.toUnsignedLong(rngState) * numberOfBlocks) >>> 32);
+                            } else if (rngMode == 4 && customBlockRandom instanceof LayeredIntSupplier layered) {
+                                layered.nextLayer();
+                            }
+                        }
+                    } else {
+                        // Read only layer y = 15 of the current section to obtain its transparency mask for S + 1.
+                        int sBits = chunkPacketInfoAntiXray.getBits(chunkSectionIndex);
+                        if (sBits > 0) {
+                            int vpl = 64 / sBits;
+                            bitStorageReader.setBits(sBits);
+                            bitStorageReader.setPosition(chunkPacketInfoAntiXray.getIndex(chunkSectionIndex) + ((3840 / vpl) << 3), 3840 % vpl);
+                            for (int z = 0; z < 16; z++) {
+                                next[z] = bitStorageReader.readRowFlags(flagsTemp) & 0xFFFF;
+                            }
+                        } else {
+                            int t = (flagsTemp[0] & FLAG_TRANSPARENT) != 0 ? 0xFFFF : 0;
+                            Arrays.fill(next, t);
+                        }
+
+                        bitStorageReader.setBits(chunkPacketInfoAntiXray.getBits(chunkSectionIndex + 1));
+                        bitStorageReader.setIndex(chunkPacketInfoAntiXray.getIndex(chunkSectionIndex + 1));
+                        flagsTemp = readPaletteFlags(chunkPacketInfoAntiXray.getPalette(chunkSectionIndex + 1), ctx);
+                        if (rngMode == 3) {
+                            rngState ^= rngState << 13;
+                            rngState ^= rngState >>> 17;
+                            rngState ^= rngState << 5;
+                            layerRandomIndex = (int) ((Integer.toUnsignedLong(rngState) * numberOfBlocks) >>> 32);
+                        } else if (rngMode == 4 && customBlockRandom instanceof LayeredIntSupplier layered) {
+                            layered.nextLayer();
+                        }
+                        if (ctx.paletteHasObfuscatable) {
+                            primeLayerFromReader(bitStorageReader, flagsTemp, next, nextNext);
+                        }
+                    }
+                    continue;
+                }
+
+                int[] presetBlockStateBitsTemp;
+                Palette<BlockState> sectionPalette = chunkPacketInfoAntiXray.getPalette(chunkSectionIndex);
+                if (sectionPalette instanceof GlobalPalette) {
                     if (engineMode == EngineMode.HIDE) {
                         presetBlockStateBitsTemp = switch (level.getWorld().getEnvironment()) {
                             case NETHER -> presetBlockStateBitsNetherrackGlobal;
                             case THE_END -> presetBlockStateBitsEndStoneGlobal;
-                            default -> chunkSectionIndex + chunk.getMinSectionY() < 0 ? presetBlockStateBitsDeepslateGlobal : presetBlockStateBitsStoneGlobal;
+                            default -> chunkSectionIndex + minSectionY < 0 ? presetBlockStateBitsDeepslateGlobal : presetBlockStateBitsStoneGlobal;
                         };
                     } else {
                         presetBlockStateBitsTemp = presetBlockStateBitsGlobal;
                     }
                 } else {
                     // If it's presetBlockStates, use this.presetBlockStatesFull instead
-                    BlockState[] presetBlockStatesFull = chunkPacketInfoAntiXray.getPresetValues(chunkSectionIndex) == presetBlockStates ? this.presetBlockStatesFull : chunkPacketInfoAntiXray.getPresetValues(chunkSectionIndex);
+                    BlockState[] presetFull = chunkPacketInfoAntiXray.getPresetValues(chunkSectionIndex) == presetBlockStates
+                        ? this.presetBlockStatesFull
+                        : chunkPacketInfoAntiXray.getPresetValues(chunkSectionIndex);
                     presetBlockStateBitsTemp = presetBlockStateBits;
 
-                    for (int i = 0; i < presetBlockStateBitsTemp.length; i++) {
-                        // This is thread safe because we only request IDs that are guaranteed to be in the palette and are visible
-                        // For more details see the comments in the readPalette method
-                        presetBlockStateBitsTemp[i] = chunkPacketInfoAntiXray.getPalette(chunkSectionIndex).idFor(presetBlockStatesFull[i], PaletteResize.noResizeExpected());
+                    for (int i = 0; i < numberOfBlocks; i++) {
+                        presetBlockStateBitsTemp[i] = sectionPalette.idFor(presetFull[i], PaletteResize.noResizeExpected());
                     }
                 }
 
                 bitStorageWriter.setIndex(chunkPacketInfoAntiXray.getIndex(chunkSectionIndex));
 
-                // Check if the chunk section below was not obfuscated
-                if (chunkSectionIndex == 0 || !chunkPacketInfoAntiXray.isWritten(chunkSectionIndex - 1) || chunkPacketInfoAntiXray.getPresetValues(chunkSectionIndex - 1) == null) {
-                    // If so, initialize some stuff
+                if (belowNotObfuscated) {
                     bitStorageReader.setBits(chunkPacketInfoAntiXray.getBits(chunkSectionIndex));
                     bitStorageReader.setIndex(chunkPacketInfoAntiXray.getIndex(chunkSectionIndex));
-                    solidTemp = readPalette(chunkPacketInfoAntiXray.getPalette(chunkSectionIndex), solid, solidGlobal);
-                    obfuscateTemp = readPalette(chunkPacketInfoAntiXray.getPalette(chunkSectionIndex), obfuscate, obfuscateGlobal);
-                    // Read the blocks of the upper layer of the chunk section below if it exists
-                    LevelChunkSection belowChunkSection = null;
-                    boolean skipFirstLayer = chunkSectionIndex == 0 || (belowChunkSection = chunk.getSections()[chunkSectionIndex - 1]) == EMPTY_SECTION;
-
-                    for (int z = 0; z < 16; z++) {
-                        for (int x = 0; x < 16; x++) {
-                            current[z][x] = true;
-                            next[z][x] = skipFirstLayer || isTransparent(belowChunkSection, x, 15, z);
+                    LevelChunkSection belowChunkSection = chunkSectionIndex == 0 ? EMPTY_SECTION : chunkSections[chunkSectionIndex - 1];
+                    if (belowChunkSection == EMPTY_SECTION || belowChunkSection.hasOnlyAir()) {
+                        Arrays.fill(next, 0xFFFF);
+                    } else {
+                        for (int z = 0; z < 16; z++) {
+                            int rowMask = 0;
+                            for (int x = 0; x < 16; x++) {
+                                if (isTransparent(belowChunkSection, x, 15, z)) {
+                                    rowMask |= 1 << x;
+                                }
+                            }
+                            next[z] = rowMask;
                         }
                     }
-
-                    // Abuse the obfuscateLayer method to read the blocks of the first layer of the current chunk section
-                    bitStorageWriter.setBits(0);
-                    obfuscateLayer(-1, bitStorageReader, bitStorageWriter, solidTemp, obfuscateTemp, presetBlockStateBitsTemp, current, next, nextNext, emptyNearbyChunkSections, random);
+                    primeLayerFromReader(bitStorageReader, flagsTemp, next, nextNext);
                 }
 
                 bitStorageWriter.setBits(chunkPacketInfoAntiXray.getBits(chunkSectionIndex));
-                nearbyChunkSections[0] = chunkPacketInfoAntiXray.getNearbyChunks()[0] == null ? EMPTY_SECTION : chunkPacketInfoAntiXray.getNearbyChunks()[0].getSections()[chunkSectionIndex];
-                nearbyChunkSections[1] = chunkPacketInfoAntiXray.getNearbyChunks()[1] == null ? EMPTY_SECTION : chunkPacketInfoAntiXray.getNearbyChunks()[1].getSections()[chunkSectionIndex];
-                nearbyChunkSections[2] = chunkPacketInfoAntiXray.getNearbyChunks()[2] == null ? EMPTY_SECTION : chunkPacketInfoAntiXray.getNearbyChunks()[2].getSections()[chunkSectionIndex];
-                nearbyChunkSections[3] = chunkPacketInfoAntiXray.getNearbyChunks()[3] == null ? EMPTY_SECTION : chunkPacketInfoAntiXray.getNearbyChunks()[3].getSections()[chunkSectionIndex];
+                LevelChunkSection s0 = nearbySections0 == null ? EMPTY_SECTION : nearbySections0[chunkSectionIndex];
+                LevelChunkSection s1 = nearbySections1 == null ? EMPTY_SECTION : nearbySections1[chunkSectionIndex];
+                LevelChunkSection s2 = nearbySections2 == null ? EMPTY_SECTION : nearbySections2[chunkSectionIndex];
+                LevelChunkSection s3 = nearbySections3 == null ? EMPTY_SECTION : nearbySections3[chunkSectionIndex];
+                if (s0 != EMPTY_SECTION && s0.hasOnlyAir()) s0 = EMPTY_SECTION;
+                if (s1 != EMPTY_SECTION && s1.hasOnlyAir()) s1 = EMPTY_SECTION;
+                if (s2 != EMPTY_SECTION && s2.hasOnlyAir()) s2 = EMPTY_SECTION;
+                if (s3 != EMPTY_SECTION && s3.hasOnlyAir()) s3 = EMPTY_SECTION;
 
-                // Obfuscate all layers of the current chunk section except the upper one
+                // Obfuscate layers y = 0..14
                 for (int y = 0; y < 15; y++) {
-                    boolean[][] temp = current;
+                    int[] temp = current;
                     current = next;
                     next = nextNext;
                     nextNext = temp;
-                    random.nextLayer();
-                    obfuscateLayer(y, bitStorageReader, bitStorageWriter, solidTemp, obfuscateTemp, presetBlockStateBitsTemp, current, next, nextNext, nearbyChunkSections, random);
+                    if (rngMode == 3) {
+                        rngState ^= rngState << 13;
+                        rngState ^= rngState >>> 17;
+                        rngState ^= rngState << 5;
+                        layerRandomIndex = (int) ((Integer.toUnsignedLong(rngState) * numberOfBlocks) >>> 32);
+                    } else if (rngMode == 4 && customBlockRandom instanceof LayeredIntSupplier layered) {
+                        layered.nextLayer();
+                    }
+                    rngState = obfuscateLayerBitmask(
+                        y, bitStorageReader, bitStorageWriter, flagsTemp, presetBlockStateBitsTemp, numberOfBlocks,
+                        current, next, nextNext, s0, s1, s2, s3, rngMode, rngState, layerRandomIndex, customBlockRandom
+                    );
                 }
 
-                // Check if the chunk section above doesn't need obfuscation
-                if (chunkSectionIndex == maxChunkSectionIndex || !chunkPacketInfoAntiXray.isWritten(chunkSectionIndex + 1) || chunkPacketInfoAntiXray.getPresetValues(chunkSectionIndex + 1) == null) {
-                    // If so, obfuscate the upper layer of the current chunk section by reading blocks of the first layer from the chunk section above if it exists
+                // Obfuscate upper layer y = 15
+                if (aboveNotObfuscated) {
                     LevelChunkSection aboveChunkSection;
+                    if (chunkSectionIndex != sectionsCount - 1 && (aboveChunkSection = chunkSections[chunkSectionIndex + 1]) != EMPTY_SECTION) {
+                        if (rngMode == 3) {
+                            rngState ^= rngState << 13;
+                            rngState ^= rngState >>> 17;
+                            rngState ^= rngState << 5;
+                            layerRandomIndex = (int) ((Integer.toUnsignedLong(rngState) * numberOfBlocks) >>> 32);
+                        } else if (rngMode == 4 && customBlockRandom instanceof LayeredIntSupplier layered) {
+                            layered.nextLayer();
+                        }
 
-                    if (chunkSectionIndex != chunk.getSectionsCount() - 1 && (aboveChunkSection = chunk.getSections()[chunkSectionIndex + 1]) != EMPTY_SECTION) {
-                        boolean[][] temp = current;
-                        current = next;
-                        next = nextNext;
-                        nextNext = temp;
+                        if (!aboveChunkSection.hasOnlyAir()) {
+                            int[] temp = current;
+                            current = next;
+                            next = nextNext;
+                            nextNext = temp;
 
-                        for (int z = 0; z < 16; z++) {
-                            for (int x = 0; x < 16; x++) {
-                                if (isTransparent(aboveChunkSection, x, 0, z)) {
-                                    current[z][x] = true;
+                            for (int z = 0; z < 16; z++) {
+                                int candidates = (~current[z]) & 0xFFFF;
+                                while (candidates != 0) {
+                                    int x = Integer.numberOfTrailingZeros(candidates);
+                                    if (isTransparent(aboveChunkSection, x, 0, z)) {
+                                        current[z] |= 1 << x;
+                                    }
+                                    candidates &= candidates - 1;
+                                }
+
+                                int writeMask = (~current[z]) & 0xFFFF;
+                                if (writeMask == 0) {
+                                    bitStorageWriter.skip(16);
+                                } else {
+                                    writeMask = filterBorders(15, z, writeMask, s0, s1, s2, s3);
+                                    if (writeMask == 0) {
+                                        bitStorageWriter.skip(16);
+                                    } else {
+                                        rngState = writeRowObfuscated(
+                                            bitStorageWriter, writeMask, presetBlockStateBitsTemp, numberOfBlocks,
+                                            rngMode, rngState, layerRandomIndex, customBlockRandom
+                                        );
+                                    }
                                 }
                             }
                         }
-
-                        // There is nothing to read anymore
-                        bitStorageReader.setBits(0);
-                        solid[0] = true;
-                        random.nextLayer();
-                        obfuscateLayer(15, bitStorageReader, bitStorageWriter, solid, obfuscateTemp, presetBlockStateBitsTemp, current, next, nextNext, nearbyChunkSections, random);
                     }
                 } else {
-                    // If not, initialize the reader and other stuff for the chunk section above to obfuscate the upper layer of the current chunk section
                     bitStorageReader.setBits(chunkPacketInfoAntiXray.getBits(chunkSectionIndex + 1));
                     bitStorageReader.setIndex(chunkPacketInfoAntiXray.getIndex(chunkSectionIndex + 1));
-                    solidTemp = readPalette(chunkPacketInfoAntiXray.getPalette(chunkSectionIndex + 1), solid, solidGlobal);
-                    obfuscateTemp = readPalette(chunkPacketInfoAntiXray.getPalette(chunkSectionIndex + 1), obfuscate, obfuscateGlobal);
-                    boolean[][] temp = current;
+                    flagsTemp = readPaletteFlags(chunkPacketInfoAntiXray.getPalette(chunkSectionIndex + 1), ctx);
+                    int[] temp = current;
                     current = next;
                     next = nextNext;
                     nextNext = temp;
-                    random.nextLayer();
-                    obfuscateLayer(15, bitStorageReader, bitStorageWriter, solidTemp, obfuscateTemp, presetBlockStateBitsTemp, current, next, nextNext, nearbyChunkSections, random);
+                    if (rngMode == 3) {
+                        rngState ^= rngState << 13;
+                        rngState ^= rngState >>> 17;
+                        rngState ^= rngState << 5;
+                        layerRandomIndex = (int) ((Integer.toUnsignedLong(rngState) * numberOfBlocks) >>> 32);
+                    } else if (rngMode == 4 && customBlockRandom instanceof LayeredIntSupplier layered) {
+                        layered.nextLayer();
+                    }
+                    rngState = obfuscateLayerBitmask(
+                        15, bitStorageReader, bitStorageWriter, flagsTemp, presetBlockStateBitsTemp, numberOfBlocks,
+                        current, next, nextNext, s0, s1, s2, s3, rngMode, rngState, layerRandomIndex, customBlockRandom
+                    );
                 }
 
                 bitStorageWriter.flush();
             }
         }
 
+        ctx.current = current;
+        ctx.next = next;
+        ctx.nextNext = nextNext;
         chunkPacketInfoAntiXray.getChunkPacket().setReady(true);
     }
 
-    private void obfuscateLayer(int y, BitStorageReader bitStorageReader, BitStorageWriter bitStorageWriter, boolean[] solid, boolean[] obfuscate, int[] presetBlockStateBits, boolean[][] current, boolean[][] next, boolean[][] nextNext, LevelChunkSection[] nearbyChunkSections, IntSupplier random) {
-        // First block of first line
-        int bits = bitStorageReader.read();
+    private static void primeLayerFromReader(BitStorageReader reader, byte[] flags, int[] next, int[] nextNext) {
+        for (int z = 0; z < 16; z++) {
+            int packed = reader.readRowFlags(flags);
+            int tMask = packed & 0xFFFF;
+            int nMask = packed >>> 16;
+            nextNext[z] = tMask;
+            next[z] |= nMask | (tMask >>> 1) | ((tMask << 1) & 0xFFFF);
+            if (z > 0) {
+                next[z - 1] |= tMask;
+            }
+            if (z < 15) {
+                next[z + 1] |= tMask;
+            }
+        }
+    }
 
-        if (nextNext[0][0] = !solid[bits]) {
-            bitStorageWriter.skip();
-            next[0][1] = true;
-            next[1][0] = true;
+    private int obfuscateLayerBitmask(
+        int y,
+        BitStorageReader reader,
+        BitStorageWriter writer,
+        byte[] flags,
+        int[] presetBlockStateBits,
+        int numberOfBlocks,
+        int[] current,
+        int[] next,
+        int[] nextNext,
+        LevelChunkSection s0,
+        LevelChunkSection s1,
+        LevelChunkSection s2,
+        LevelChunkSection s3,
+        int rngMode,
+        int rngState,
+        int layerRandomIndex,
+        IntSupplier customBlockRandom
+    ) {
+        for (int z = 0; z < 16; z++) {
+            int packed = reader.readRowFlags(flags);
+            int tMask = packed & 0xFFFF;
+            int nMask = packed >>> 16;
+            nextNext[z] = tMask;
+            next[z] |= nMask | (tMask >>> 1) | ((tMask << 1) & 0xFFFF);
+            if (z > 0) {
+                next[z - 1] |= tMask;
+            }
+            if (z < 15) {
+                next[z + 1] |= tMask;
+            }
+
+            int writeMask = (~(tMask | current[z])) & 0xFFFF;
+            if (writeMask == 0) {
+                writer.skip(16);
+                continue;
+            }
+
+            writeMask = filterBorders(y, z, writeMask, s0, s1, s2, s3);
+            if (writeMask == 0) {
+                writer.skip(16);
+                continue;
+            }
+
+            rngState = writeRowObfuscated(
+                writer, writeMask, presetBlockStateBits, numberOfBlocks,
+                rngMode, rngState, layerRandomIndex, customBlockRandom
+            );
+        }
+        return rngState;
+    }
+
+    private static int writeRowObfuscated(
+        BitStorageWriter writer,
+        int writeMask,
+        int[] presetBlockStateBits,
+        int numberOfBlocks,
+        int rngMode,
+        int rngState,
+        int layerRandomIndex,
+        IntSupplier customBlockRandom
+    ) {
+        int cursor = 0;
+        if (rngMode == 0) {
+            int constantValue = presetBlockStateBits[0];
+            while (writeMask != 0) {
+                int x = Integer.numberOfTrailingZeros(writeMask);
+                if (x > cursor) {
+                    writer.skip(x - cursor);
+                }
+                writer.write(constantValue);
+                cursor = x + 1;
+                writeMask &= writeMask - 1;
+            }
+        } else if (rngMode == 3) {
+            int constantValue = presetBlockStateBits[layerRandomIndex];
+            while (writeMask != 0) {
+                int x = Integer.numberOfTrailingZeros(writeMask);
+                if (x > cursor) {
+                    writer.skip(x - cursor);
+                }
+                writer.write(constantValue);
+                cursor = x + 1;
+                writeMask &= writeMask - 1;
+            }
+        } else if (rngMode == 2) {
+            while (writeMask != 0) {
+                int x = Integer.numberOfTrailingZeros(writeMask);
+                if (x > cursor) {
+                    writer.skip(x - cursor);
+                }
+                rngState ^= rngState << 13;
+                rngState ^= rngState >>> 17;
+                rngState ^= rngState << 5;
+                int idx = (int) ((Integer.toUnsignedLong(rngState) * numberOfBlocks) >>> 32);
+                writer.write(presetBlockStateBits[idx]);
+                cursor = x + 1;
+                writeMask &= writeMask - 1;
+            }
         } else {
-            if (current[0][0] || isTransparent(nearbyChunkSections[2], 0, y, 15) || isTransparent(nearbyChunkSections[0], 15, y, 0)) {
-                bitStorageWriter.skip();
-            } else {
-                bitStorageWriter.write(presetBlockStateBits[random.getAsInt()]);
-            }
-        }
-
-        if (!obfuscate[bits]) {
-            next[0][0] = true;
-        }
-
-        // First line
-        for (int x = 1; x < 15; x++) {
-            bits = bitStorageReader.read();
-
-            if (nextNext[0][x] = !solid[bits]) {
-                bitStorageWriter.skip();
-                next[0][x - 1] = true;
-                next[0][x + 1] = true;
-                next[1][x] = true;
-            } else {
-                if (current[0][x] || isTransparent(nearbyChunkSections[2], x, y, 15)) {
-                    bitStorageWriter.skip();
-                } else {
-                    bitStorageWriter.write(presetBlockStateBits[random.getAsInt()]);
+            while (writeMask != 0) {
+                int x = Integer.numberOfTrailingZeros(writeMask);
+                if (x > cursor) {
+                    writer.skip(x - cursor);
                 }
-            }
-
-            if (!obfuscate[bits]) {
-                next[0][x] = true;
-            }
-        }
-
-        // Last block of first line
-        bits = bitStorageReader.read();
-
-        if (nextNext[0][15] = !solid[bits]) {
-            bitStorageWriter.skip();
-            next[0][14] = true;
-            next[1][15] = true;
-        } else {
-            if (current[0][15] || isTransparent(nearbyChunkSections[2], 15, y, 15) || isTransparent(nearbyChunkSections[1], 0, y, 0)) {
-                bitStorageWriter.skip();
-            } else {
-                bitStorageWriter.write(presetBlockStateBits[random.getAsInt()]);
+                int idx = Math.floorMod(customBlockRandom.getAsInt(), numberOfBlocks);
+                writer.write(presetBlockStateBits[idx]);
+                cursor = x + 1;
+                writeMask &= writeMask - 1;
             }
         }
-
-        if (!obfuscate[bits]) {
-            next[0][15] = true;
+        if (cursor < 16) {
+            writer.skip(16 - cursor);
         }
+        return rngState;
+    }
 
-        // All inner lines
-        for (int z = 1; z < 15; z++) {
-            // First block
-            bits = bitStorageReader.read();
-
-            if (nextNext[z][0] = !solid[bits]) {
-                bitStorageWriter.skip();
-                next[z][1] = true;
-                next[z - 1][0] = true;
-                next[z + 1][0] = true;
-            } else {
-                if (current[z][0] || isTransparent(nearbyChunkSections[0], 15, y, z)) {
-                    bitStorageWriter.skip();
-                } else {
-                    bitStorageWriter.write(presetBlockStateBits[random.getAsInt()]);
+    private int filterBorders(
+        int y,
+        int z,
+        int writeMask,
+        LevelChunkSection s0,
+        LevelChunkSection s1,
+        LevelChunkSection s2,
+        LevelChunkSection s3
+    ) {
+        if (z == 0) {
+            if (s2 == EMPTY_SECTION) {
+                return 0;
+            }
+            int m = writeMask;
+            while (m != 0) {
+                int x = Integer.numberOfTrailingZeros(m);
+                if (isTransparent(s2, x, y, 15)) {
+                    writeMask &= ~(1 << x);
                 }
+                m &= m - 1;
             }
-
-            if (!obfuscate[bits]) {
-                next[z][0] = true;
+            if ((writeMask & 1) != 0 && isTransparent(s0, 15, y, 0)) {
+                writeMask &= ~1;
             }
+            if ((writeMask & 0x8000) != 0 && isTransparent(s1, 0, y, 0)) {
+                writeMask &= ~0x8000;
+            }
+            return writeMask;
+        }
 
-            // All inner blocks
-            for (int x = 1; x < 15; x++) {
-                bits = bitStorageReader.read();
-
-                if (nextNext[z][x] = !solid[bits]) {
-                    bitStorageWriter.skip();
-                    next[z][x - 1] = true;
-                    next[z][x + 1] = true;
-                    next[z - 1][x] = true;
-                    next[z + 1][x] = true;
-                } else {
-                    if (current[z][x]) {
-                        bitStorageWriter.skip();
-                    } else {
-                        bitStorageWriter.write(presetBlockStateBits[random.getAsInt()]);
-                    }
+        if (z == 15) {
+            if (s3 == EMPTY_SECTION) {
+                return 0;
+            }
+            int m = writeMask;
+            while (m != 0) {
+                int x = Integer.numberOfTrailingZeros(m);
+                if (isTransparent(s3, x, y, 0)) {
+                    writeMask &= ~(1 << x);
                 }
-
-                if (!obfuscate[bits]) {
-                    next[z][x] = true;
-                }
+                m &= m - 1;
             }
-
-            // Last block
-            bits = bitStorageReader.read();
-
-            if (nextNext[z][15] = !solid[bits]) {
-                bitStorageWriter.skip();
-                next[z][14] = true;
-                next[z - 1][15] = true;
-                next[z + 1][15] = true;
-            } else {
-                if (current[z][15] || isTransparent(nearbyChunkSections[1], 0, y, z)) {
-                    bitStorageWriter.skip();
-                } else {
-                    bitStorageWriter.write(presetBlockStateBits[random.getAsInt()]);
-                }
+            if ((writeMask & 1) != 0 && isTransparent(s0, 15, y, 15)) {
+                writeMask &= ~1;
             }
-
-            if (!obfuscate[bits]) {
-                next[z][15] = true;
+            if ((writeMask & 0x8000) != 0 && isTransparent(s1, 0, y, 15)) {
+                writeMask &= ~0x8000;
             }
+            return writeMask;
         }
 
-        // First block of last line
-        bits = bitStorageReader.read();
-
-        if (nextNext[15][0] = !solid[bits]) {
-            bitStorageWriter.skip();
-            next[15][1] = true;
-            next[14][0] = true;
-        } else {
-            if (current[15][0] || isTransparent(nearbyChunkSections[3], 0, y, 0) || isTransparent(nearbyChunkSections[0], 15, y, 15)) {
-                bitStorageWriter.skip();
-            } else {
-                bitStorageWriter.write(presetBlockStateBits[random.getAsInt()]);
-            }
+        if ((writeMask & 1) != 0 && isTransparent(s0, 15, y, z)) {
+            writeMask &= ~1;
         }
-
-        if (!obfuscate[bits]) {
-            next[15][0] = true;
+        if ((writeMask & 0x8000) != 0 && isTransparent(s1, 0, y, z)) {
+            writeMask &= ~0x8000;
         }
-
-        // Last line
-        for (int x = 1; x < 15; x++) {
-            bits = bitStorageReader.read();
-
-            if (nextNext[15][x] = !solid[bits]) {
-                bitStorageWriter.skip();
-                next[15][x - 1] = true;
-                next[15][x + 1] = true;
-                next[14][x] = true;
-            } else {
-                if (current[15][x] || isTransparent(nearbyChunkSections[3], x, y, 0)) {
-                    bitStorageWriter.skip();
-                } else {
-                    bitStorageWriter.write(presetBlockStateBits[random.getAsInt()]);
-                }
-            }
-
-            if (!obfuscate[bits]) {
-                next[15][x] = true;
-            }
-        }
-
-        // Last block of last line
-        bits = bitStorageReader.read();
-
-        if (nextNext[15][15] = !solid[bits]) {
-            bitStorageWriter.skip();
-            next[15][14] = true;
-            next[14][15] = true;
-        } else {
-            if (current[15][15] || isTransparent(nearbyChunkSections[3], 15, y, 0) || isTransparent(nearbyChunkSections[1], 0, y, 15)) {
-                bitStorageWriter.skip();
-            } else {
-                bitStorageWriter.write(presetBlockStateBits[random.getAsInt()]);
-            }
-        }
-
-        if (!obfuscate[bits]) {
-            next[15][15] = true;
-        }
+        return writeMask;
     }
 
     private boolean isTransparent(LevelChunkSection chunkSection, int x, int y, int z) {
-        if (chunkSection == EMPTY_SECTION) {
+        if (chunkSection == EMPTY_SECTION || chunkSection.hasOnlyAir()) {
             return true;
         }
 
         try {
-            return !solidGlobal[GLOBAL_BLOCKSTATE_PALETTE.idFor(chunkSection.getBlockState(x, y, z), PaletteResize.noResizeExpected())];
+            return (flagsGlobal[stateId(chunkSection.getBlockState(x, y, z))] & FLAG_TRANSPARENT) != 0;
         } catch (MissingPaletteEntryException e) {
             // Race condition / visibility issue / no happens-before relationship
             // We don't care and treat the block as transparent
-            // Internal implementation details of PalettedContainer, LinearPalette, HashMapPalette, CrudeIncrementalIntIdentityHashBiMap, ... guarantee us that no (other) exceptions will occur
             return true;
         }
     }
 
-    private boolean[] readPalette(Palette<BlockState> palette, boolean[] temp, boolean[] global) {
+    private byte[] readPaletteFlags(Palette<BlockState> palette, ObfuscateContext ctx) {
         if (palette instanceof GlobalPalette) {
-            return global;
+            ctx.paletteHasObfuscatable = this.anyGlobalObfuscatable;
+            return this.flagsGlobal;
         }
 
+        byte[] temp = ctx.paletteFlags;
+        byte[] global = this.flagsGlobal;
+        int combinedAnd = FLAG_NON_OBFUSCATE;
         try {
-            for (int i = 0; i < palette.getSize(); i++) {
-                temp[i] = global[GLOBAL_BLOCKSTATE_PALETTE.idFor(palette.valueFor(i), PaletteResize.noResizeExpected())];
+            int size = palette.getSize();
+            for (int i = 0; i < size; i++) {
+                byte f = global[stateId(palette.valueFor(i))];
+                temp[i] = f;
+                combinedAnd &= f;
             }
+            ctx.paletteHasObfuscatable = (combinedAnd & FLAG_NON_OBFUSCATE) == 0;
         } catch (MissingPaletteEntryException e) {
-            // Race condition / visibility issue / no happens-before relationship
-            // We don't care because we at least see the state as it was when the chunk packet was created
-            // Internal implementation details of PalettedContainer, LinearPalette, HashMapPalette, CrudeIncrementalIntIdentityHashBiMap, ... guarantee us that no (other) exceptions will occur until we have all the data that we need here
-            // Since all palettes have a fixed initial maximum size and there is no internal restructuring and no values are removed from palettes, we are also guaranteed to see the data
+            // Race condition / visibility issue: fall back safely to full scan for this section
+            ctx.paletteHasObfuscatable = true;
         }
-
         return temp;
     }
 
     @Override
     public void onBlockChange(Level level, BlockPos blockPos, BlockState newBlockState, BlockState oldBlockState, @Block.UpdateFlags int flags, int maxUpdateDepth) {
-        if (oldBlockState != null && solidGlobal[GLOBAL_BLOCKSTATE_PALETTE.idFor(oldBlockState, PaletteResize.noResizeExpected())] && !solidGlobal[GLOBAL_BLOCKSTATE_PALETTE.idFor(newBlockState, PaletteResize.noResizeExpected())] && blockPos.getY() <= maxBlockHeightUpdatePosition) {
+        if (oldBlockState != null
+            && (flagsGlobal[stateId(oldBlockState)] & FLAG_TRANSPARENT) == 0
+            && (flagsGlobal[stateId(newBlockState)] & FLAG_TRANSPARENT) != 0
+            && blockPos.getY() <= maxBlockHeightUpdatePosition) {
             updateNearbyBlocks(level, blockPos);
         }
     }
@@ -622,6 +788,166 @@ public final class ChunkPacketBlockControllerAntiXray extends ChunkPacketBlockCo
     }
 
     private void updateNearbyBlocks(Level level, BlockPos blockPos) {
+        if (updateRadius <= 0) {
+            return;
+        }
+        if (level.captureTreeGeneration) {
+            updateNearbyBlocksFallback(level, blockPos);
+            return;
+        }
+
+        final ServerChunkCache chunkSource = ((ServerLevel) level).getChunkSource();
+        final int bx = blockPos.getX();
+        final int by = blockPos.getY();
+        final int bz = blockPos.getZ();
+        final int minY = level.getMinY();
+        final int maxY = level.getMaxY();
+        final int minSectionY = level.getMinSectionY();
+        final int centerCx = bx >> 4;
+        final int centerCz = bz >> 4;
+        final LevelChunk centerChunk = chunkSource.getChunkAtIfLoadedImmediately(centerCx, centerCz);
+        final int lx = bx & 15;
+        final int lz = bz & 15;
+
+        if (updateRadius >= 2) {
+            if (lx >= 2 && lx <= 13 && lz >= 2 && lz <= 13) {
+                if (centerChunk == null) {
+                    return;
+                }
+                LevelChunkSection[] sections = centerChunk.getSections();
+                updateInChunk(chunkSource, sections, minY, maxY, minSectionY, bx - 1, by, bz);
+                updateInChunk(chunkSource, sections, minY, maxY, minSectionY, bx - 2, by, bz);
+                updateInChunk(chunkSource, sections, minY, maxY, minSectionY, bx - 1, by - 1, bz);
+                updateInChunk(chunkSource, sections, minY, maxY, minSectionY, bx - 1, by + 1, bz);
+                updateInChunk(chunkSource, sections, minY, maxY, minSectionY, bx - 1, by, bz - 1);
+                updateInChunk(chunkSource, sections, minY, maxY, minSectionY, bx - 1, by, bz + 1);
+                updateInChunk(chunkSource, sections, minY, maxY, minSectionY, bx + 1, by, bz);
+                updateInChunk(chunkSource, sections, minY, maxY, minSectionY, bx + 2, by, bz);
+                updateInChunk(chunkSource, sections, minY, maxY, minSectionY, bx + 1, by - 1, bz);
+                updateInChunk(chunkSource, sections, minY, maxY, minSectionY, bx + 1, by + 1, bz);
+                updateInChunk(chunkSource, sections, minY, maxY, minSectionY, bx + 1, by, bz - 1);
+                updateInChunk(chunkSource, sections, minY, maxY, minSectionY, bx + 1, by, bz + 1);
+                updateInChunk(chunkSource, sections, minY, maxY, minSectionY, bx, by - 1, bz);
+                updateInChunk(chunkSource, sections, minY, maxY, minSectionY, bx, by - 2, bz);
+                updateInChunk(chunkSource, sections, minY, maxY, minSectionY, bx, by - 1, bz - 1);
+                updateInChunk(chunkSource, sections, minY, maxY, minSectionY, bx, by - 1, bz + 1);
+                updateInChunk(chunkSource, sections, minY, maxY, minSectionY, bx, by + 1, bz);
+                updateInChunk(chunkSource, sections, minY, maxY, minSectionY, bx, by + 2, bz);
+                updateInChunk(chunkSource, sections, minY, maxY, minSectionY, bx, by + 1, bz - 1);
+                updateInChunk(chunkSource, sections, minY, maxY, minSectionY, bx, by + 1, bz + 1);
+                updateInChunk(chunkSource, sections, minY, maxY, minSectionY, bx, by, bz - 1);
+                updateInChunk(chunkSource, sections, minY, maxY, minSectionY, bx, by, bz - 2);
+                updateInChunk(chunkSource, sections, minY, maxY, minSectionY, bx, by, bz + 1);
+                updateInChunk(chunkSource, sections, minY, maxY, minSectionY, bx, by, bz + 2);
+                return;
+            }
+
+            updateBorder(chunkSource, centerCx, centerCz, centerChunk, minY, maxY, minSectionY, bx - 1, by, bz);
+            updateBorder(chunkSource, centerCx, centerCz, centerChunk, minY, maxY, minSectionY, bx - 2, by, bz);
+            updateBorder(chunkSource, centerCx, centerCz, centerChunk, minY, maxY, minSectionY, bx - 1, by - 1, bz);
+            updateBorder(chunkSource, centerCx, centerCz, centerChunk, minY, maxY, minSectionY, bx - 1, by + 1, bz);
+            updateBorder(chunkSource, centerCx, centerCz, centerChunk, minY, maxY, minSectionY, bx - 1, by, bz - 1);
+            updateBorder(chunkSource, centerCx, centerCz, centerChunk, minY, maxY, minSectionY, bx - 1, by, bz + 1);
+            updateBorder(chunkSource, centerCx, centerCz, centerChunk, minY, maxY, minSectionY, bx + 1, by, bz);
+            updateBorder(chunkSource, centerCx, centerCz, centerChunk, minY, maxY, minSectionY, bx + 2, by, bz);
+            updateBorder(chunkSource, centerCx, centerCz, centerChunk, minY, maxY, minSectionY, bx + 1, by - 1, bz);
+            updateBorder(chunkSource, centerCx, centerCz, centerChunk, minY, maxY, minSectionY, bx + 1, by + 1, bz);
+            updateBorder(chunkSource, centerCx, centerCz, centerChunk, minY, maxY, minSectionY, bx + 1, by, bz - 1);
+            updateBorder(chunkSource, centerCx, centerCz, centerChunk, minY, maxY, minSectionY, bx + 1, by, bz + 1);
+            updateBorder(chunkSource, centerCx, centerCz, centerChunk, minY, maxY, minSectionY, bx, by - 1, bz);
+            updateBorder(chunkSource, centerCx, centerCz, centerChunk, minY, maxY, minSectionY, bx, by - 2, bz);
+            updateBorder(chunkSource, centerCx, centerCz, centerChunk, minY, maxY, minSectionY, bx, by - 1, bz - 1);
+            updateBorder(chunkSource, centerCx, centerCz, centerChunk, minY, maxY, minSectionY, bx, by - 1, bz + 1);
+            updateBorder(chunkSource, centerCx, centerCz, centerChunk, minY, maxY, minSectionY, bx, by + 1, bz);
+            updateBorder(chunkSource, centerCx, centerCz, centerChunk, minY, maxY, minSectionY, bx, by + 2, bz);
+            updateBorder(chunkSource, centerCx, centerCz, centerChunk, minY, maxY, minSectionY, bx, by + 1, bz - 1);
+            updateBorder(chunkSource, centerCx, centerCz, centerChunk, minY, maxY, minSectionY, bx, by + 1, bz + 1);
+            updateBorder(chunkSource, centerCx, centerCz, centerChunk, minY, maxY, minSectionY, bx, by, bz - 1);
+            updateBorder(chunkSource, centerCx, centerCz, centerChunk, minY, maxY, minSectionY, bx, by, bz - 2);
+            updateBorder(chunkSource, centerCx, centerCz, centerChunk, minY, maxY, minSectionY, bx, by, bz + 1);
+            updateBorder(chunkSource, centerCx, centerCz, centerChunk, minY, maxY, minSectionY, bx, by, bz + 2);
+        } else {
+            // updateRadius == 1
+            if (lx >= 1 && lx <= 14 && lz >= 1 && lz <= 14) {
+                if (centerChunk == null) {
+                    return;
+                }
+                LevelChunkSection[] sections = centerChunk.getSections();
+                updateInChunk(chunkSource, sections, minY, maxY, minSectionY, bx - 1, by, bz);
+                updateInChunk(chunkSource, sections, minY, maxY, minSectionY, bx + 1, by, bz);
+                updateInChunk(chunkSource, sections, minY, maxY, minSectionY, bx, by - 1, bz);
+                updateInChunk(chunkSource, sections, minY, maxY, minSectionY, bx, by + 1, bz);
+                updateInChunk(chunkSource, sections, minY, maxY, minSectionY, bx, by, bz - 1);
+                updateInChunk(chunkSource, sections, minY, maxY, minSectionY, bx, by, bz + 1);
+                return;
+            }
+
+            updateBorder(chunkSource, centerCx, centerCz, centerChunk, minY, maxY, minSectionY, bx - 1, by, bz);
+            updateBorder(chunkSource, centerCx, centerCz, centerChunk, minY, maxY, minSectionY, bx + 1, by, bz);
+            updateBorder(chunkSource, centerCx, centerCz, centerChunk, minY, maxY, minSectionY, bx, by - 1, bz);
+            updateBorder(chunkSource, centerCx, centerCz, centerChunk, minY, maxY, minSectionY, bx, by + 1, bz);
+            updateBorder(chunkSource, centerCx, centerCz, centerChunk, minY, maxY, minSectionY, bx, by, bz - 1);
+            updateBorder(chunkSource, centerCx, centerCz, centerChunk, minY, maxY, minSectionY, bx, by, bz + 1);
+        }
+    }
+
+    private void updateInChunk(
+        ServerChunkCache chunkSource,
+        LevelChunkSection[] sections,
+        int minY,
+        int maxY,
+        int minSectionY,
+        int x,
+        int y,
+        int z
+    ) {
+        if (y < minY || y > maxY) {
+            return;
+        }
+        LevelChunkSection section = sections[(y >> 4) - minSectionY];
+        if (section == EMPTY_SECTION || section.hasOnlyAir()) {
+            return;
+        }
+        BlockState blockState = section.getBlockState(x & 15, y & 15, z & 15);
+        if ((flagsGlobal[stateId(blockState)] & FLAG_NON_OBFUSCATE) == 0) {
+            chunkSource.blockChanged(new BlockPos(x, y, z));
+        }
+    }
+
+    private void updateBorder(
+        ServerChunkCache chunkSource,
+        int centerCx,
+        int centerCz,
+        LevelChunk centerChunk,
+        int minY,
+        int maxY,
+        int minSectionY,
+        int x,
+        int y,
+        int z
+    ) {
+        if (y < minY || y > maxY) {
+            return;
+        }
+        int cx = x >> 4;
+        int cz = z >> 4;
+        LevelChunk chunk = (cx == centerCx && cz == centerCz)
+            ? centerChunk
+            : chunkSource.getChunkAtIfLoadedImmediately(cx, cz);
+        if (chunk == null) {
+            return;
+        }
+        LevelChunkSection section = chunk.getSections()[(y >> 4) - minSectionY];
+        if (section == EMPTY_SECTION || section.hasOnlyAir()) {
+            return;
+        }
+        BlockState blockState = section.getBlockState(x & 15, y & 15, z & 15);
+        if ((flagsGlobal[stateId(blockState)] & FLAG_NON_OBFUSCATE) == 0) {
+            chunkSource.blockChanged(new BlockPos(x, y, z));
+        }
+    }
+
+    private void updateNearbyBlocksFallback(Level level, BlockPos blockPos) {
         if (updateRadius >= 2) {
             BlockPos temp = blockPos.west();
             updateBlock(level, temp);
@@ -655,16 +981,34 @@ public final class ChunkPacketBlockControllerAntiXray extends ChunkPacketBlockCo
             updateBlock(level, blockPos.above());
             updateBlock(level, blockPos.north());
             updateBlock(level, blockPos.south());
-        } else {
-            // Do nothing if updateRadius <= 0 (test mode)
         }
     }
 
     private void updateBlock(Level level, BlockPos blockPos) {
         BlockState blockState = level.getBlockStateIfLoaded(blockPos);
 
-        if (blockState != null && obfuscateGlobal[GLOBAL_BLOCKSTATE_PALETTE.idFor(blockState, PaletteResize.noResizeExpected())]) {
+        if (blockState != null && (flagsGlobal[stateId(blockState)] & FLAG_NON_OBFUSCATE) == 0) {
             ((ServerLevel) level).getChunkSource().blockChanged(blockPos);
+        }
+    }
+
+    private static final class ObfuscateContext {
+        final BitStorageReader reader = new BitStorageReader();
+        final BitStorageWriter writer = new BitStorageWriter();
+        final byte[] paletteFlags = new byte[Block.BLOCK_STATE_REGISTRY.size()];
+        int[] current = new int[16];
+        int[] next = new int[16];
+        int[] nextNext = new int[16];
+        int[] presetBlockStateBits = new int[64];
+        boolean paletteHasObfuscatable;
+
+        int[] ensurePresetBits(int length) {
+            int[] arr = this.presetBlockStateBits;
+            if (arr.length < length) {
+                arr = new int[length];
+                this.presetBlockStateBits = arr;
+            }
+            return arr;
         }
     }
 
