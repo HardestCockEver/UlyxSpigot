@@ -435,9 +435,11 @@ public final class FurnaceRegression {
         env.recipeManager.recipes.byType.put(RecipeType.BLASTING, holder);
         try {
             // Must wake on this exact tick (0-tick latency) even though backoff window has 39 ticks remaining!
+            // Note: BlastFurnace halves vanilla fuel burn duration (Coal = 1600 / 2 = 800 ticks).
             level.gameTime = tick;
             AbstractFurnaceBlockEntity.serverTick(level, pos, level.getBlockState(pos), blast);
-            check(blast.litTimeRemaining == 1600 && blast.cookingTimer == 1, "dynamic recipe registration did not wake sleeping blast furnace in 0 ticks");
+            check(blast.litTimeRemaining == 800 && blast.cookingTimer == 1,
+                "dynamic recipe registration did not wake sleeping blast furnace in 0 ticks (lit=" + blast.litTimeRemaining + ", cook=" + blast.cookingTimer + ")");
         } finally {
             env.recipeManager.recipes.byKey.remove(customKey);
             env.recipeManager.recipes.byType.remove(RecipeType.BLASTING, holder);
