@@ -517,6 +517,12 @@ performance:
     # Throttles the hopper for the specified amount of ticks if target container is full
     # Recommended value: 8
     throttleFullTargetContainer: -1
+  idle-furnace-backoff:
+    # Exponentially back off recipe, item-assembly and 0-burn checks on stalled furnaces, blast furnaces and smokers.
+    # Slot writes, live CraftItemStack mirror edits, recipe updates and fuel-tag reloads wake immediately on the same tick.
+    enabled: false
+    # Upper backoff cap in ticks (1..200). 1 disables backoff even if enabled is true.
+    max-ticks: 40
   # Prevents tile snapshots from being created when using InventoryHolder API (Might cause issues due to breaking original API behavior).
   disableTileSnapshotCreation: false
   # Prevents block snapshots from being created when using BlockState API. Might cause plugin issues (Might cause issues due to breaking original API behavior).

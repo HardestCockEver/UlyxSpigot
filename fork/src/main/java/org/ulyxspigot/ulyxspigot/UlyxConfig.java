@@ -172,6 +172,7 @@ public final class UlyxConfig {
    private static volatile boolean efficientTickLimiter, hopperOptimization, virtualBukkit, virtualChat, optimiseChunkWriting;
    private static volatile int fullTargetCooldown = -1, itemStuckInterval = 1;
    private static volatile int idleHopperMaxTicks;
+   private static volatile int idleFurnaceMaxTicks;
    public static volatile boolean adaptiveTracking;
    public static volatile boolean adaptiveMobAI;
    public static volatile boolean suppressMetadata;
@@ -180,6 +181,7 @@ public final class UlyxConfig {
    private static volatile long playerSaveBudgetNanos;
 
    public static int idleHopperMaxTicks() { return idleHopperMaxTicks; }
+   public static int idleFurnaceMaxTicks() { return idleFurnaceMaxTicks; }
    public static boolean isDirtyInventoryTrackingEnabled() { return dirtyInventoryTracking; }
    public static long playerSaveBudgetNanos() { return playerSaveBudgetNanos; }
    private static volatile int fluidInterval = 1, blockInterval = 1, eventInterval = 1;
@@ -573,6 +575,8 @@ public final class UlyxConfig {
          ? 1000L * Math.clamp(getInt("performance.chunk-send-budget.microseconds", 1000), 100, 20000) : 0L;
       int idleLimit = Math.clamp(getInt("performance.hoppers.idle-backoff.max-ticks", 8), 1, 40);
       idleHopperMaxTicks = hopperOptimization && getBoolean("performance.hoppers.idle-backoff.enabled", false) ? idleLimit : 0;
+      int furnaceIdleLimit = Math.clamp(getInt("performance.idle-furnace-backoff.max-ticks", 40), 1, 200);
+      idleFurnaceMaxTicks = getBoolean("performance.idle-furnace-backoff.enabled", false) ? furnaceIdleLimit : 0;
       dirtyInventoryTracking = getBoolean("performance.dirty-inventory-tracking", false);
       int saveMicros = Math.clamp(getInt("performance.player-autosave-budget.microseconds", 1500), 100, 20000);
       playerSaveBudgetNanos = getBoolean("performance.player-autosave-budget.enabled", false) ? saveMicros * 1000L : 0L;
