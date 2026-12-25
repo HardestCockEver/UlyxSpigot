@@ -276,7 +276,7 @@ public final class FurnaceRegression {
         FurnaceStartSmeltEvent.getHandlerList().register(startListener);
         FurnaceSmeltEvent.getHandlerList().register(smeltListener);
         try {
-            for (int tick = 1; tick <= 680; tick++) {
+            for (int tick = 1; tick <= 750; tick++) {
                 if (tick == 45) {
                     off.setItem(1, new ItemStack(Items.STICK, 2));
                     on.setItem(1, new ItemStack(Items.STICK, 2));
