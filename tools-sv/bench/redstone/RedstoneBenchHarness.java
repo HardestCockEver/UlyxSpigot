@@ -92,13 +92,11 @@ import net.minecraft.world.level.storage.WritableLevelData;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.ticks.LevelChunkTicks;
-import net.minecraft.world.ticks.LevelTickAccess;
 import net.minecraft.world.ticks.LevelTicks;
 import net.minecraft.world.ticks.ScheduledTick;
 import net.minecraft.world.ticks.TickPriority;
 import org.bukkit.Bukkit;
 import org.bukkit.Server;
-import org.bukkit.command.SimpleCommandMap;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.craftbukkit.CraftServer;
 import org.bukkit.craftbukkit.CraftWorld;
@@ -1695,7 +1693,7 @@ public final class RedstoneBenchHarness {
         }
 
         @Override
-        public LevelTickAccess<Block> getBlockTicks() {
+        public LevelTicks<Block> getBlockTicks() {
             return this.blockTicks;
         }
 
@@ -1825,7 +1823,7 @@ public final class RedstoneBenchHarness {
         Field bukkitServer = findField(Bukkit.class, "server");
         bukkitServer.set(null, serverProxy);
 
-        SimplePluginManager spm = new SimplePluginManager(serverProxy, new SimpleCommandMap(serverProxy));
+        SimplePluginManager spm = (SimplePluginManager) UNSAFE.allocateInstance(SimplePluginManager.class);
         spm.paperPluginManager = pmProxy;
 
         CraftServer craftServer = (CraftServer) UNSAFE.allocateInstance(CraftServer.class);
