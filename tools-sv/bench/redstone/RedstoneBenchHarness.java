@@ -1414,6 +1414,7 @@ public final class RedstoneBenchHarness {
 
             // WorldConfiguration (recursively instantiate all ConfigurationPart sections with Paper/Ulyx defaults!)
             WorldConfiguration wc = (WorldConfiguration) UNSAFE.allocateInstance(WorldConfiguration.class);
+            setIfPresent(WorldConfiguration.class, wc, "spigotConfig", swc);
             populateConfigurationParts(wc);
             setIfPresent(Level.class, level, "paperConfig", wc);
 
@@ -1829,12 +1830,12 @@ public final class RedstoneBenchHarness {
                     Constructor<?> innerCtor = ft.getDeclaredConstructor(parentClass);
                     innerCtor.setAccessible(true);
                     child = innerCtor.newInstance(parent);
-                } catch (NoSuchMethodException e1) {
+                } catch (ReflectiveOperationException e1) {
                     try {
                         Constructor<?> noArgCtor = ft.getDeclaredConstructor();
                         noArgCtor.setAccessible(true);
                         child = noArgCtor.newInstance();
-                    } catch (NoSuchMethodException e2) {
+                    } catch (ReflectiveOperationException e2) {
                         child = UNSAFE.allocateInstance(ft);
                     }
                 }
