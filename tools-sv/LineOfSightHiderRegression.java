@@ -384,10 +384,20 @@ public final class LineOfSightHiderRegression {
         ImmutableOcclusionVolume volume = world.capture(10L, eyeX, eyeY, eyeZ, radius, 64, hiddenTable, 100_000_000L, System::nanoTime, exceeded);
         check(!exceeded[0] && volume != null, "Section snapshot capture failed");
 
-        // Brute-force voxel-by-voxel verification of EVERY voxel in volume bounds!
+        // Brute-force voxel-by-voxel verification of EVERY voxel inside the active ray sphere (radius + 4)!
+        int eyeBx = (int) Math.floor(eyeX);
+        int eyeBy = (int) Math.floor(eyeY);
+        int eyeBz = (int) Math.floor(eyeZ);
+        int activeSphereSq = (radius + 4) * (radius + 4);
         for (int wz = volume.originZ(); wz < volume.originZ() + volume.sizeZ(); wz++) {
             for (int wy = volume.originY(); wy < volume.originY() + volume.sizeY(); wy++) {
                 for (int wx = volume.originX(); wx < volume.originX() + volume.sizeX(); wx++) {
+                    int dx = wx - eyeBx;
+                    int dy = wy - eyeBy;
+                    int dz = wz - eyeBz;
+                    if (dx * dx + dy * dy + dz * dz > activeSphereSq) {
+                        continue;
+                    }
                     BlockState expectedState = world.getBlock(wx, wy, wz);
                     boolean expectedOccluder = LineOfSightHider.isFullOpaqueOccluder(expectedState);
                     boolean actualOccluder = volume.isOccluderWorld(wx, wy, wz);

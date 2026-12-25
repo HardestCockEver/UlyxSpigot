@@ -95,6 +95,12 @@ public final class LineOfSightHider {
         static final boolean[] OCCLUDES_BY_ID;
         static final boolean[] NON_FULL_COLLISION_BY_ID;
         static final Predicate<BlockState> NON_OCCLUDER_PREDICATE;
+        static final BlockState AIR_STATE = Blocks.AIR.defaultBlockState();
+        static final BlockState CAVE_AIR_STATE = Blocks.CAVE_AIR.defaultBlockState();
+        static final BlockState STONE_STATE = Blocks.STONE.defaultBlockState();
+        static final BlockState DEEPSLATE_STATE = Blocks.DEEPSLATE.defaultBlockState();
+        static final BlockState NETHERRACK_STATE = Blocks.NETHERRACK.defaultBlockState();
+        static final BlockState END_STONE_STATE = Blocks.END_STONE.defaultBlockState();
 
         static {
             int size = Block.BLOCK_STATE_REGISTRY.size();
@@ -141,15 +147,20 @@ public final class LineOfSightHider {
     public static final class HiddenBlocksTable {
         final boolean[] hiddenByStateId;
         final Predicate<BlockState> sectionPredicate;
+        final boolean hidesCommonHostRock;
 
         public HiddenBlocksTable(List<Block> hiddenBlocks) {
             int size = Block.BLOCK_STATE_REGISTRY.size();
             boolean[] table = new boolean[size];
+            boolean commonRock = false;
             if (hiddenBlocks != null) {
                 for (int i = 0, len = hiddenBlocks.size(); i < len; i++) {
                     Block block = hiddenBlocks.get(i);
                     if (block == null || block.defaultBlockState().isAir()) {
                         continue;
+                    }
+                    if (block == Blocks.STONE || block == Blocks.DEEPSLATE || block == Blocks.NETHERRACK || block == Blocks.END_STONE) {
+                        commonRock = true;
                     }
                     for (BlockState state : block.getStateDefinition().getPossibleStates()) {
                         int id = Block.getId(state);
@@ -160,6 +171,7 @@ public final class LineOfSightHider {
                 }
             }
             this.hiddenByStateId = table;
+            this.hidesCommonHostRock = commonRock;
             this.sectionPredicate = state -> {
                 if (state == null) {
                     return false;
@@ -460,27 +472,44 @@ public final class LineOfSightHider {
 
         Predicate<BlockState> nonOccluderPred = BlockTables.NON_OCCLUDER_PREDICATE;
         Predicate<BlockState> hiddenPred = hiddenTable.sectionPredicate;
+        int activeSphereRadius = r + 4;
+        int activeSphereSq = activeSphereRadius * activeSphereRadius;
 
-        // Pass 1: Lightweight palette classification per 16x16x16 section.
+        // Pass 1: Lightweight palette classification per 16x16x16 section (culling outer cube corners beyond r + 4).
         for (int gcz = 0; gcz < gridSizeZ; gcz++) {
             int cz = minChunkZ + gcz;
+            int chunkWorldZ = cz << 4;
+            int cdz = eyeBz < chunkWorldZ ? (chunkWorldZ - eyeBz) : (eyeBz > chunkWorldZ + 15 ? (eyeBz - (chunkWorldZ + 15)) : 0);
+            int cdzSq = cdz * cdz;
+            if (cdzSq > activeSphereSq) {
+                continue;
+            }
             for (int gcx = 0; gcx < gridSizeX; gcx++) {
+                int cx = minChunkX + gcx;
+                int chunkWorldX = cx << 4;
+                int cdx = eyeBx < chunkWorldX ? (chunkWorldX - eyeBx) : (eyeBx > chunkWorldX + 15 ? (eyeBx - (chunkWorldX + 15)) : 0);
+                int cdxzSq = cdzSq + cdx * cdx;
+                if (cdxzSq > activeSphereSq) {
+                    continue;
+                }
                 if (nanoClock.getAsLong() >= deadlineNanos) {
                     budgetExceededOut[0] = true;
                     return null;
                 }
-                int cx = minChunkX + gcx;
                 LevelChunkSection[] chunkSections = sectionProvider.getChunkSections(cx, cz);
                 if (chunkSections == null) {
                     continue;
                 }
-                int chunkWorldX = cx << 4;
-                int chunkWorldZ = cz << 4;
                 boolean chunkOverlapsCandidates = (chunkWorldX + 15 >= candMinX && chunkWorldX <= candMaxX
                     && chunkWorldZ + 15 >= candMinZ && chunkWorldZ <= candMaxZ);
 
                 for (int gsy = 0; gsy < gridSizeY; gsy++) {
                     int sy = minSecY + gsy;
+                    int secWorldY = sy << 4;
+                    int cdy = eyeBy < secWorldY ? (secWorldY - eyeBy) : (eyeBy > secWorldY + 15 ? (eyeBy - (secWorldY + 15)) : 0);
+                    if (cdxzSq + cdy * cdy > activeSphereSq) {
+                        continue;
+                    }
                     int secArrayIdx = sy - worldMinSecY;
                     if (secArrayIdx < 0 || secArrayIdx >= chunkSections.length) {
                         continue;
@@ -495,7 +524,6 @@ public final class LineOfSightHider {
                     PalettedContainer<BlockState> states = sec.states;
                     boolean allOccluders = !states.maybeHas(nonOccluderPred);
                     sectionModes[flatSecIdx] = allOccluders ? SEC_ALL_OCCLUDERS : SEC_MIXED;
-                    int secWorldY = sy << 4;
                     if (chunkOverlapsCandidates && secWorldY + 15 >= candMinY && secWorldY <= candMaxY) {
                         sectionHasHidden[flatSecIdx] = states.maybeHas(hiddenPred);
                     }
@@ -505,6 +533,13 @@ public final class LineOfSightHider {
 
         boolean[] occludesTable = BlockTables.OCCLUDES_BY_ID;
         boolean[] hiddenById = hiddenTable.hiddenByStateId;
+        boolean hidesHostRock = hiddenTable.hidesCommonHostRock;
+        BlockState airState = BlockTables.AIR_STATE;
+        BlockState caveAirState = BlockTables.CAVE_AIR_STATE;
+        BlockState stoneState = BlockTables.STONE_STATE;
+        BlockState deepslateState = BlockTables.DEEPSLATE_STATE;
+        BlockState netherrackState = BlockTables.NETHERRACK_STATE;
+        BlockState endStoneState = BlockTables.END_STONE_STATE;
         int radiusSq = r * r;
 
         int[] rawCandPos = new int[64];
@@ -653,31 +688,47 @@ public final class LineOfSightHider {
                                 if (yzInCand && dyzSq > radiusSq) {
                                     yzInCand = false;
                                 }
-                                int rowBitBase = (yRowOffset + volLz) * sizeX;
+                                int rowBitBase = (yRowOffset + volLz) * sizeX + volLxBase;
                                 int secYZOffset = secYOffset | (lz << 4);
+                                long rowMask = 0L;
 
                                 for (int lx = localXMin; lx <= localXMax; lx++) {
                                     BlockState state = states.get(secYZOffset | lx);
-                                    int stateId = Block.getId(state);
-                                    int wx = chunkWorldX + lx;
-                                    int volLx = wx - volMinX;
-                                    if (stateId >= 0 && stateId < occludesTable.length && occludesTable[stateId]) {
-                                        ImmutableOcclusionVolume.setBit(occluderBits, rowBitBase + volLx);
+                                    if (state == airState || state == caveAirState) {
+                                        continue;
                                     }
-                                    if (yzInCand && stateId >= 0 && stateId < hiddenById.length && hiddenById[stateId]
-                                        && wx >= candMinX && wx <= candMaxX) {
-                                        int dx = wx - eyeBx;
-                                        if (dyzSq + dx * dx <= radiusSq) {
-                                            if (rawCandCount == rawCandPos.length) {
-                                                int nextCap = rawCandPos.length << 1;
-                                                rawCandPos = Arrays.copyOf(rawCandPos, nextCap);
-                                                rawCandState = Arrays.copyOf(rawCandState, nextCap);
+                                    if (!hidesHostRock
+                                        && (state == stoneState || state == deepslateState || state == netherrackState || state == endStoneState)) {
+                                        rowMask |= (1L << (lx - localXMin));
+                                        continue;
+                                    }
+                                    if (!yzInCand && !state.canOcclude()) {
+                                        continue;
+                                    }
+                                    int stateId = Block.getId(state);
+                                    if (stateId >= 0 && stateId < occludesTable.length && occludesTable[stateId]) {
+                                        rowMask |= (1L << (lx - localXMin));
+                                    }
+                                    if (yzInCand && stateId >= 0 && stateId < hiddenById.length && hiddenById[stateId]) {
+                                        int wx = chunkWorldX + lx;
+                                        if (wx >= candMinX && wx <= candMaxX) {
+                                            int dx = wx - eyeBx;
+                                            if (dyzSq + dx * dx <= radiusSq) {
+                                                int volLx = wx - volMinX;
+                                                if (rawCandCount == rawCandPos.length) {
+                                                    int nextCap = rawCandPos.length << 1;
+                                                    rawCandPos = Arrays.copyOf(rawCandPos, nextCap);
+                                                    rawCandState = Arrays.copyOf(rawCandState, nextCap);
+                                                }
+                                                rawCandPos[rawCandCount] = ImmutableOcclusionVolume.packLocal(volLx, volLy, volLz);
+                                                rawCandState[rawCandCount] = stateId;
+                                                rawCandCount++;
                                             }
-                                            rawCandPos[rawCandCount] = ImmutableOcclusionVolume.packLocal(volLx, volLy, volLz);
-                                            rawCandState[rawCandCount] = stateId;
-                                            rawCandCount++;
                                         }
                                     }
+                                }
+                                if (rowMask != 0L) {
+                                    ImmutableOcclusionVolume.orBitMask(occluderBits, rowBitBase, rowMask, xSpanCount);
                                 }
                             }
                         }

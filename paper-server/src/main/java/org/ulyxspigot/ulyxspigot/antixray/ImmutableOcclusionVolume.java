@@ -197,6 +197,22 @@ public final class ImmutableOcclusionVolume {
         }
     }
 
+    /**
+     * Bitwise-ORs an arbitrary {@code count}-bit {@code mask} ({@code 1 <= count <= 63})
+     * into {@code bits} starting at {@code startBitIndex}.
+     */
+    public static void orBitMask(long[] bits, int startBitIndex, long mask, int count) {
+        if (mask == 0L || count <= 0) {
+            return;
+        }
+        int wordIdx = startBitIndex >>> 6;
+        int bitOffset = startBitIndex & 63;
+        bits[wordIdx] |= (mask << bitOffset);
+        if (bitOffset + count > 64) {
+            bits[wordIdx + 1] |= (mask >>> (64 - bitOffset));
+        }
+    }
+
     public static int packLocal(int lx, int ly, int lz) {
         return (lx & LOCAL_COORD_MASK_XZ)
             | ((lz & LOCAL_COORD_MASK_XZ) << 10)
