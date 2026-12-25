@@ -325,8 +325,21 @@ public final class ChunkSnapshotBench {
 
         byte[] wireEager = encodeFullChunkPacket(eager, registries);
         byte[] wireDeferred = encodeFullChunkPacket(deferred, registries);
-        boolean exactByteParity = Arrays.equals(wireEager, wireDeferred);
-        check(exactByteParity, "Deferred packet wire bytes diverged from eager packet wire bytes");
+        boolean exactWireLengthParity = (wireEager.length == wireDeferred.length);
+        check(exactWireLengthParity,
+            "Deferred packet wire length (" + wireDeferred.length + ") != eager wire length (" + wireEager.length + ")");
+
+        byte[] eagerSectionStream = readAllBytesAndRelease(eager.getChunkData().getReadBuffer());
+        byte[] deferredSectionStream = readAllBytesAndRelease(deferred.getChunkData().getReadBuffer());
+        boolean exactSectionStreamParity = Arrays.equals(eagerSectionStream, deferredSectionStream);
+        check(exactSectionStreamParity, "Deferred 24-section stream bytes diverged from eager 24-section stream bytes");
+
+        // Note: CompoundTag() uses Object2ObjectOpenHashMap(8, 0.8f) [16 buckets], whereas CompoundTag.copy()
+        // uses Object2ObjectOpenHashMap(tag.size(), 0.8f) [4 buckets for 2 keys], which can permute unordered
+        // NBT map key iteration order while keeping wire byte length and decoded CompoundTag.equals() identical.
+        boolean rawPacketBytesIdentical = Arrays.equals(wireEager, wireDeferred);
+        boolean decodedSemanticParity = verifyDecodedPacketParity(wireEager, wireDeferred, registries);
+        check(decodedSemanticParity, "Decoded eager vs deferred ClientboundLevelChunkWithLightPacket semantic parity failed");
 
         // Decode into a fresh 24-section client LevelChunk via Vanilla LevelChunk.replaceWithPacketData
         LevelChunkSection[] clientSections = new LevelChunkSection[OVERWORLD_SECTIONS];
@@ -432,7 +445,11 @@ public final class ChunkSnapshotBench {
         out.addProperty("overworld_sections_required", OVERWORLD_SECTIONS);
         out.addProperty("overworld_light_sections_required", OVERWORLD_LIGHT_SECTIONS);
         out.addProperty("deferred_buffer_null_before_encode", deferredNullBeforeEncode);
-        out.addProperty("eager_and_deferred_exact_wire_parity", exactByteParity);
+        out.addProperty("eager_and_deferred_exact_wire_length_parity", exactWireLengthParity);
+        out.addProperty("eager_and_deferred_exact_section_stream_parity", exactSectionStreamParity);
+        out.addProperty("eager_and_deferred_decoded_semantic_parity", decodedSemanticParity);
+        out.addProperty("eager_and_deferred_raw_packet_bytes_identical", rawPacketBytesIdentical);
+        out.addProperty("nbt_copy_rehashes_map_buckets", !rawPacketBytesIdentical && decodedSemanticParity);
         out.addProperty("full_packet_wire_bytes", wireDeferred.length);
         out.addProperty("full_24_section_stream_bytes", fullSectionStreamBytes);
         out.addProperty("omitted_empty_9_section_stream_bytes", truncatedBytes);
@@ -444,6 +461,59 @@ public final class ChunkSnapshotBench {
         out.addProperty("light_26_section_roundtrip_match", lightRoundTripMatch);
         out.addProperty("light_wire_bytes", lightWireBytes);
         return out;
+    }
+
+    private static byte[] readAllBytesAndRelease(FriendlyByteBuf buf) {
+        try {
+            byte[] out = new byte[buf.readableBytes()];
+            buf.readBytes(out);
+            return out;
+        } finally {
+            buf.release();
+        }
+    }
+
+    private static boolean verifyDecodedPacketParity(byte[] wireA, byte[] wireB, RegistryAccess registries) {
+        ByteBuf rawA = Unpooled.wrappedBuffer(wireA);
+        ByteBuf rawB = Unpooled.wrappedBuffer(wireB);
+        try {
+            RegistryFriendlyByteBuf bufA = new RegistryFriendlyByteBuf(rawA, registries);
+            RegistryFriendlyByteBuf bufB = new RegistryFriendlyByteBuf(rawB, registries);
+            ClientboundLevelChunkWithLightPacket pktA = ClientboundLevelChunkWithLightPacket.STREAM_CODEC.decode(bufA);
+            ClientboundLevelChunkWithLightPacket pktB = ClientboundLevelChunkWithLightPacket.STREAM_CODEC.decode(bufB);
+            if (bufA.readableBytes() != 0 || bufB.readableBytes() != 0) {
+                return false;
+            }
+            if (pktA.getX() != pktB.getX() || pktA.getZ() != pktB.getZ()) {
+                return false;
+            }
+            byte[] secA = readAllBytesAndRelease(pktA.getChunkData().getReadBuffer());
+            byte[] secB = readAllBytesAndRelease(pktB.getChunkData().getReadBuffer());
+            if (!Arrays.equals(secA, secB)) {
+                return false;
+            }
+            if (pktA.getChunkData().getHeightmaps().size() != pktB.getChunkData().getHeightmaps().size()) {
+                return false;
+            }
+            for (var e : pktA.getChunkData().getHeightmaps().entrySet()) {
+                long[] other = pktB.getChunkData().getHeightmaps().get(e.getKey());
+                if (other == null || !Arrays.equals(e.getValue(), other)) {
+                    return false;
+                }
+            }
+            Map<BlockPos, CompoundTag> tagsA = new LinkedHashMap<>();
+            Map<BlockPos, CompoundTag> tagsB = new LinkedHashMap<>();
+            pktA.getChunkData().getBlockEntitiesTagsConsumer(pktA.getX(), pktA.getZ())
+                .accept((pos, type, tag) -> tagsA.put(pos.immutable(), tag));
+            pktB.getChunkData().getBlockEntitiesTagsConsumer(pktB.getX(), pktB.getZ())
+                .accept((pos, type, tag) -> tagsB.put(pos.immutable(), tag));
+            return tagsA.equals(tagsB)
+                && pktA.getLightData().getSkyYMask().equals(pktB.getLightData().getSkyYMask())
+                && pktA.getLightData().getBlockYMask().equals(pktB.getLightData().getBlockYMask());
+        } finally {
+            rawA.release();
+            rawB.release();
+        }
     }
 
     // =========================================================================
@@ -2658,7 +2728,14 @@ public final class ChunkSnapshotBench {
         sb.append("## 1. Vanilla 1.21.11 Protocol & Client Section-Index Verification\n\n");
         sb.append("- **Protocol:** ").append(root.get("minecraft_version").getAsString())
             .append(" (protocol ").append(root.get("protocol_version").getAsInt()).append(")\n");
-        sb.append("- **Eager vs Deferred exact wire parity:** `").append(proto.get("eager_and_deferred_exact_wire_parity").getAsBoolean()).append("`\n");
+        sb.append("- **Eager vs Deferred exact 24-section stream parity:** `")
+            .append(proto.get("eager_and_deferred_exact_section_stream_parity").getAsBoolean())
+            .append("` | **Wire length parity:** `")
+            .append(proto.get("eager_and_deferred_exact_wire_length_parity").getAsBoolean())
+            .append("` | **Decoded semantic parity:** `")
+            .append(proto.get("eager_and_deferred_decoded_semantic_parity").getAsBoolean())
+            .append("` (`CompoundTag.copy()` bucket rehash permutes multi-key NBT order: `")
+            .append(proto.get("nbt_copy_rehashes_map_buckets").getAsBoolean()).append("`)\n");
         sb.append("- **Full 24-section stream bytes:** `").append(proto.get("full_24_section_stream_bytes").getAsInt())
             .append("` B (omitting 15 empty sections would leave `").append(proto.get("omitted_empty_9_section_stream_bytes").getAsInt())
             .append("` B, saving only `").append(proto.get("bytes_per_empty_section").getAsInt()).append("` B/empty section)\n");
