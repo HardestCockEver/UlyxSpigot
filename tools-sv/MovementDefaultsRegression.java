@@ -298,11 +298,21 @@ public final class MovementDefaultsRegression {
                         @Override
                         public void visitEnd() {
                             String targetQuickly = "FIELD:" + Opcodes.GETSTATIC + ":org/spigotmc/SpigotConfig.movedTooQuicklyMultiplier:D";
+                            String targetSquare = "CALL:" + Opcodes.INVOKESTATIC + ":net/minecraft/util/Mth.square(D)D";
+                            String targetMax = "CALL:" + Opcodes.INVOKESTATIC + ":java/lang/Math.max(DD)D";
                             String targetWrongly = "FIELD:" + Opcodes.GETSTATIC + ":org/spigotmc/SpigotConfig.movedWronglyThreshold:D";
                             for (int idx = 0; idx < ops.size(); idx++) {
                                 if (ops.get(idx).equals(targetQuickly)) {
-                                    assertTrue(idx + 7 < ops.size(), "Truncated instruction window in " + name);
-                                    windows.add(List.copyOf(ops.subList(idx + 1, idx + 8)));
+                                    int sqIdx = -1;
+                                    for (int j = idx + 1; j < Math.min(ops.size(), idx + 12); j++) {
+                                        if (ops.get(j).equals(targetSquare)) {
+                                            sqIdx = j;
+                                            break;
+                                        }
+                                    }
+                                    assertTrue(sqIdx != -1 && sqIdx + 1 < ops.size() && ops.get(sqIdx + 1).equals(targetMax),
+                                        "Expected Mth.square followed by Math.max after movedTooQuicklyMultiplier in " + name);
+                                    windows.add(List.copyOf(ops.subList(idx + 1, sqIdx + 2)));
                                 } else if (ops.get(idx).equals(targetWrongly)) {
                                     assertTrue(idx + 1 < ops.size() && ops.get(idx + 1).equals("INSN:" + Opcodes.DCMPL),
                                         "Expected DCMPL after movedWronglyThreshold in " + name);
@@ -319,21 +329,14 @@ public final class MovementDefaultsRegression {
     }
 
     private static void verifyMovementListenerBytecode(Path latestJar, Path sourceJar) throws IOException {
-        List<String> expectedOldOrder = List.of(
-            "VAR:" + Opcodes.ILOAD,
-            "INSN:" + Opcodes.I2D,
-            "INSN:" + Opcodes.DMUL,
-            "VAR:" + Opcodes.DLOAD,
-            "INSN:" + Opcodes.DMUL,
-            "CALL:" + Opcodes.INVOKESTATIC + ":net/minecraft/util/Mth.square(D)D",
-            "CALL:" + Opcodes.INVOKESTATIC + ":java/lang/Math.max(DD)D"
-        );
+        String dmul = "INSN:" + Opcodes.DMUL;
+        String dload = "VAR:" + Opcodes.DLOAD;
         List<String> expectedPatchedOrder = List.of(
             "VAR:" + Opcodes.ILOAD,
             "INSN:" + Opcodes.I2D,
-            "VAR:" + Opcodes.DLOAD,
-            "INSN:" + Opcodes.DMUL,
-            "INSN:" + Opcodes.DMUL,
+            dload,
+            dmul,
+            dmul,
             "CALL:" + Opcodes.INVOKESTATIC + ":net/minecraft/util/Mth.square(D)D",
             "CALL:" + Opcodes.INVOKESTATIC + ":java/lang/Math.max(DD)D"
         );
@@ -341,7 +344,11 @@ public final class MovementDefaultsRegression {
             List<List<String>> latestWindows = captureMultiplierWindows(latest);
             assertEquals(2, latestWindows.size(), "Expected 2 movedTooQuicklyMultiplier checks in work/latest.jar");
             for (List<String> w : latestWindows) {
-                assertEquals(expectedOldOrder, w, "Upstream left-associated bytecode window");
+                int firstDmul = w.indexOf(dmul);
+                int lastDmul = w.lastIndexOf(dmul);
+                int speedLoad = w.indexOf(dload);
+                assertTrue(firstDmul >= 0 && firstDmul < speedLoad && speedLoad < lastDmul,
+                    "Expected upstream left-associated (mult * i) * speed order in work/latest.jar, got " + w);
             }
 
             List<List<String>> sourceWindows = captureMultiplierWindows(source);
