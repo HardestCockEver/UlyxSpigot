@@ -400,29 +400,32 @@ jobs:
                   return level;
               }
 
-              // Valuable blocks tracked in realistic Overworld & Nether chunks
-              private static final List<Block> VALUABLE_OVERWORLD = List.of(
-                  Blocks.DIAMOND_ORE, Blocks.DEEPSLATE_DIAMOND_ORE,
-                  Blocks.EMERALD_ORE, Blocks.DEEPSLATE_EMERALD_ORE,
-                  Blocks.GOLD_ORE, Blocks.DEEPSLATE_GOLD_ORE, Blocks.RAW_GOLD_BLOCK,
-                  Blocks.IRON_ORE, Blocks.DEEPSLATE_IRON_ORE, Blocks.RAW_IRON_BLOCK,
-                  Blocks.COPPER_ORE, Blocks.DEEPSLATE_COPPER_ORE, Blocks.RAW_COPPER_BLOCK,
-                  Blocks.COAL_ORE, Blocks.DEEPSLATE_COAL_ORE,
-                  Blocks.LAPIS_ORE, Blocks.DEEPSLATE_LAPIS_ORE,
-                  Blocks.REDSTONE_ORE, Blocks.DEEPSLATE_REDSTONE_ORE,
-                  Blocks.AMETHYST_BLOCK, Blocks.BUDDING_AMETHYST,
-                  Blocks.SPAWNER, Blocks.CHEST, Blocks.ENDER_CHEST,
-                  Blocks.MOSSY_COBBLESTONE, Blocks.OBSIDIAN, Blocks.CLAY
-              );
+              private static List<Block> valuableOverworld() {
+                  return List.of(
+                      Blocks.DIAMOND_ORE, Blocks.DEEPSLATE_DIAMOND_ORE,
+                      Blocks.EMERALD_ORE, Blocks.DEEPSLATE_EMERALD_ORE,
+                      Blocks.GOLD_ORE, Blocks.DEEPSLATE_GOLD_ORE, Blocks.RAW_GOLD_BLOCK,
+                      Blocks.IRON_ORE, Blocks.DEEPSLATE_IRON_ORE, Blocks.RAW_IRON_BLOCK,
+                      Blocks.COPPER_ORE, Blocks.DEEPSLATE_COPPER_ORE, Blocks.RAW_COPPER_BLOCK,
+                      Blocks.COAL_ORE, Blocks.DEEPSLATE_COAL_ORE,
+                      Blocks.LAPIS_ORE, Blocks.DEEPSLATE_LAPIS_ORE,
+                      Blocks.REDSTONE_ORE, Blocks.DEEPSLATE_REDSTONE_ORE,
+                      Blocks.AMETHYST_BLOCK, Blocks.BUDDING_AMETHYST,
+                      Blocks.SPAWNER, Blocks.CHEST, Blocks.ENDER_CHEST,
+                      Blocks.MOSSY_COBBLESTONE, Blocks.OBSIDIAN, Blocks.CLAY
+                  );
+              }
 
-              private static final List<Block> VALUABLE_NETHER = List.of(
-                  Blocks.ANCIENT_DEBRIS,
-                  Blocks.NETHER_GOLD_ORE,
-                  Blocks.NETHER_QUARTZ_ORE,
-                  Blocks.GILDED_BLACKSTONE,
-                  Blocks.CHEST,
-                  Blocks.OBSIDIAN
-              );
+              private static List<Block> valuableNether() {
+                  return List.of(
+                      Blocks.ANCIENT_DEBRIS,
+                      Blocks.NETHER_GOLD_ORE,
+                      Blocks.NETHER_QUARTZ_ORE,
+                      Blocks.GILDED_BLACKSTONE,
+                      Blocks.CHEST,
+                      Blocks.OBSIDIAN
+                  );
+              }
 
               private static BlockState[][][] buildOverworldBlocks(long seed, boolean mountain) {
                   // 24 sections: Y = -64..319
@@ -893,9 +896,9 @@ jobs:
                           new PresetSpec("P5_OPT32_H64_LAVA_ON", mode, 64, 2, true, optHidden, replTuffNetherrack)
                       );
                       for (PresetSpec spec : specs) {
-                          evaluatePreset("OW_PLAINS", registryAccess, World.Environment.NORMAL, -64, owPlains, VALUABLE_OVERWORLD, spec);
-                          evaluatePreset("OW_MOUNTAIN", registryAccess, World.Environment.NORMAL, -64, owMountain, VALUABLE_OVERWORLD, spec);
-                          evaluatePreset("NETHER", registryAccess, World.Environment.NETHER, 0, nether, VALUABLE_NETHER, spec);
+                          evaluatePreset("OW_PLAINS", registryAccess, World.Environment.NORMAL, -64, owPlains, valuableOverworld(), spec);
+                          evaluatePreset("OW_MOUNTAIN", registryAccess, World.Environment.NORMAL, -64, owMountain, valuableOverworld(), spec);
+                          evaluatePreset("NETHER", registryAccess, World.Environment.NETHER, 0, nether, valuableNether(), spec);
                       }
                       System.out.println("-".repeat(175));
                   }
