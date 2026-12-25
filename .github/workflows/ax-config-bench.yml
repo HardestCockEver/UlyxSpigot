@@ -1,0 +1,955 @@
+name: Anti-Xray Config Benchmark
+
+on:
+  push:
+    branches: [agent/ax-config]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ax-config-bench-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bench:
+    name: Inspect 1.21.11 Worldgen and Benchmark AntiXray Presets
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends curl patch
+
+      - name: Cache pinned build inputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            tools-sv/*.jar
+            work/latest-clip.jar
+            smoke/cache
+          key: ax-bench-inputs-1.21.11-133-v1
+
+      - name: Pre-fetch Maven dependencies via mirror fallback with SHA-256 verification
+        shell: bash
+        run: |
+          python3 - << 'PYEOF'
+          import hashlib
+          import subprocess
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path("tools-sv").resolve()))
+          import materialize
+
+          mirrors = [
+              "https://maven-central.storage-download.googleapis.com/maven2/",
+              "https://repo1.maven.org/maven2/",
+              "https://repo.maven.apache.org/maven2/",
+          ]
+          for name, (artifact, expected) in materialize.DEPS.items():
+              target = Path("tools-sv") / name
+              if target.is_file() and hashlib.sha256(target.read_bytes()).hexdigest() == expected:
+                  continue
+              part = target.with_suffix(".part")
+              fetched = False
+              for base in mirrors:
+                  res = subprocess.run(["curl", "-fsSL", "--retry", "3", base + artifact, "-o", str(part)])
+                  if res.returncode == 0 and part.is_file() and hashlib.sha256(part.read_bytes()).hexdigest() == expected:
+                      part.replace(target)
+                      fetched = True
+                      print(f"Fetched and verified {name} from {base}")
+                      break
+              if not fetched:
+                  raise RuntimeError(f"Failed to fetch {artifact} from all Maven mirrors")
+          PYEOF
+
+      - name: Build server and materialize base sources
+        run: python3 build.py
+
+      - name: Run full regression test suite including AntiXrayConfigRegression
+        run: python3 test.py
+
+      - name: Inspect Vineflower WorldConfiguration and 1.21.11 Worldgen Data
+        shell: bash
+        run: |
+          python3 - << 'PYEOF'
+          import json
+          import subprocess
+          import tempfile
+          import zipfile
+          from pathlib import Path
+
+          out_dir = Path("ax-bench-out")
+          out_dir.mkdir(exist_ok=True)
+
+          base_wc = Path("work/base-paper/io/papermc/paper/configuration/WorldConfiguration.java").read_text().splitlines()
+          gen_wc = Path("work/generated/io/papermc/paper/configuration/WorldConfiguration.java").read_text().splitlines()
+
+          lines_report = []
+          lines_report.append("=== VINEFLOWER BASE WorldConfiguration.java (lines 1..175) ===")
+          for idx in range(min(175, len(base_wc))):
+              lines_report.append(f"{idx+1:4d}: {base_wc[idx]}")
+          lines_report.append("\n=== VINEFLOWER BASE WorldConfiguration.java (lines 515..end) ===")
+          for idx in range(max(0, 514), len(base_wc)):
+              lines_report.append(f"{idx+1:4d}: {base_wc[idx]}")
+
+          lines_report.append("\n=== GENERATED WorldConfiguration.java (lines 95..165) ===")
+          for idx in range(94, min(165, len(gen_wc))):
+              lines_report.append(f"{idx+1:4d}: {gen_wc[idx]}")
+
+          (out_dir / "vineflower-WorldConfiguration.txt").write_text("\n".join(lines_report) + "\n")
+          print("\n".join(lines_report[:185]))
+
+          # Extract 1.21.11 worldgen ore/geode/debris JSONs and decompile OreVeinifier + LevelChunkSection + PalettedContainer
+          wg_lines = []
+          target_classes = {
+              "net/minecraft/world/level/levelgen/OreVeinifier.class",
+              "net/minecraft/world/level/chunk/LevelChunkSection.class",
+              "net/minecraft/world/level/chunk/PalettedContainer.class",
+              "net/minecraft/world/level/chunk/EmptyLevelChunk.class",
+          }
+          with tempfile.TemporaryDirectory() as tmp:
+              subset = Path(tmp) / "subset.jar"
+              dec_dir = out_dir / "decompiled"
+              dec_dir.mkdir(exist_ok=True)
+              with zipfile.ZipFile("work/latest.jar") as zf, zipfile.ZipFile(subset, "w") as szf:
+                  for name in sorted(zf.namelist()):
+                      base_cls = name.split("$")[0] + ".class" if name.endswith(".class") else ""
+                      if base_cls in target_classes:
+                          szf.writestr(name, zf.read(name))
+                      if name.startswith("data/minecraft/worldgen/") and name.endswith(".json"):
+                          data_txt = zf.read(name).decode("utf-8", errors="replace")
+                          keywords = ("ore", "debris", "geode", "amethyst", "raw_gold", "raw_iron", "raw_copper", "spawner", "monster_room", "gilded", "emerald", "trial", "ancient")
+                          if any(k in name or k in data_txt for k in keywords):
+                              wg_lines.append(f"--- {name} ---")
+                              wg_lines.append(data_txt.strip())
+              subprocess.run([
+                  "java", "-Xmx380m", "-XX:+UseSerialGC", "-jar", "tools-sv/vf112.jar",
+                  "--folder", "--thread-count=2", "--indent-string=    ", "--log-level=error",
+                  str(subset), str(dec_dir)
+              ], check=True)
+
+          (out_dir / "worldgen-ores.txt").write_text("\n".join(wg_lines) + "\n")
+          print("\n=== OreVeinifier.java ===")
+          ov = out_dir / "decompiled/net/minecraft/world/level/levelgen/OreVeinifier.java"
+          if ov.is_file():
+              print(ov.read_text())
+          print("\n=== LevelChunkSection.java ===")
+          lcs = out_dir / "decompiled/net/minecraft/world/level/chunk/LevelChunkSection.java"
+          if lcs.is_file():
+              print(lcs.read_text())
+          print("\n=== PlacedFeature Ore Summary ===")
+          with zipfile.ZipFile("work/latest.jar") as zf:
+              for name in sorted(zf.namelist()):
+                  if name.startswith("data/minecraft/worldgen/placed_feature/") and any(k in name for k in ("ore", "debris", "geode", "monster")):
+                      obj = json.loads(zf.read(name).decode())
+                      print(name.split("/")[-1], "->", json.dumps(obj.get("placement", [])))
+          PYEOF
+
+      - name: Run 1.21.11 Block Registry Audit and Anti-Xray Preset Benchmark
+        shell: bash
+        run: |
+          python3 - << 'PYEOF'
+          import os
+          import subprocess
+          import tempfile
+          from pathlib import Path
+
+          java_src = r'''
+          import com.mojang.serialization.Codec;
+          import io.netty.buffer.ByteBuf;
+          import io.netty.buffer.Unpooled;
+          import io.papermc.paper.antixray.BitStorageReader;
+          import io.papermc.paper.antixray.ChunkPacketBlockController;
+          import io.papermc.paper.antixray.ChunkPacketBlockControllerAntiXray;
+          import io.papermc.paper.antixray.ChunkPacketInfoAntiXray;
+          import io.papermc.paper.configuration.Configurations;
+          import io.papermc.paper.configuration.PaperConfigurations;
+          import io.papermc.paper.configuration.WorldConfiguration;
+          import io.papermc.paper.configuration.type.EngineMode;
+          import java.lang.reflect.Constructor;
+          import java.lang.reflect.Field;
+          import java.nio.file.Files;
+          import java.nio.file.Path;
+          import java.util.ArrayList;
+          import java.util.Arrays;
+          import java.util.LinkedHashMap;
+          import java.util.List;
+          import java.util.Locale;
+          import java.util.Map;
+          import java.util.Random;
+          import java.util.stream.Stream;
+          import java.util.zip.Deflater;
+          import net.minecraft.SharedConstants;
+          import net.minecraft.core.BlockPos;
+          import net.minecraft.core.HolderLookup;
+          import net.minecraft.core.LayeredRegistryAccess;
+          import net.minecraft.core.Registry;
+          import net.minecraft.core.RegistryAccess;
+          import net.minecraft.core.registries.BuiltInRegistries;
+          import net.minecraft.nbt.NbtOps;
+          import net.minecraft.nbt.Tag;
+          import net.minecraft.network.FriendlyByteBuf;
+          import net.minecraft.network.protocol.game.ClientboundLevelChunkPacketData;
+          import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
+          import net.minecraft.resources.Identifier;
+          import net.minecraft.resources.RegistryDataLoader;
+          import net.minecraft.server.Bootstrap;
+          import net.minecraft.server.MinecraftServer;
+          import net.minecraft.server.RegistryLayer;
+          import net.minecraft.server.dedicated.DedicatedServer;
+          import net.minecraft.server.level.ServerLevel;
+          import net.minecraft.server.packs.PackType;
+          import net.minecraft.server.packs.repository.PackRepository;
+          import net.minecraft.server.packs.repository.ServerPacksSource;
+          import net.minecraft.server.packs.resources.MultiPackResourceManager;
+          import net.minecraft.tags.TagLoader;
+          import net.minecraft.world.flag.FeatureFlagSet;
+          import net.minecraft.world.flag.FeatureFlags;
+          import net.minecraft.world.level.ChunkPos;
+          import net.minecraft.world.level.DataPackConfig;
+          import net.minecraft.world.level.EmptyBlockGetter;
+          import net.minecraft.world.level.Level;
+          import net.minecraft.world.level.LevelHeightAccessor;
+          import net.minecraft.world.level.WorldDataConfiguration;
+          import net.minecraft.world.level.block.Block;
+          import net.minecraft.world.level.block.Blocks;
+          import net.minecraft.world.level.block.EntityBlock;
+          import net.minecraft.world.level.block.state.BlockState;
+          import net.minecraft.world.level.chunk.ChunkAccess;
+          import net.minecraft.world.level.chunk.GlobalPalette;
+          import net.minecraft.world.level.chunk.LevelChunk;
+          import net.minecraft.world.level.chunk.LevelChunkSection;
+          import net.minecraft.world.level.chunk.Palette;
+          import net.minecraft.world.level.chunk.PalettedContainer;
+          import net.minecraft.world.level.chunk.PalettedContainerFactory;
+          import org.bukkit.World;
+          import org.bukkit.craftbukkit.CraftWorld;
+          import sun.misc.Unsafe;
+
+          public final class AxBenchRunner {
+              private static Unsafe UNSAFE;
+
+              private static Field field(Class<?> cls, String name) throws Exception {
+                  Field f = cls.getDeclaredField(name);
+                  f.setAccessible(true);
+                  return f;
+              }
+
+              public static void main(String[] args) throws Exception {
+                  SharedConstants.tryDetectVersion();
+                  Bootstrap.bootStrap();
+                  UNSAFE = (Unsafe) field(Unsafe.class, "theUnsafe").get(null);
+
+                  FeatureFlagSet flags = FeatureFlags.DEFAULT_FLAGS;
+                  PackRepository packRepo = ServerPacksSource.createVanillaTrustedRepository();
+                  MinecraftServer.configurePackRepository(
+                      packRepo,
+                      new WorldDataConfiguration(
+                          new DataPackConfig(FeatureFlags.REGISTRY.toNames(flags).stream().map(Identifier::getPath).toList(), List.of()),
+                          flags
+                      ),
+                      true,
+                      false
+                  );
+
+                  LayeredRegistryAccess<RegistryLayer> layers;
+                  try (MultiPackResourceManager rm = new MultiPackResourceManager(PackType.SERVER_DATA, packRepo.openAllSelected())) {
+                      layers = RegistryLayer.createRegistryAccess();
+                      List<Registry.PendingTags<?>> pendingTags = TagLoader.loadTagsForExistingRegistries(rm, layers.getLayer(RegistryLayer.STATIC));
+                      List<HolderLookup.RegistryLookup<?>> lookups = TagLoader.buildUpdatedLookups(layers.getAccessForLoading(RegistryLayer.WORLDGEN), pendingTags);
+                      RegistryAccess.Frozen worldGen = RegistryDataLoader.load(rm, lookups, RegistryDataLoader.WORLDGEN_REGISTRIES);
+                      layers = layers.replaceFrom(RegistryLayer.WORLDGEN, worldGen);
+                      List<HolderLookup.RegistryLookup<?>> staticAndWg = Stream.concat(lookups.stream(), worldGen.listRegistries()).toList();
+                      RegistryAccess.Frozen dims = RegistryDataLoader.load(rm, staticAndWg, RegistryDataLoader.DIMENSION_REGISTRIES);
+                      layers = layers.replaceFrom(RegistryLayer.DIMENSIONS, dims);
+                  }
+                  RegistryAccess.Frozen registryAccess = layers.compositeAccess().freeze();
+
+                  DedicatedServer dummyServer = (DedicatedServer) UNSAFE.allocateInstance(DedicatedServer.class);
+                  field(MinecraftServer.class, "registries").set(dummyServer, layers);
+                  field(MinecraftServer.class, "SERVER").set(null, dummyServer);
+
+                  try {
+                      auditCandidateBlocks();
+                      runBenchmarks(registryAccess);
+                  } finally {
+                      field(MinecraftServer.class, "SERVER").set(null, null);
+                  }
+              }
+
+              private static void auditCandidateBlocks() {
+                  System.out.println("\n================ 1.21.11 CANDIDATE BLOCK AUDIT ================");
+                  String[] ids = {
+                      // Paper stock hiddenBlocks (23)
+                      "copper_ore", "deepslate_copper_ore", "raw_copper_block",
+                      "gold_ore", "deepslate_gold_ore",
+                      "iron_ore", "deepslate_iron_ore", "raw_iron_block",
+                      "coal_ore", "deepslate_coal_ore",
+                      "lapis_ore", "deepslate_lapis_ore",
+                      "mossy_cobblestone", "obsidian", "chest",
+                      "diamond_ore", "deepslate_diamond_ore",
+                      "redstone_ore", "deepslate_redstone_ore",
+                      "clay", "emerald_ore", "deepslate_emerald_ore", "ender_chest",
+                      // Candidate additions for hiddenBlocks
+                      "raw_gold_block", "ancient_debris", "nether_gold_ore", "nether_quartz_ore",
+                      "gilded_blackstone", "amethyst_block", "budding_amethyst",
+                      "spawner", "trapped_chest", "barrel", "copper_chest",
+                      "trial_spawner", "vault", "heavy_core",
+                      "amethyst_cluster", "large_amethyst_bud", "medium_amethyst_bud", "small_amethyst_bud",
+                      "crying_obsidian", "suspicious_sand", "suspicious_gravel", "reinforced_deepslate",
+                      "shulker_box", "bone_block",
+                      // Candidate replacementBlocks
+                      "stone", "oak_planks", "deepslate", "tuff",
+                      "andesite", "diorite", "granite", "calcite", "smooth_basalt",
+                      "netherrack", "blackstone", "basalt", "gravel", "dirt"
+                  };
+                  System.out.printf(Locale.ROOT, "%-24s | %-6s | %-6s | %-5s | %-5s | %-7s | %-7s | %-7s | %-6s%n",
+                      "block_id", "exists", "entity", "state", "dLght", "mLght", "occlude", "redCond", "obfFak");
+                  System.out.println("-".repeat(102));
+                  for (String id : ids) {
+                      Identifier key = Identifier.withDefaultNamespace(id);
+                      boolean exists = BuiltInRegistries.BLOCK.containsKey(key);
+                      if (!exists) {
+                          System.out.printf(Locale.ROOT, "%-24s | %-6s%n", id, "FALSE");
+                          continue;
+                      }
+                      Block b = BuiltInRegistries.BLOCK.getValue(key);
+                      boolean entity = b instanceof EntityBlock;
+                      List<BlockState> states = b.getStateDefinition().getPossibleStates();
+                      BlockState def = b.defaultBlockState();
+                      int dLight = def.getLightEmission();
+                      int mLight = states.stream().mapToInt(BlockState::getLightEmission).max().orElse(0);
+                      boolean occlude = def.canOcclude();
+                      boolean redCond = def.isRedstoneConductor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+                      boolean obfFakeSafe = !entity && dLight == 0 && occlude && redCond;
+                      System.out.printf(Locale.ROOT, "%-24s | %-6b | %-6b | %-5d | %-5d | %-5d | %-7b | %-7b | %-6b%n",
+                          id, true, entity, states.size(), dLight, mLight, occlude, redCond, obfFakeSafe);
+                  }
+              }
+
+              record PresetSpec(
+                  String name,
+                  EngineMode mode,
+                  int maxBlockHeight,
+                  int updateRadius,
+                  boolean lavaObscures,
+                  List<Block> hiddenBlocks,
+                  List<Block> replacementBlocks
+              ) {}
+
+              private static ServerLevel makeLevel(
+                  RegistryAccess registryAccess,
+                  World.Environment env,
+                  int minY,
+                  int height,
+                  PresetSpec spec
+              ) throws Exception {
+                  Constructor<WorldConfiguration> wcCtor = WorldConfiguration.class.getDeclaredConstructor(
+                      org.spigotmc.SpigotWorldConfig.class, Identifier.class
+                  );
+                  wcCtor.setAccessible(true);
+                  WorldConfiguration wc = wcCtor.newInstance(null, Configurations.WORLD_DEFAULTS_KEY);
+                  WorldConfiguration.Anticheat anticheat = wc.new Anticheat();
+                  WorldConfiguration.Anticheat.AntiXray ax = anticheat.new AntiXray();
+                  ax.enabled = true;
+                  ax.engineMode = spec.mode();
+                  ax.maxBlockHeight = spec.maxBlockHeight();
+                  ax.updateRadius = spec.updateRadius();
+                  ax.lavaObscures = spec.lavaObscures();
+                  ax.usePermission = false;
+                  ax.hiddenBlocks = spec.hiddenBlocks();
+                  ax.replacementBlocks = spec.replacementBlocks();
+                  anticheat.antiXray = ax;
+                  wc.anticheat = anticheat;
+
+                  ServerLevel level = (ServerLevel) UNSAFE.allocateInstance(ServerLevel.class);
+                  int maxY = minY + height - 1;
+                  int minSec = minY >> 4;
+                  int maxSec = maxY >> 4;
+                  field(Level.class, "minY").setInt(level, minY);
+                  field(Level.class, "height").setInt(level, height);
+                  field(Level.class, "maxY").setInt(level, maxY);
+                  field(Level.class, "minSectionY").setInt(level, minSec);
+                  field(Level.class, "maxSectionY").setInt(level, maxSec);
+                  field(Level.class, "sectionsCount").setInt(level, maxSec - minSec + 1);
+                  field(Level.class, "registryAccess").set(level, registryAccess);
+                  field(Level.class, "palettedContainerFactory").set(level, PalettedContainerFactory.create(registryAccess));
+                  field(Level.class, "paperConfig").set(level, wc);
+                  field(Level.class, "thread").set(level, Thread.currentThread());
+
+                  CraftWorld cw = (CraftWorld) UNSAFE.allocateInstance(CraftWorld.class);
+                  field(CraftWorld.class, "environment").set(cw, env);
+                  field(Level.class, "world").set(level, cw);
+
+                  ChunkPacketBlockControllerAntiXray controller = new ChunkPacketBlockControllerAntiXray(level, Runnable::run);
+                  field(Level.class, "chunkPacketBlockController").set(level, controller);
+                  return level;
+              }
+
+              private static List<Block> valuableOverworld() {
+                  return List.of(
+                      Blocks.DIAMOND_ORE, Blocks.DEEPSLATE_DIAMOND_ORE,
+                      Blocks.EMERALD_ORE, Blocks.DEEPSLATE_EMERALD_ORE,
+                      Blocks.GOLD_ORE, Blocks.DEEPSLATE_GOLD_ORE, Blocks.RAW_GOLD_BLOCK,
+                      Blocks.IRON_ORE, Blocks.DEEPSLATE_IRON_ORE, Blocks.RAW_IRON_BLOCK,
+                      Blocks.COPPER_ORE, Blocks.DEEPSLATE_COPPER_ORE, Blocks.RAW_COPPER_BLOCK,
+                      Blocks.COAL_ORE, Blocks.DEEPSLATE_COAL_ORE,
+                      Blocks.LAPIS_ORE, Blocks.DEEPSLATE_LAPIS_ORE,
+                      Blocks.REDSTONE_ORE, Blocks.DEEPSLATE_REDSTONE_ORE,
+                      Blocks.AMETHYST_BLOCK, Blocks.BUDDING_AMETHYST,
+                      Blocks.SPAWNER, Blocks.CHEST, Blocks.ENDER_CHEST,
+                      Blocks.MOSSY_COBBLESTONE, Blocks.OBSIDIAN, Blocks.CLAY
+                  );
+              }
+
+              private static List<Block> valuableNether() {
+                  return List.of(
+                      Blocks.ANCIENT_DEBRIS,
+                      Blocks.NETHER_GOLD_ORE,
+                      Blocks.NETHER_QUARTZ_ORE,
+                      Blocks.GILDED_BLACKSTONE,
+                      Blocks.CHEST,
+                      Blocks.OBSIDIAN
+                  );
+              }
+
+              private static BlockState[][][] buildOverworldBlocks(long seed, boolean mountain) {
+                  // 24 sections: Y = -64..319
+                  int totalY = 384;
+                  BlockState[][][] grid = new BlockState[totalY][16][16];
+                  Random rng = new Random(seed);
+                  int surfaceY = mountain ? 124 : 68;
+
+                  for (int wy = -64; wy < 320; wy++) {
+                      int yi = wy + 64;
+                      for (int z = 0; z < 16; z++) {
+                          for (int x = 0; x < 16; x++) {
+                              if (wy > surfaceY) {
+                                  grid[yi][z][x] = Blocks.AIR.defaultBlockState();
+                              } else if (wy == -64) {
+                                  grid[yi][z][x] = Blocks.BEDROCK.defaultBlockState();
+                              } else if (wy < 0) {
+                                  double r = rng.nextDouble();
+                                  if (r < 0.16) grid[yi][z][x] = Blocks.TUFF.defaultBlockState();
+                                  else if (r < 0.19) grid[yi][z][x] = Blocks.GRAVEL.defaultBlockState();
+                                  else grid[yi][z][x] = Blocks.DEEPSLATE.defaultBlockState();
+                              } else if (wy < surfaceY - 3) {
+                                  double r = rng.nextDouble();
+                                  if (r < 0.07) grid[yi][z][x] = Blocks.GRANITE.defaultBlockState();
+                                  else if (r < 0.14) grid[yi][z][x] = Blocks.DIORITE.defaultBlockState();
+                                  else if (r < 0.21) grid[yi][z][x] = Blocks.ANDESITE.defaultBlockState();
+                                  else if (r < 0.24 && wy < 16) grid[yi][z][x] = Blocks.TUFF.defaultBlockState();
+                                  else if (r < 0.27) grid[yi][z][x] = Blocks.DIRT.defaultBlockState();
+                                  else grid[yi][z][x] = Blocks.STONE.defaultBlockState();
+                              } else {
+                                  grid[yi][z][x] = Blocks.GRASS_BLOCK.defaultBlockState();
+                              }
+                          }
+                      }
+                  }
+
+                  // Carve a small air cave at wy=-30..-27, x=5..10, z=5..10
+                  for (int wy = -30; wy <= -27; wy++)
+                      for (int z = 5; z <= 10; z++)
+                          for (int x = 5; x <= 10; x++)
+                              grid[wy + 64][z][x] = Blocks.CAVE_AIR.defaultBlockState();
+
+                  // Carve an underground lava pool at wy=-55 (lava) with air at wy=-54..-53, x=4..11, z=4..11
+                  for (int z = 4; z <= 11; z++) {
+                      for (int x = 4; x <= 11; x++) {
+                          grid[-55 + 64][z][x] = Blocks.LAVA.defaultBlockState();
+                          grid[-54 + 64][z][x] = Blocks.CAVE_AIR.defaultBlockState();
+                          grid[-53 + 64][z][x] = Blocks.CAVE_AIR.defaultBlockState();
+                      }
+                  }
+                  // Place shoreline diamond ore at (-55, z=3, x=6..9) where top 2/16 rim is visible above lava!
+                  grid[-55 + 64][3][6] = Blocks.DEEPSLATE_DIAMOND_ORE.defaultBlockState();
+                  grid[-55 + 64][3][7] = Blocks.DEEPSLATE_DIAMOND_ORE.defaultBlockState();
+                  grid[-55 + 64][3][8] = Blocks.DEEPSLATE_GOLD_ORE.defaultBlockState();
+                  grid[-55 + 64][3][9] = Blocks.DEEPSLATE_REDSTONE_ORE.defaultBlockState();
+                  // Place completely submerged-under-lava diamond ore at wy=-56, z=6..7, x=6..7
+                  grid[-56 + 64][6][6] = Blocks.DEEPSLATE_DIAMOND_ORE.defaultBlockState();
+                  grid[-56 + 64][6][7] = Blocks.DEEPSLATE_DIAMOND_ORE.defaultBlockState();
+
+                  // Place Tuff + Raw Iron Mega Vein at wy=-42..-38, x=2..4, z=2..12
+                  for (int wy = -42; wy <= -38; wy++) {
+                      for (int z = 2; z <= 12; z++) {
+                          for (int x = 2; x <= 4; x++) {
+                              if (z % 4 == 0 && x == 3) grid[wy + 64][z][x] = Blocks.RAW_IRON_BLOCK.defaultBlockState();
+                              else if (z % 2 == 0) grid[wy + 64][z][x] = Blocks.DEEPSLATE_IRON_ORE.defaultBlockState();
+                              else grid[wy + 64][z][x] = Blocks.TUFF.defaultBlockState();
+                          }
+                      }
+                  }
+
+                  // Place Amethyst Geode at wy=-18..-12, x=11..14, z=11..14 (buried)
+                  for (int wy = -18; wy <= -12; wy++) {
+                      for (int z = 11; z <= 14; z++) {
+                          for (int x = 11; x <= 14; x++) {
+                              boolean outer = (wy == -18 || wy == -12 || z == 11 || z == 14 || x == 11 || x == 14);
+                              if (outer) grid[wy + 64][z][x] = Blocks.SMOOTH_BASALT.defaultBlockState();
+                              else if ((x + z + wy) % 3 == 0) grid[wy + 64][z][x] = Blocks.BUDDING_AMETHYST.defaultBlockState();
+                              else grid[wy + 64][z][x] = Blocks.AMETHYST_BLOCK.defaultBlockState();
+                          }
+                      }
+                  }
+
+                  // Place buried valuable blocks across Y = -60..-2 (Deepslate)
+                  Block[] deepOres = {
+                      Blocks.DEEPSLATE_DIAMOND_ORE, Blocks.DEEPSLATE_GOLD_ORE, Blocks.DEEPSLATE_IRON_ORE,
+                      Blocks.DEEPSLATE_REDSTONE_ORE, Blocks.DEEPSLATE_LAPIS_ORE, Blocks.DEEPSLATE_EMERALD_ORE,
+                      Blocks.DEEPSLATE_COPPER_ORE, Blocks.DEEPSLATE_COAL_ORE,
+                      Blocks.RAW_GOLD_BLOCK, Blocks.SPAWNER, Blocks.CHEST, Blocks.ENDER_CHEST,
+                      Blocks.OBSIDIAN, Blocks.MOSSY_COBBLESTONE
+                  };
+                  int idx = 0;
+                  for (int wy = -60; wy <= -4; wy += 4) {
+                      Block b = deepOres[idx % deepOres.length];
+                      idx++;
+                      grid[wy + 64][2][13] = b.defaultBlockState();
+                      grid[wy + 64][13][2] = b.defaultBlockState();
+                  }
+
+                  // Place buried valuable blocks across Y = 4..60 (Stone layer)
+                  Block[] stoneOres = {
+                      Blocks.DIAMOND_ORE, Blocks.GOLD_ORE, Blocks.IRON_ORE, Blocks.COPPER_ORE,
+                      Blocks.RAW_COPPER_BLOCK, Blocks.COAL_ORE, Blocks.LAPIS_ORE, Blocks.REDSTONE_ORE,
+                      Blocks.EMERALD_ORE, Blocks.RAW_GOLD_BLOCK, Blocks.SPAWNER, Blocks.CHEST,
+                      Blocks.ENDER_CHEST, Blocks.CLAY, Blocks.MOSSY_COBBLESTONE, Blocks.OBSIDIAN
+                  };
+                  for (int wy = 4; wy <= 60; wy += 4) {
+                      Block b = stoneOres[idx % stoneOres.length];
+                      idx++;
+                      grid[wy + 64][3][3] = b.defaultBlockState();
+                      grid[wy + 64][12][12] = b.defaultBlockState();
+                  }
+                  // Mineshaft planks buried
+                  for (int x = 6; x <= 9; x++) grid[24 + 64][2][x] = Blocks.OAK_PLANKS.defaultBlockState();
+
+                  // If mountain, place Y = 66..118 mountain ores (Emerald, Iron, Coal, Copper)
+                  if (mountain) {
+                      Block[] mtnOres = {Blocks.EMERALD_ORE, Blocks.IRON_ORE, Blocks.COAL_ORE, Blocks.COPPER_ORE};
+                      for (int wy = 68; wy <= 116; wy += 4) {
+                          Block b = mtnOres[(wy / 4) % mtnOres.length];
+                          grid[wy + 64][7][7] = b.defaultBlockState();
+                          grid[wy + 64][8][8] = b.defaultBlockState();
+                      }
+                  }
+                  return grid;
+              }
+
+              private static BlockState[][][] buildNetherBlocks(long seed) {
+                  // 8 sections: Y = 0..127
+                  int totalY = 128;
+                  BlockState[][][] grid = new BlockState[totalY][16][16];
+                  Random rng = new Random(seed);
+                  for (int wy = 0; wy < 128; wy++) {
+                      for (int z = 0; z < 16; z++) {
+                          for (int x = 0; x < 16; x++) {
+                              if (wy == 0 || wy == 127) {
+                                  grid[wy][z][x] = Blocks.BEDROCK.defaultBlockState();
+                              } else {
+                                  double r = rng.nextDouble();
+                                  if (r < 0.08) grid[wy][z][x] = Blocks.BLACKSTONE.defaultBlockState();
+                                  else if (r < 0.14) grid[wy][z][x] = Blocks.BASALT.defaultBlockState();
+                                  else if (r < 0.17) grid[wy][z][x] = Blocks.GRAVEL.defaultBlockState();
+                                  else grid[wy][z][x] = Blocks.NETHERRACK.defaultBlockState();
+                              }
+                          }
+                      }
+                  }
+                  // Lava ocean pocket at wy=28..31, air at wy=32..36, x=5..11, z=5..11
+                  for (int z = 5; z <= 11; z++) {
+                      for (int x = 5; x <= 11; x++) {
+                          for (int wy = 28; wy <= 31; wy++) grid[wy][z][x] = Blocks.LAVA.defaultBlockState();
+                          for (int wy = 32; wy <= 36; wy++) grid[wy][z][x] = Blocks.AIR.defaultBlockState();
+                      }
+                  }
+                  // Shoreline ores at wy=31, z=4, x=6..9 (2/16 visible rim above lava ocean!)
+                  grid[31][4][6] = Blocks.ANCIENT_DEBRIS.defaultBlockState();
+                  grid[31][4][7] = Blocks.NETHER_GOLD_ORE.defaultBlockState();
+                  grid[31][4][8] = Blocks.NETHER_QUARTZ_ORE.defaultBlockState();
+                  grid[31][4][9] = Blocks.ANCIENT_DEBRIS.defaultBlockState();
+
+                  // Submerged-under-lava debris at wy=27, z=7..8, x=7..8
+                  grid[27][7][7] = Blocks.ANCIENT_DEBRIS.defaultBlockState();
+                  grid[27][7][8] = Blocks.ANCIENT_DEBRIS.defaultBlockState();
+
+                  // Ancient debris large (Y = 8..23): 12 buried blocks
+                  for (int wy = 10; wy <= 21; wy++) {
+                      grid[wy][2][2] = Blocks.ANCIENT_DEBRIS.defaultBlockState();
+                  }
+                  // Ancient debris small (Y = 8..119, uniform): 5 below 64, 6 above 64!
+                  int[] smallDebrisY = {14, 26, 40, 52, 60, 68, 78, 88, 98, 108, 116};
+                  for (int wy : smallDebrisY) {
+                      grid[wy][13][13] = Blocks.ANCIENT_DEBRIS.defaultBlockState();
+                  }
+                  // Nether Gold Ore & Nether Quartz Ore & Gilded Blackstone across Y = 10..116
+                  for (int wy = 12; wy <= 116; wy += 8) {
+                      grid[wy][3][12] = Blocks.NETHER_GOLD_ORE.defaultBlockState();
+                      grid[wy][12][3] = Blocks.NETHER_QUARTZ_ORE.defaultBlockState();
+                      if (wy <= 60) grid[wy][2][8] = Blocks.GILDED_BLACKSTONE.defaultBlockState();
+                  }
+                  // Buried Bastion Chest
+                  grid[42][8][2] = Blocks.CHEST.defaultBlockState();
+                  return grid;
+              }
+
+              private static LevelChunk buildChunkFromGrid(ServerLevel level, BlockState[][][] grid, int minY) throws Exception {
+                  PalettedContainerFactory factory = level.palettedContainerFactory();
+                  Codec<PalettedContainer<BlockState>> rawCodec = factory.blockStatesContainerCodec();
+                  int sectionsCount = level.getSectionsCount();
+                  int minSec = minY >> 4;
+                  LevelChunkSection[] sections = new LevelChunkSection[sectionsCount];
+                  ChunkPos pos = new ChunkPos(0, 0);
+
+                  for (int s = 0; s < sectionsCount; s++) {
+                      int secY = minSec + s;
+                      PalettedContainer<BlockState> tmp = factory.createForBlockStates();
+                      int baseYi = s * 16;
+                      for (int y = 0; y < 16; y++) {
+                          for (int z = 0; z < 16; z++) {
+                              for (int x = 0; x < 16; x++) {
+                                  BlockState st = grid[baseYi + y][z][x];
+                                  if (!st.isAir()) {
+                                      tmp.getAndSetUnchecked(x, y, z, st);
+                                  }
+                              }
+                          }
+                      }
+                      BlockState[] presets = level.chunkPacketBlockController.getPresetBlockStates(level, pos, secY);
+                      Codec<PalettedContainer<BlockState>> targetCodec = presets == null
+                          ? rawCodec
+                          : PalettedContainer.codecRW(BlockState.CODEC, factory.blockStatesStrategy(), Blocks.AIR.defaultBlockState(), presets);
+                      Tag encoded = rawCodec.encodeStart(NbtOps.INSTANCE, tmp).getOrThrow();
+                      PalettedContainer<BlockState> hydrated = targetCodec.parse(NbtOps.INSTANCE, encoded).getOrThrow();
+                      sections[s] = new LevelChunkSection(hydrated, factory.createForBiomes());
+                  }
+
+                  LevelChunk chunk = (LevelChunk) UNSAFE.allocateInstance(LevelChunk.class);
+                  field(LevelChunk.class, "level").set(chunk, level);
+                  field(ChunkAccess.class, "chunkPos").set(chunk, pos);
+                  field(ChunkAccess.class, "levelHeightAccessor").set(chunk, LevelHeightAccessor.create(minY, grid.length));
+                  field(ChunkAccess.class, "sections").set(chunk, sections);
+                  field(ChunkAccess.class, "blockEntities").set(chunk, new LinkedHashMap<>());
+                  return chunk;
+              }
+
+              private static byte[] zlibCompress(byte[] raw) {
+                  Deflater deflater = new Deflater(Deflater.DEFAULT_COMPRESSION);
+                  try {
+                      deflater.setInput(raw);
+                      deflater.finish();
+                      byte[] out = new byte[raw.length + 128];
+                      int len = deflater.deflate(out);
+                      return Arrays.copyOf(out, len);
+                  } finally {
+                      deflater.end();
+                  }
+              }
+
+              private static byte[] serializeAndObfuscate(ServerLevel level, LevelChunk chunk, ChunkPacketInfoAntiXray[] outInfo) throws Exception {
+                  ChunkPacketBlockControllerAntiXray ctrl = (ChunkPacketBlockControllerAntiXray) level.chunkPacketBlockController;
+                  ClientboundLevelChunkWithLightPacket dummyPkt = (ClientboundLevelChunkWithLightPacket) UNSAFE.allocateInstance(ClientboundLevelChunkWithLightPacket.class);
+                  ChunkPacketInfoAntiXray info = ctrl.getChunkPacketInfo(dummyPkt, chunk);
+                  int size = 0;
+                  for (LevelChunkSection sec : chunk.getSections()) {
+                      size += sec.getSerializedSize();
+                  }
+                  byte[] buf = new byte[size];
+                  info.setBuffer(buf);
+                  ByteBuf nettyBuf = Unpooled.wrappedBuffer(buf);
+                  nettyBuf.writerIndex(0);
+                  ClientboundLevelChunkPacketData.extractChunkData(new FriendlyByteBuf(nettyBuf), chunk, info);
+                  // Pass chunk itself as loaded solid neighbors (borders are solid interior terrain)
+                  info.setNearbyChunks(chunk, chunk, chunk, chunk);
+                  ctrl.obfuscate(info);
+                  if (outInfo != null) outInfo[0] = info;
+                  return buf;
+              }
+
+              private static void evaluatePreset(
+                  String workloadName,
+                  RegistryAccess registryAccess,
+                  World.Environment env,
+                  int minY,
+                  BlockState[][][] grid,
+                  List<Block> valuableSet,
+                  PresetSpec spec
+              ) throws Exception {
+                  ServerLevel level = makeLevel(registryAccess, env, minY, grid.length, spec);
+                  LevelChunk chunk = buildChunkFromGrid(level, grid, minY);
+
+                  // Warmup
+                  for (int i = 0; i < 400; i++) {
+                      serializeAndObfuscate(level, chunk, null);
+                  }
+                  long[] samples = new long[51];
+                  ChunkPacketInfoAntiXray[] lastInfo = new ChunkPacketInfoAntiXray[1];
+                  byte[] outBytes = null;
+                  for (int i = 0; i < samples.length; i++) {
+                      long t0 = System.nanoTime();
+                      outBytes = serializeAndObfuscate(level, chunk, i == samples.length - 1 ? lastInfo : null);
+                      samples[i] = System.nanoTime() - t0;
+                  }
+                  Arrays.sort(samples);
+                  long medianNs = samples[samples.length / 2];
+                  int activeSections = 0;
+                  ChunkPacketInfoAntiXray info = lastInfo[0];
+                  Map<Integer, Integer> bitHist = new LinkedHashMap<>();
+                  int sectionsCount = chunk.getSectionsCount();
+
+                  BlockState[][][] decoded = new BlockState[grid.length][16][16];
+                  BitStorageReader reader = new BitStorageReader();
+                  reader.setBuffer(outBytes);
+                  for (int s = 0; s < sectionsCount; s++) {
+                      int bits = info.getBits(s);
+                      bitHist.merge(bits, 1, Integer::sum);
+                      if (info.isWritten(s)) {
+                          if ((minY + (s << 4)) < (spec.maxBlockHeight() >> 4 << 4)) activeSections++;
+                          reader.setBits(bits);
+                          reader.setIndex(info.getIndex(s));
+                          Palette<BlockState> pal = info.getPalette(s);
+                          for (int y = 0; y < 16; y++) {
+                              for (int z = 0; z < 16; z++) {
+                                  for (int x = 0; x < 16; x++) {
+                                      decoded[s * 16 + y][z][x] = pal.valueFor(reader.read());
+                                  }
+                              }
+                          }
+                      } else {
+                          LevelChunkSection sec = chunk.getSections()[s];
+                          for (int y = 0; y < 16; y++)
+                              for (int z = 0; z < 16; z++)
+                                  for (int x = 0; x < 16; x++)
+                                      decoded[s * 16 + y][z][x] = sec.getBlockState(x, y, z);
+                      }
+                  }
+
+                  int buriedValuableBelow64 = 0, hiddenValuableBelow64 = 0;
+                  int buriedValuableTotal = 0, hiddenValuableTotal = 0;
+                  int shorelineValuable = 0, shorelineFalselyHidden = 0;
+                  int buriedTuffTotal = 0, obfuscatedTuff = 0;
+                  int buriedNetherrackTotal = 0, obfuscatedNetherrack = 0;
+
+                  for (int yi = 1; yi < grid.length - 1; yi++) {
+                      int wy = minY + yi;
+                      for (int z = 1; z < 15; z++) {
+                          for (int x = 1; x < 15; x++) {
+                              BlockState orig = grid[yi][z][x];
+                              BlockState sent = decoded[yi][z][x];
+                              BlockState[] neighbors = {
+                                  grid[yi - 1][z][x], grid[yi + 1][z][x],
+                                  grid[yi][z - 1][x], grid[yi][z + 1][x],
+                                  grid[yi][z][x - 1], grid[yi][z][x + 1]
+                              };
+                              boolean touchesAir = Arrays.stream(neighbors).anyMatch(BlockState::isAir);
+                              boolean touchesLavaRim = false;
+                              // Check if horizontally adjacent to lava that has air above it (2/16 visible rim!)
+                              int[][] hDirs = {{0, -1}, {0, 1}, {-1, 0}, {1, 0}};
+                              for (int[] d : hDirs) {
+                                  if (grid[yi][z + d[0]][x + d[1]].is(Blocks.LAVA) && grid[yi + 1][z + d[0]][x + d[1]].isAir()) {
+                                      touchesLavaRim = true;
+                                  }
+                              }
+                              boolean touchesAnyLava = Arrays.stream(neighbors).anyMatch(st -> st.is(Blocks.LAVA));
+                              boolean strictlySolidBuried = !touchesAir && !touchesAnyLava;
+
+                              if (valuableSet.contains(orig.getBlock())) {
+                                  if (touchesLavaRim && !touchesAir) {
+                                      shorelineValuable++;
+                                      if (sent != orig) shorelineFalselyHidden++;
+                                  } else if (strictlySolidBuried || (!touchesAir && touchesAnyLava && !touchesLavaRim)) {
+                                      buriedValuableTotal++;
+                                      if (sent != orig) hiddenValuableTotal++;
+                                      if (wy < 64) {
+                                          buriedValuableBelow64++;
+                                          if (sent != orig) hiddenValuableBelow64++;
+                                      }
+                                  }
+                              }
+                              if (strictlySolidBuried && wy < (spec.maxBlockHeight() >> 4 << 4)) {
+                                  if (orig.is(Blocks.TUFF)) {
+                                      buriedTuffTotal++;
+                                      if (sent != orig) obfuscatedTuff++;
+                                  } else if (orig.is(Blocks.NETHERRACK)) {
+                                      buriedNetherrackTotal++;
+                                      if (sent != orig) obfuscatedNetherrack++;
+                                  }
+                              }
+                          }
+                      }
+                  }
+
+                  byte[] compressed = zlibCompress(outBytes);
+                  double hideBelow64Pct = buriedValuableBelow64 == 0 ? 100.0 : (100.0 * hiddenValuableBelow64 / buriedValuableBelow64);
+                  double hideTotalPct = buriedValuableTotal == 0 ? 100.0 : (100.0 * hiddenValuableTotal / buriedValuableTotal);
+                  double nsPerActiveSec = activeSections == 0 ? 0.0 : ((double) medianNs / activeSections);
+                  String hostObf = env == World.Environment.NETHER
+                      ? String.format(Locale.ROOT, "nrack=%d/%d", obfuscatedNetherrack, buriedNetherrackTotal)
+                      : String.format(Locale.ROOT, "tuff=%d/%d", obfuscatedTuff, buriedTuffTotal);
+
+                  System.out.printf(
+                      Locale.ROOT,
+                      "%-12s | %-22s | %-15s | %5.1f%% (%2d/%2d) | %5.1f%% (%2d/%2d) | rimGhost=%d/%d | %7.1f µs (%6.0f ns/s) | raw=%5dB zlib=%5dB | bits=%s | %s%n",
+                      workloadName,
+                      spec.name(),
+                      spec.mode().name(),
+                      hideBelow64Pct, hiddenValuableBelow64, buriedValuableBelow64,
+                      hideTotalPct, hiddenValuableTotal, buriedValuableTotal,
+                      shorelineFalselyHidden, shorelineValuable,
+                      medianNs / 1000.0, nsPerActiveSec,
+                      outBytes.length, compressed.length,
+                      bitHist,
+                      hostObf
+                  );
+              }
+
+              private static void runBenchmarks(RegistryAccess registryAccess) throws Exception {
+                  List<Block> paperHidden = List.of(
+                      Blocks.COPPER_ORE, Blocks.DEEPSLATE_COPPER_ORE, Blocks.RAW_COPPER_BLOCK,
+                      Blocks.GOLD_ORE, Blocks.DEEPSLATE_GOLD_ORE,
+                      Blocks.IRON_ORE, Blocks.DEEPSLATE_IRON_ORE, Blocks.RAW_IRON_BLOCK,
+                      Blocks.COAL_ORE, Blocks.DEEPSLATE_COAL_ORE,
+                      Blocks.LAPIS_ORE, Blocks.DEEPSLATE_LAPIS_ORE,
+                      Blocks.MOSSY_COBBLESTONE, Blocks.OBSIDIAN, Blocks.CHEST,
+                      Blocks.DIAMOND_ORE, Blocks.DEEPSLATE_DIAMOND_ORE,
+                      Blocks.REDSTONE_ORE, Blocks.DEEPSLATE_REDSTONE_ORE,
+                      Blocks.CLAY, Blocks.EMERALD_ORE, Blocks.DEEPSLATE_EMERALD_ORE, Blocks.ENDER_CHEST
+                  );
+                  List<Block> paperRepl = List.of(Blocks.STONE, Blocks.OAK_PLANKS, Blocks.DEEPSLATE);
+
+                  // P1A: Paper's 23 + RAW_GOLD_BLOCK, SPAWNER (EntityBlock), ANCIENT_DEBRIS, NETHER_GOLD_ORE, NETHER_QUARTZ_ORE (28 total, 25 non-EntityBlock)
+                  List<Block> optHiddenTight = List.of(
+                      Blocks.COPPER_ORE, Blocks.DEEPSLATE_COPPER_ORE, Blocks.RAW_COPPER_BLOCK,
+                      Blocks.GOLD_ORE, Blocks.DEEPSLATE_GOLD_ORE, Blocks.RAW_GOLD_BLOCK,
+                      Blocks.IRON_ORE, Blocks.DEEPSLATE_IRON_ORE, Blocks.RAW_IRON_BLOCK,
+                      Blocks.COAL_ORE, Blocks.DEEPSLATE_COAL_ORE,
+                      Blocks.LAPIS_ORE, Blocks.DEEPSLATE_LAPIS_ORE,
+                      Blocks.MOSSY_COBBLESTONE, Blocks.OBSIDIAN, Blocks.CHEST,
+                      Blocks.DIAMOND_ORE, Blocks.DEEPSLATE_DIAMOND_ORE,
+                      Blocks.REDSTONE_ORE, Blocks.DEEPSLATE_REDSTONE_ORE,
+                      Blocks.CLAY, Blocks.EMERALD_ORE, Blocks.DEEPSLATE_EMERALD_ORE, Blocks.ENDER_CHEST,
+                      Blocks.SPAWNER,
+                      Blocks.ANCIENT_DEBRIS, Blocks.NETHER_GOLD_ORE, Blocks.NETHER_QUARTZ_ORE
+                  );
+
+                  // P1B: P1A + AMETHYST_BLOCK, BUDDING_AMETHYST, GILDED_BLACKSTONE, TRAPPED_CHEST (EntityBlock) (32 total, 28 non-EntityBlock)
+                  List<Block> optHidden = List.of(
+                      Blocks.COPPER_ORE, Blocks.DEEPSLATE_COPPER_ORE, Blocks.RAW_COPPER_BLOCK,
+                      Blocks.GOLD_ORE, Blocks.DEEPSLATE_GOLD_ORE, Blocks.RAW_GOLD_BLOCK,
+                      Blocks.IRON_ORE, Blocks.DEEPSLATE_IRON_ORE, Blocks.RAW_IRON_BLOCK,
+                      Blocks.COAL_ORE, Blocks.DEEPSLATE_COAL_ORE,
+                      Blocks.LAPIS_ORE, Blocks.DEEPSLATE_LAPIS_ORE,
+                      Blocks.MOSSY_COBBLESTONE, Blocks.OBSIDIAN, Blocks.CHEST, Blocks.TRAPPED_CHEST,
+                      Blocks.DIAMOND_ORE, Blocks.DEEPSLATE_DIAMOND_ORE,
+                      Blocks.REDSTONE_ORE, Blocks.DEEPSLATE_REDSTONE_ORE,
+                      Blocks.CLAY, Blocks.EMERALD_ORE, Blocks.DEEPSLATE_EMERALD_ORE, Blocks.ENDER_CHEST,
+                      Blocks.AMETHYST_BLOCK, Blocks.BUDDING_AMETHYST, Blocks.SPAWNER,
+                      Blocks.ANCIENT_DEBRIS, Blocks.NETHER_GOLD_ORE, Blocks.NETHER_QUARTZ_ORE, Blocks.GILDED_BLACKSTONE
+                  );
+
+                  List<Block> replTuffOnly = List.of(
+                      Blocks.STONE, Blocks.OAK_PLANKS, Blocks.DEEPSLATE, Blocks.TUFF
+                  );
+                  List<Block> replTuffNetherrack = List.of(
+                      Blocks.STONE, Blocks.OAK_PLANKS, Blocks.DEEPSLATE, Blocks.TUFF, Blocks.NETHERRACK
+                  );
+                  List<Block> replRich = List.of(
+                      Blocks.STONE, Blocks.OAK_PLANKS, Blocks.DEEPSLATE, Blocks.TUFF,
+                      Blocks.ANDESITE, Blocks.DIORITE, Blocks.GRANITE,
+                      Blocks.CALCITE, Blocks.SMOOTH_BASALT,
+                      Blocks.NETHERRACK, Blocks.BLACKSTONE, Blocks.BASALT
+                  );
+
+                  BlockState[][][] owPlains = buildOverworldBlocks(20261226L, false);
+                  BlockState[][][] owMountain = buildOverworldBlocks(20261226L, true);
+                  BlockState[][][] nether = buildNetherBlocks(20261226L);
+
+                  System.out.println("\n================ ANTI-XRAY PRESET BENCHMARK (1.21.11) ================");
+                  System.out.println("Columns: workload | preset | mode | hide(Y<64) | hide(allY) | lavaRimGhost | chunkLatency(ns/activeSec) | raw & zlib bytes | paletteBits | hostRockObf");
+                  System.out.println("-".repeat(175));
+
+                  Constructor<WorldConfiguration> wcCtor = WorldConfiguration.class.getDeclaredConstructor(
+                      org.spigotmc.SpigotWorldConfig.class, Identifier.class
+                  );
+                  wcCtor.setAccessible(true);
+                  WorldConfiguration compiledWc = wcCtor.newInstance(null, Configurations.WORLD_DEFAULTS_KEY);
+                  WorldConfiguration.Anticheat.AntiXray compiledAx = compiledWc.new Anticheat().new AntiXray();
+                  System.out.println("Compiled WorldConfiguration.AntiXray defaults -> enabled=" + compiledAx.enabled
+                      + ", mode=" + compiledAx.engineMode
+                      + ", maxBlockHeight=" + compiledAx.maxBlockHeight
+                      + ", updateRadius=" + compiledAx.updateRadius
+                      + ", lavaObscures=" + compiledAx.lavaObscures
+                      + ", hiddenBlocks=" + compiledAx.hiddenBlocks.size()
+                      + ", replacementBlocks=" + compiledAx.replacementBlocks.size());
+
+                  for (EngineMode mode : new EngineMode[]{EngineMode.HIDE, EngineMode.OBFUSCATE, EngineMode.OBFUSCATE_LAYER}) {
+                      List<PresetSpec> specs = List.of(
+                          new PresetSpec("OLD_PAPER_STOCK_H64", mode, 64, 2, false, paperHidden, paperRepl),
+                          new PresetSpec("NEW_COMPILED_DEFAULT", mode, compiledAx.maxBlockHeight, compiledAx.updateRadius, compiledAx.lavaObscures, compiledAx.hiddenBlocks, compiledAx.replacementBlocks),
+                          new PresetSpec("P1A_TIGHT28_H64_5REPL", mode, 64, 2, false, optHiddenTight, replTuffNetherrack),
+                          new PresetSpec("P1_OPT32_H64_5REPL", mode, 64, 2, false, optHidden, replTuffNetherrack),
+                          new PresetSpec("P3_OPT32_H96_12REPL", mode, 96, 2, false, compiledAx.hiddenBlocks, compiledAx.replacementBlocks),
+                          new PresetSpec("P4_OPT32_H128_12REPL", mode, 128, 2, false, compiledAx.hiddenBlocks, compiledAx.replacementBlocks),
+                          new PresetSpec("P5_OPT32_H64_LAVA_ON", mode, 64, 2, true, compiledAx.hiddenBlocks, compiledAx.replacementBlocks)
+                      );
+                      for (PresetSpec spec : specs) {
+                          evaluatePreset("OW_PLAINS", registryAccess, World.Environment.NORMAL, -64, owPlains, valuableOverworld(), spec);
+                          evaluatePreset("OW_MOUNTAIN", registryAccess, World.Environment.NORMAL, -64, owMountain, valuableOverworld(), spec);
+                          evaluatePreset("NETHER", registryAccess, World.Environment.NETHER, 0, nether, valuableNether(), spec);
+                      }
+                      System.out.println("-".repeat(175));
+                  }
+              }
+          }
+          '''
+
+          classpath = os.pathsep.join([
+              "work/source.jar", "work/new-api.jar",
+              "tools-sv/annotations.jar", "tools-sv/checker.jar", "tools-sv/bstats-base.jar",
+              *map(str, Path("smoke/libraries").rglob("*.jar"))
+          ])
+          with tempfile.TemporaryDirectory() as tmp:
+              src_file = Path(tmp) / "AxBenchRunner.java"
+              src_file.write_text(java_src.strip() + "\n")
+              subprocess.run(["javac", "-proc:none", "-nowarn", "-cp", classpath, "-d", tmp, str(src_file)], check=True)
+              cp = os.pathsep.join(str(Path(entry).resolve()) for entry in classpath.split(os.pathsep))
+              proc = subprocess.run(
+                  ["java", "-XX:+UseSerialGC", "-Xmx512m", "-Dulyxspigot.metrics.test=true", "-cp", tmp + os.pathsep + cp, "AxBenchRunner"],
+                  capture_output=True, text=True, timeout=180
+              )
+              if proc.stdout:
+                  print(proc.stdout)
+              if proc.stderr:
+                  print("STDERR:\n" + proc.stderr)
+              if proc.returncode != 0:
+                  raise SystemExit(proc.returncode)
+              Path("ax-bench-out/bench-report.txt").write_text(proc.stdout)
+          PYEOF
+
+      - name: Upload benchmark artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ax-config-bench-${{ github.run_id }}
+          path: ax-bench-out/
+          if-no-files-found: ignore
+          retention-days: 14
