@@ -111,37 +111,45 @@ public final class ChunkWireRegression {
     private static void runAll(PrintStream rawOut) throws Exception {
         // Must be configured before ClientboundLevelChunkPacketData class initialization reads Paper.excessiveTELimit.
         System.setProperty("Paper.excessiveTELimit", Integer.toString(TEST_TE_LIMIT));
-        SharedConstants.tryDetectVersion();
-        Bootstrap.bootStrap();
+        // Prevent UlyxConfig#ensureLoaded() from creating ulyxspigot/ulyxspigot.yml in the shared test working directory.
+        Field ulyxLoadedField = field(UlyxConfig.class, "loaded");
+        boolean previousLoaded = ulyxLoadedField.getBoolean(null);
+        ulyxLoadedField.setBoolean(null, true);
+        try {
+            SharedConstants.tryDetectVersion();
+            Bootstrap.bootStrap();
 
-        RegistryAccess registries = new RegistryAccess.ImmutableRegistryAccess(List.of(BuiltInRegistries.BLOCK_ENTITY_TYPE));
-        List<BlockState> stateCatalog = collectDistinctNonAirStates(320);
-        int globalBlockBits = Mth.ceillog2(Block.BLOCK_STATE_REGISTRY.size());
+            RegistryAccess registries = new RegistryAccess.ImmutableRegistryAccess(List.of(BuiltInRegistries.BLOCK_ENTITY_TYPE));
+            List<BlockState> stateCatalog = collectDistinctNonAirStates(320);
+            int globalBlockBits = Mth.ceillog2(Block.BLOCK_STATE_REGISTRY.size());
 
-        check(field(ClientboundLevelChunkPacketData.class, "BLOCK_ENTITY_LIMIT").getInt(null) == TEST_TE_LIMIT,
-            "BLOCK_ENTITY_LIMIT did not honor Paper.excessiveTELimit=" + TEST_TE_LIMIT);
+            check(field(ClientboundLevelChunkPacketData.class, "BLOCK_ENTITY_LIMIT").getInt(null) == TEST_TE_LIMIT,
+                "BLOCK_ENTITY_LIMIT did not honor Paper.excessiveTELimit=" + TEST_TE_LIMIT);
 
-        WireChunkFixture fixture = new WireChunkFixture(registries, stateCatalog, globalBlockBits);
+            WireChunkFixture fixture = new WireChunkFixture(registries, stateCatalog, globalBlockBits);
 
-        // 1. Reverse-decode the entire wire stream of ClientboundLevelChunkPacketData#write(RegistryFriendlyByteBuf)
-        //    and verify getReadBuffer() + TWO_MEGABYTES read guard.
-        byte[] baselineDataWire = verifyChunkDataWireLayoutAndReverseDecode(fixture, registries);
-        verifyReadSizeLimitGuard(registries);
+            // 1. Reverse-decode the entire wire stream of ClientboundLevelChunkPacketData#write(RegistryFriendlyByteBuf)
+            //    and verify getReadBuffer() + TWO_MEGABYTES read guard.
+            byte[] baselineDataWire = verifyChunkDataWireLayoutAndReverseDecode(fixture, registries);
+            verifyReadSizeLimitGuard(registries);
 
-        // 2. Verify byte-for-byte parity between deferSections=false and deferSections=true
-        //    (including UlyxAsyncChunkSend gating & concurrent encodeSectionSnapshots() after live chunk mutation).
-        verifyDeferredSnapshotParityAndUlyxGates(fixture, registries, baselineDataWire, stateCatalog);
+            // 2. Verify byte-for-byte parity between deferSections=false and deferSections=true
+            //    (including UlyxAsyncChunkSend gating & concurrent encodeSectionSnapshots() after live chunk mutation).
+            verifyDeferredSnapshotParityAndUlyxGates(fixture, registries, baselineDataWire, stateCatalog);
 
-        // 3. Dedicated standalone wire-level test of BlockEntityInfo.LIST_STREAM_CODEC & extraPackets boundary.
-        WireChunkFixture freshFixture = new WireChunkFixture(registries, stateCatalog, globalBlockBits);
-        verifyBlockEntityListCodecAndIsolation(freshFixture, registries);
+            // 3. Dedicated standalone wire-level test of BlockEntityInfo.LIST_STREAM_CODEC & extraPackets boundary.
+            WireChunkFixture freshFixture = new WireChunkFixture(registries, stateCatalog, globalBlockBits);
+            verifyBlockEntityListCodecAndIsolation(freshFixture, registries);
 
-        // 4. Verify ChunkPacketInfo<BlockState> Anti-Xray hook bit/byte offsets, presetValues injection,
-        //    in-place BitStorageWriter obfuscation across 64-bit word boundaries, and per-player isolation.
-        verifyAntiXrayHookOffsetsAndPerPlayerObfuscation(registries, stateCatalog, globalBlockBits);
+            // 4. Verify ChunkPacketInfo<BlockState> Anti-Xray hook bit/byte offsets, presetValues injection,
+            //    in-place BitStorageWriter obfuscation across 64-bit word boundaries, and per-player isolation.
+            verifyAntiXrayHookOffsetsAndPerPlayerObfuscation(registries, stateCatalog, globalBlockBits);
 
-        rawOut.println("PASS: chunk wire layout, reverse section decode, deferred snapshot byte parity, BlockEntityInfo wire codec and anti-xray ChunkPacketInfo offsets");
-        rawOut.flush();
+            rawOut.println("PASS: chunk wire layout, reverse section decode, deferred snapshot byte parity, BlockEntityInfo wire codec and anti-xray ChunkPacketInfo offsets");
+            rawOut.flush();
+        } finally {
+            ulyxLoadedField.setBoolean(null, previousLoaded);
+        }
     }
 
     private static byte[] verifyChunkDataWireLayoutAndReverseDecode(
