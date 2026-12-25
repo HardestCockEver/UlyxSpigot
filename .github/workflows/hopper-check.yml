@@ -1,0 +1,97 @@
+name: Hopper Matrix Check
+
+on:
+  push:
+    branches: ['agent/p6-hopper']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hopper-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hopper-check:
+    name: Build, Hopper 4-Combo Matrix Bench & Conservation
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install build tools and PyYAML
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends curl patch
+          python3 -m pip install --quiet pyyaml
+
+      - name: Build UlyxSpigot
+        run: python3 build.py
+
+      - name: Run unit regressions (including HopperRegression)
+        run: python3 test.py
+
+      - name: Run 4-combination hopper matrix benchmark and test_transfers.py
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT_DIR="/tmp/ulyx-hopper-check-${GITHUB_RUN_ID}"
+          mkdir -p "$OUT_DIR"
+          EULA_FILE="$(mktemp /tmp/ulyx-hopper-eula-XXXXXX.txt)"
+          cleanup() {
+            rm -f "$EULA_FILE"
+          }
+          trap cleanup EXIT
+          printf 'eula=true\n' > "$EULA_FILE"
+
+          python3 tools-sv/bench/hopper/run_hopper_matrix.py \
+            --eula "$EULA_FILE" \
+            --output-dir "$OUT_DIR"
+
+          rm -f "$EULA_FILE"
+          test ! -e "$EULA_FILE"
+          test -s "$OUT_DIR/S18.json"
+          test -s "$OUT_DIR/summary.md"
+          cat "$OUT_DIR/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+          # Ensure workspace was not mutated or polluted with eula.txt, worlds, or configs
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "Unexpected repository modifications after benchmark:"
+            git status --porcelain
+            exit 1
+          fi
+
+      - name: Upload diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hopper-check-diagnostics-${{ github.run_id }}
+          path: |
+            /tmp/ulyx-hopper-check-${{ github.run_id }}/**
+            work/**/*.rej
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload hopper matrix benchmark and conservation artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hopper-check-results-${{ github.run_id }}
+          path: |
+            /tmp/ulyx-hopper-check-${{ github.run_id }}/S18.json
+            /tmp/ulyx-hopper-check-${{ github.run_id }}/summary.md
+            /tmp/ulyx-hopper-check-${{ github.run_id }}/logs/*.log
+          if-no-files-found: error
+          retention-days: 30
