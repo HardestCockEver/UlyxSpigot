@@ -314,11 +314,16 @@ def main(argv=None):
         stop_server(client)
     except BaseException as err:
         cleanup_errors.append(f"stop: {err}")
+    # The server also creates <level>_nether and <level>_the_end dimension
+    # folders next to the main world folder; all three belong to the test.
+    world_dirs = [level_name, level_name + "_nether", level_name + "_the_end"]
     try:
-        if level_name in client.names("/"):
-            client.delete([level_name])
-            if level_name in client.names("/"):
-                cleanup_errors.append(f"test world still exists at root: {level_name} (delete it in the panel)")
+        remaining = [d for d in world_dirs if d in client.names("/")]
+        if remaining:
+            client.delete(remaining)
+            left = [d for d in world_dirs if d in client.names("/")]
+            if left:
+                cleanup_errors.append(f"test world directories still exist at root: {', '.join(left)} (delete them in the panel)")
     except BaseException as err:
         cleanup_errors.append(f"delete test world: {err}")
     if properties_written:
@@ -341,8 +346,8 @@ def main(argv=None):
         raise RuntimeError("KingHost server is not offline after the test")
     if client.fingerprint("server.jar") != jar_sha:
         raise RuntimeError("KingHost server.jar fingerprint differs from the uploaded JAR")
-    if level_name in client.names("/"):
-        raise RuntimeError("Test world was not deleted")
+    if any(d in client.names("/") for d in world_dirs):
+        raise RuntimeError("Test world directories were not deleted")
     print("PASS: JAR left in place as server.jar, test world deleted, level-name restored, server offline")
     return 0
 
