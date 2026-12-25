@@ -13,7 +13,13 @@
 +    public net.minecraft.network.chat.@Nullable Component listName;
      public int listOrder = 0;
      public Location compassTarget;
-@@ -979,6 +980,12 @@
+@@ -806,4 +807,5 @@
+         this.updatePlayerAttributes();
+         this.advancements.flushDirty(this, true);
++        org.ulyxspigot.ulyxspigot.antixray.LineOfSightHider.onPlayerTick(this);
+     }
+ 
+@@ -979,6 +981,12 @@
      @Override
      public void handleShoulderEntities() {
 -        this.playShoulderEntityAmbientSound(this.getShoulderEntityLeft());
@@ -28,21 +34,21 @@
 +
          if ((super.fallDistance > 0.5 || this.isInWater() || this.getAbilities().flying || this.isSleeping() || super.isInPowderSnow)
              && !this.level().paperConfig().entities.behavior.parrotsAreUnaffectedByPlayerMovement) {
-@@ -1189,5 +1196,5 @@
+@@ -1189,5 +1197,5 @@
                  for (net.minecraft.world.item.ItemStack item : this.getInventory().getContents()) {
                      if (!item.isEmpty() && !EnchantmentHelper.has(item, EnchantmentEffectComponents.PREVENT_EQUIPMENT_DROP)) {
 -                        loot.add(new Entity.DefaultDrop(item, stack -> this.drop(stack, true, false, false, null)));
 +                        loot.add(new Entity.DefaultDrop(item, stack -> this.drop(stack, !UlyxConfig.isBehaviorOldDeathItemDropBehavior(), false, false, null)));
                      }
                  }
-@@ -2352,5 +2359,5 @@
+@@ -2352,5 +2360,5 @@
      }
  
 -    public void sendChatMessage(OutgoingChatMessage message, boolean filtered, Bound boundChatType, @Nullable Component unsigned) {
 +    public void sendChatMessage(OutgoingChatMessage message, boolean filtered, Bound boundChatType, net.minecraft.network.chat.@Nullable Component unsigned) {
          if (this.acceptsChatMessages()) {
              message.sendToPlayer(this, filtered, boundChatType, unsigned);
-@@ -2537,5 +2544,5 @@
+@@ -2537,5 +2545,5 @@
      }
  
 -    public @Nullable Component getTabListDisplayName() {

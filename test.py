@@ -9,7 +9,7 @@ tests = ["PacketRegression", "net.minecraft.network.protocol.game.ChunkRegressio
          "PerformanceConfigRegression", "org.ulyxspigot.ulyxspigot.AdaptiveRegression", "PaletteTest", "org.ulyxspigot.ulyxspigot.async.Regression", "net.minecraft.server.level.WorldTickRegression",
          "net.minecraft.world.inventory.InventoryRegression", "net.minecraft.world.level.block.entity.HopperRegression", "MetricsRegression",
          "MovementDefaultsRegression", "io.papermc.paper.antixray.AntiXrayEquivalenceRegression", "AntiXrayConfigRegression",
-         "net.minecraft.network.protocol.game.BlockEntityShieldRegression"]
+         "net.minecraft.network.protocol.game.BlockEntityShieldRegression", "org.ulyxspigot.ulyxspigot.antixray.LineOfSightHiderRegression"]
 with tempfile.TemporaryDirectory() as tmp:
     files = ["tools-sv/" + name.split(".")[-1] + ".java" for name in tests]
     subprocess.run(["javac", "-proc:none", "--add-modules", "jdk.incubator.vector", "-nowarn", "-cp", classpath, "-d", tmp, *files], check=True)
