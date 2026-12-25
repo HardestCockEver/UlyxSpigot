@@ -661,12 +661,16 @@ public final class AntiXrayBench {
         StubServer stubServer = (StubServer) UNSAFE.allocateInstance(StubServer.class);
         field(MinecraftServer.class, "SERVER").set(null, stubServer);
 
+        org.ulyxspigot.ulyxspigot.UlyxConfig.isExperimentalCompactPalettes();
+
         Thread mainThread = Thread.currentThread();
+        java.util.logging.Logger benchLogger = java.util.logging.Logger.getLogger("AntiXrayBench");
         Server bukkitServer = (Server) Proxy.newProxyInstance(
             Server.class.getClassLoader(),
             new Class<?>[]{Server.class},
             (proxy, method, methodArgs) -> switch (method.getName()) {
                 case "isPrimaryThread" -> Thread.currentThread() == mainThread;
+                case "getLogger" -> benchLogger;
                 case "getName", "getVersion", "getBukkitVersion" -> "UlyxSpigot";
                 default -> null;
             }

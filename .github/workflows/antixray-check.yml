@@ -48,14 +48,19 @@ jobs:
       - name: Run AntiXrayBench ABBA benchmark (Paper baseline vs Optimized)
         shell: bash
         run: |
-          mkdir -p /tmp/antixray-artifacts /tmp/antixray-bench-classes
-          cp_libs="$(find smoke/libraries -name '*.jar' | paste -sd: -)"
-          full_cp="work/source.jar:work/new-api.jar:tools-sv/annotations.jar:tools-sv/checker.jar:tools-sv/bstats-base.jar:${cp_libs}"
+          mkdir -p /tmp/antixray-artifacts /tmp/antixray-bench-classes /tmp/antixray-bench-workdir
+          repo_root="$(pwd)"
+          cp_libs="$(find "$repo_root/smoke/libraries" -name '*.jar' | paste -sd: -)"
+          full_cp="$repo_root/work/source.jar:$repo_root/work/new-api.jar:$repo_root/tools-sv/annotations.jar:$repo_root/tools-sv/checker.jar:$repo_root/tools-sv/bstats-base.jar:${cp_libs}"
           javac -proc:none -nowarn --add-modules jdk.incubator.vector -cp "$full_cp" -d /tmp/antixray-bench-classes tools-sv/AntiXrayBench.java
-          java -Xms512m -Xmx1024m -XX:+UseParallelGC --add-modules jdk.incubator.vector \
-            -cp "/tmp/antixray-bench-classes:${full_cp}" \
-            io.papermc.paper.antixray.AntiXrayBench \
-            --json /tmp/antixray-artifacts/antixray-bench.json | tee /tmp/antixray-artifacts/antixray-bench.txt
+          (
+            cd /tmp/antixray-bench-workdir
+            java -Xms512m -Xmx1024m -XX:+UseParallelGC --add-modules jdk.incubator.vector \
+              -Dantixray.baselineJar="$repo_root/work/latest.jar" \
+              -cp "/tmp/antixray-bench-classes:${full_cp}" \
+              io.papermc.paper.antixray.AntiXrayBench \
+              --json /tmp/antixray-artifacts/antixray-bench.json
+          ) | tee /tmp/antixray-artifacts/antixray-bench.txt
 
       - name: Run disposable runtime server + TCP wire probe
         shell: bash

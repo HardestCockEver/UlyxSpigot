@@ -759,12 +759,16 @@ public final class AntiXrayEquivalenceRegression {
         StubServer stubServer = (StubServer) UNSAFE.allocateInstance(StubServer.class);
         field(MinecraftServer.class, "SERVER").set(null, stubServer);
 
+        org.ulyxspigot.ulyxspigot.UlyxConfig.isExperimentalCompactPalettes();
+
         Thread mainThread = Thread.currentThread();
+        java.util.logging.Logger testLogger = java.util.logging.Logger.getLogger("AntiXrayEquivalenceRegression");
         Server bukkitServer = (Server) Proxy.newProxyInstance(
             Server.class.getClassLoader(),
             new Class<?>[]{Server.class},
             (proxy, method, methodArgs) -> switch (method.getName()) {
                 case "isPrimaryThread" -> Thread.currentThread() == mainThread;
+                case "getLogger" -> testLogger;
                 case "getName", "getVersion", "getBukkitVersion" -> "UlyxSpigot";
                 default -> null;
             }
