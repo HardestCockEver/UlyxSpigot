@@ -1,6 +1,6 @@
 package io.papermc.paper.antixray;
 
-import ca.spottedleaf.moonrise.common.util.ConcurrentLong2ReferenceChainedHashTable;
+import ca.spottedleaf.concurrentutil.map.ConcurrentLong2ReferenceChainedHashTable;
 import com.mojang.serialization.Lifecycle;
 import com.sun.management.ThreadMXBean;
 import io.papermc.paper.configuration.WorldConfiguration;

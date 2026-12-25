@@ -4,7 +4,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.bukkit.Bukkit;
-import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
@@ -13,7 +12,6 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.plugin.java.JavaPlugin;
-import org.spigotmc.event.player.PlayerSpawnLocationEvent;
 
 /**
  * Disposable runtime probe plugin loaded only inside a temporary runner directory.
@@ -59,13 +57,6 @@ public final class AntiXrayProbePlugin extends JavaPlugin implements Listener {
 
     public void registerScenario(ProbeScenario scenario) {
         this.scenarios.put(scenario.id(), scenario);
-    }
-
-    @EventHandler
-    public void onSpawnLocation(PlayerSpawnLocationEvent event) {
-        if (this.world != null) {
-            event.setSpawnLocation(new Location(this.world, 8.5, 34.0, 4.5, 0.0F, 0.0F));
-        }
     }
 
     @EventHandler
