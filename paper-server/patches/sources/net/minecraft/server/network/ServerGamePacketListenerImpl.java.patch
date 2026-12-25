@@ -26,6 +26,13 @@
 +    private int ulyxLastSentSwingTick = Integer.MIN_VALUE;
      private @Nullable RemoteChatSession chatSession;
      private boolean hasLoggedExpiry = false;
+@@ -693,5 +699,5 @@
+                 }
+ 
+-                if (d7 - d6 > Math.max(100.0, Mth.square(SpigotConfig.movedTooQuicklyMultiplier * i * speed)) && !this.isSingleplayerOwner()) {
++                if (d7 - d6 > Math.max(100.0, Mth.square(SpigotConfig.movedTooQuicklyMultiplier * (i * speed))) && !this.isSingleplayerOwner()) {
+                     LOGGER.warn(
+                         "{} (vehicle of {}) moved too quickly! {},{},{}",
 @@ -785,5 +791,9 @@
                  }
  
@@ -182,6 +189,13 @@
 +
                              this.allowedPlayerTicks = 20;
                          } else {
+@@ -1546,5 +1568,5 @@
+                                     if (this.shouldCheckPlayerMovement(isFallFlying)) {
+                                         float f2 = isFallFlying ? 300.0F : 100.0F;
+-                                        if (d7 - d6 > Math.max((double)f2, Mth.square(SpigotConfig.movedTooQuicklyMultiplier * i * speed))) {
++                                        if (d7 - d6 > Math.max((double)f2, Mth.square(SpigotConfig.movedTooQuicklyMultiplier * (i * speed)))) {
+                                             PlayerFailMoveEvent event = this.fireFailMove(FailReason.MOVED_TOO_QUICKLY, d, d1, d2, f, f1, true);
+                                             if (!event.isAllowed()) {
 @@ -2247,5 +2269,5 @@
      }
  
