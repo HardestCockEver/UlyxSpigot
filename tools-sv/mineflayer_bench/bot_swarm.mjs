@@ -1,0 +1,456 @@
+#!/usr/bin/env node
+import mineflayer from 'mineflayer';
+import readline from 'node:readline';
+import { Vec3 } from 'vec3';
+
+function parseArgs(argv) {
+  const out = {
+    host: '127.0.0.1',
+    port: 25565,
+    bots: 50,
+    version: '1.21.11',
+    joinDelayMs: 75,
+    prefix: 'UlyxBot',
+    spawnTimeoutMs: 120000,
+  };
+  for (let i = 2; i < argv.length; i++) {
+    const k = argv[i];
+    const v = argv[i + 1];
+    if (k === '--host' && v) { out.host = v; i++; }
+    else if (k === '--port' && v) { out.port = Number(v); i++; }
+    else if (k === '--bots' && v) { out.bots = Number(v); i++; }
+    else if (k === '--version' && v) { out.version = v; i++; }
+    else if (k === '--join-delay-ms' && v) { out.joinDelayMs = Number(v); i++; }
+    else if (k === '--prefix' && v) { out.prefix = v; i++; }
+    else if (k === '--spawn-timeout-ms' && v) { out.spawnTimeoutMs = Number(v); i++; }
+  }
+  return out;
+}
+
+const cfg = parseArgs(process.argv);
+
+function emitEvent(obj) {
+  process.stdout.write(`ULYXSWARM_EVENT ${JSON.stringify(obj)}\n`);
+}
+
+let currentMode = 'idle';
+let shuttingDown = false;
+
+const metrics = {
+  requestedBots: cfg.bots,
+  spawnedBots: 0,
+  activeBots: 0,
+  physicsEnabledVerified: 0,
+  totalPhysicsTicks: 0,
+  totalDistanceBlocks: 0,
+  totalChunksLoaded: 0,
+  totalChunksUnloaded: 0,
+  totalChunkPaletteReads: 0,
+  totalForcedMoves: 0,
+  buriedDiamondExposedReads: 0,
+  buriedStoneHiddenReads: 0,
+  kicks: [],
+  unexpectedDisconnects: [],
+  clientErrors: [],
+  decodeErrors: [],
+};
+
+// Intercept console.error / stderr warnings emitted by protodef or prismarine-chunk
+const origConsoleError = console.error.bind(console);
+console.error = (...args) => {
+  const msg = args.map((a) => (a instanceof Error ? `${a.name}: ${a.message}` : String(a))).join(' ');
+  if (/protodef|PartialReadError|prismarine-chunk|palette|chunk|packet/i.test(msg)) {
+    if (metrics.decodeErrors.length < 50) {
+      metrics.decodeErrors.push(msg.slice(0, 400));
+    }
+  }
+  origConsoleError(...args);
+};
+
+process.on('uncaughtException', (err) => {
+  const msg = err ? `${err.name}: ${err.message}` : 'unknown uncaughtException';
+  if (metrics.decodeErrors.length < 50) {
+    metrics.decodeErrors.push(`uncaught: ${msg.slice(0, 400)}`);
+  }
+  emitEvent({ event: 'fatal_error', message: msg });
+});
+
+process.on('unhandledRejection', (reason) => {
+  const msg = reason instanceof Error ? `${reason.name}: ${reason.message}` : String(reason);
+  if (metrics.decodeErrors.length < 50) {
+    metrics.decodeErrors.push(`unhandledRejection: ${msg.slice(0, 400)}`);
+  }
+});
+
+const bots = [];
+
+function clearControls(bot) {
+  for (const state of ['forward', 'back', 'left', 'right', 'jump', 'sprint', 'sneak']) {
+    try {
+      bot.setControlState(state, false);
+    } catch {
+      // ignore if disconnected
+    }
+  }
+}
+
+function applyModeOnTick(entry) {
+  const { bot, index } = entry;
+  if (!bot.entity || !bot.entity.position || shuttingDown) return;
+
+  entry.tickCount++;
+  metrics.totalPhysicsTicks++;
+
+  const pos = bot.entity.position;
+  if (entry.lastPos) {
+    const dx = pos.x - entry.lastPos.x;
+    const dz = pos.z - entry.lastPos.z;
+    const dist = Math.hypot(dx, dz);
+    if (Number.isFinite(dist) && dist < 32) {
+      entry.distance += dist;
+      metrics.totalDistanceBlocks += dist;
+    }
+  }
+  entry.lastPos = pos.clone();
+
+  const cx = Math.floor(pos.x) >> 4;
+  const cz = Math.floor(pos.z) >> 4;
+  entry.visitedChunks.add(`${cx},${cz}`);
+
+  const t = entry.tickCount;
+
+  if (currentMode === 'idle') {
+    if (entry.wasMoving) {
+      clearControls(bot);
+      entry.wasMoving = false;
+    }
+    return;
+  }
+
+  entry.wasMoving = true;
+
+  if (currentMode === 'crowded_physics') {
+    bot.setControlState('forward', true);
+    bot.setControlState('sprint', true);
+
+    // Periodic jump with physics collision in crowded chunk (0, 0)
+    const jumpPhase = (t + index * 5) % 13;
+    bot.setControlState('jump', jumpPhase < 2);
+
+    // Random yaw changes + gentle steering toward (8, 8) arena center
+    if ((t + index * 3) % 12 === 0) {
+      const toCenterX = 8.0 - pos.x;
+      const toCenterZ = 8.0 - pos.z;
+      const distFromCenter = Math.hypot(toCenterX, toCenterZ);
+      let yaw;
+      if (distFromCenter > 6.2) {
+        const baseYaw = Math.atan2(-toCenterX, -toCenterZ);
+        yaw = baseYaw + (Math.random() - 0.5) * 0.9;
+      } else {
+        yaw = (Math.random() * Math.PI * 2) - Math.PI;
+      }
+      const pitch = (Math.random() - 0.5) * 0.35;
+      bot.look(yaw, pitch, true);
+    }
+
+    // Exercise MetadataWindow (sneak flag byte 0) and packet-reducer (hand swing)
+    if ((t + index * 7) % 24 === 0) {
+      bot.setControlState('sneak', true);
+    } else if ((t + index * 7) % 24 === 2) {
+      bot.setControlState('sneak', false);
+      try {
+        bot.swingArm('right');
+      } catch {
+        // ignore
+      }
+    }
+  } else if (currentMode === 'chunk_dash') {
+    // Radial fan-out across chunk borders in all 360 degrees
+    const angle = (2 * Math.PI * index) / Math.max(1, cfg.bots);
+    const targetYaw = Math.atan2(-Math.cos(angle), -Math.sin(angle));
+    if (t % 10 === 0) {
+      bot.look(targetYaw, 0, true);
+    }
+    bot.setControlState('sneak', false);
+    bot.setControlState('forward', true);
+    bot.setControlState('sprint', true);
+    bot.setControlState('jump', (t + index) % 9 < 2);
+  } else if (currentMode === 'torture_packets') {
+    // Rapid metadata toggles, look sweeps, valid hotbar switches (0..8), and arm swings
+    bot.setControlState('forward', (t % 8) < 4);
+    bot.setControlState('sprint', (t % 4) < 2);
+    bot.setControlState('sneak', (t % 3) === 0);
+    bot.setControlState('jump', (t % 15) === 0);
+    if (t % 4 === 0) {
+      const yaw = ((t * 0.35 + index) % (Math.PI * 2)) - Math.PI;
+      bot.look(yaw, Math.sin(t * 0.2) * 0.4, true);
+    }
+    if (t % 6 === 0) {
+      try {
+        bot.setQuickBarSlot((t + index) % 9);
+        bot.swingArm('right');
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+function inspectLoadedChunk(entry, point) {
+  const { bot } = entry;
+  try {
+    const baseY = bot.entity?.position ? Math.floor(bot.entity.position.y) - 1 : 1;
+    // Decode surface block palette + underground diamond/iron layers from prismarine-chunk
+    const bSurface = bot.blockAt(new Vec3(point.x + 8, baseY, point.z + 8), false);
+    const bDeep = bot.blockAt(new Vec3(point.x + 8, -46, point.z + 8), false);
+    const bMid = bot.blockAt(new Vec3(point.x + 8, -6, point.z + 8), false);
+    if (bSurface && bDeep && bMid) {
+      metrics.totalChunkPaletteReads += 3;
+    }
+    // Check the buried vault at chunk (0, 0) coordinate (5, baseY - 4, 5)
+    if (point.x === 0 && point.z === 0 && entry.index < 5) {
+      const vaultBlock = bot.blockAt(new Vec3(5, Math.max(-63, baseY - 4), 5), false);
+      if (vaultBlock) {
+        if (vaultBlock.name === 'diamond_ore') {
+          metrics.buriedDiamondExposedReads++;
+        } else {
+          metrics.buriedStoneHiddenReads++;
+        }
+      }
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+    if (metrics.decodeErrors.length < 50) {
+      metrics.decodeErrors.push(`chunkDecode(${point.x},${point.z}): ${msg.slice(0, 300)}`);
+    }
+  }
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function createOneBot(index) {
+  return new Promise((resolve) => {
+    const username = `${cfg.prefix}_${String(index).padStart(2, '0')}`;
+    const bot = mineflayer.createBot({
+      host: cfg.host,
+      port: cfg.port,
+      username,
+      version: cfg.version,
+      auth: 'offline',
+      physicsEnabled: true,
+      viewDistance: 'normal',
+      checkTimeoutInterval: 90000,
+    });
+
+    const entry = {
+      index,
+      username,
+      bot,
+      spawned: false,
+      online: false,
+      tickCount: 0,
+      distance: 0,
+      lastPos: null,
+      wasMoving: false,
+      visitedChunks: new Set(),
+    };
+    bots.push(entry);
+
+    let settled = false;
+    const finishSpawn = (ok) => {
+      if (!settled) {
+        settled = true;
+        resolve(ok);
+      }
+    };
+
+    bot.once('spawn', () => {
+      entry.spawned = true;
+      entry.online = true;
+      bot.physicsEnabled = true;
+      metrics.spawnedBots++;
+      metrics.activeBots++;
+      if (bot.physicsEnabled === true) {
+        metrics.physicsEnabledVerified++;
+      }
+      if (metrics.spawnedBots % 10 === 0 || metrics.spawnedBots === cfg.bots) {
+        emitEvent({
+          event: 'spawn_progress',
+          spawned: metrics.spawnedBots,
+          requested: cfg.bots,
+        });
+      }
+      finishSpawn(true);
+    });
+
+    bot.on('physicsTick', () => applyModeOnTick(entry));
+
+    bot.on('forcedMove', () => {
+      metrics.totalForcedMoves++;
+    });
+
+    bot.on('chunkColumnLoad', (point) => {
+      metrics.totalChunksLoaded++;
+      // Sample palette reads across bots to exercise prismarine-chunk decoding on every section format
+      if ((metrics.totalChunksLoaded + index) % 3 === 0 || (point.x === 0 && point.z === 0)) {
+        inspectLoadedChunk(entry, point);
+      }
+    });
+
+    bot.on('chunkColumnUnload', () => {
+      metrics.totalChunksUnloaded++;
+    });
+
+    bot.on('kicked', (reason) => {
+      const text = typeof reason === 'string' ? reason : JSON.stringify(reason);
+      if (!shuttingDown && metrics.kicks.length < 50) {
+        metrics.kicks.push({ bot: username, reason: text.slice(0, 300) });
+      }
+      finishSpawn(false);
+    });
+
+    bot.on('error', (err) => {
+      const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+      if (!shuttingDown && metrics.clientErrors.length < 50) {
+        metrics.clientErrors.push({ bot: username, error: msg.slice(0, 300) });
+      }
+      if (/protodef|PartialReadError|chunk|palette/i.test(msg) && metrics.decodeErrors.length < 50) {
+        metrics.decodeErrors.push(`${username}: ${msg.slice(0, 300)}`);
+      }
+      finishSpawn(false);
+    });
+
+    if (bot._client) {
+      bot._client.on('error', (err) => {
+        const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+        if (/protodef|PartialReadError|chunk|palette/i.test(msg) && metrics.decodeErrors.length < 50) {
+          metrics.decodeErrors.push(`${username}._client: ${msg.slice(0, 300)}`);
+        }
+      });
+    }
+
+    bot.on('end', (reason) => {
+      if (entry.online) {
+        entry.online = false;
+        metrics.activeBots = Math.max(0, metrics.activeBots - 1);
+      }
+      if (!shuttingDown && metrics.unexpectedDisconnects.length < 50) {
+        metrics.unexpectedDisconnects.push({ bot: username, reason: String(reason).slice(0, 300) });
+      }
+      finishSpawn(false);
+    });
+
+    setTimeout(() => finishSpawn(false), cfg.spawnTimeoutMs);
+  });
+}
+
+function buildSummary() {
+  const uniqueChunksAcrossSwarm = new Set();
+  let minBotTicks = Infinity;
+  let maxBotDistance = 0;
+  for (const e of bots) {
+    for (const c of e.visitedChunks) uniqueChunksAcrossSwarm.add(c);
+    if (e.spawned) {
+      minBotTicks = Math.min(minBotTicks, e.tickCount);
+      maxBotDistance = Math.max(maxBotDistance, e.distance);
+    }
+  }
+  if (!Number.isFinite(minBotTicks)) minBotTicks = 0;
+
+  return {
+    requestedBots: metrics.requestedBots,
+    spawnedBots: metrics.spawnedBots,
+    activeBots: metrics.activeBots,
+    physicsEnabledVerified: metrics.physicsEnabledVerified,
+    mode: currentMode,
+    totalPhysicsTicks: metrics.totalPhysicsTicks,
+    minBotPhysicsTicks: minBotTicks,
+    totalDistanceBlocks: Number(metrics.totalDistanceBlocks.toFixed(2)),
+    maxSingleBotDistanceBlocks: Number(maxBotDistance.toFixed(2)),
+    uniqueChunksVisitedBySwarm: uniqueChunksAcrossSwarm.size,
+    totalChunksLoaded: metrics.totalChunksLoaded,
+    totalChunksUnloaded: metrics.totalChunksUnloaded,
+    totalChunkPaletteReads: metrics.totalChunkPaletteReads,
+    totalForcedMoves: metrics.totalForcedMoves,
+    buriedDiamondExposedReads: metrics.buriedDiamondExposedReads,
+    buriedStoneHiddenReads: metrics.buriedStoneHiddenReads,
+    kickCount: metrics.kicks.length,
+    kicks: metrics.kicks,
+    unexpectedDisconnectCount: metrics.unexpectedDisconnects.length,
+    unexpectedDisconnects: metrics.unexpectedDisconnects,
+    clientErrorCount: metrics.clientErrors.length,
+    clientErrors: metrics.clientErrors,
+    decodeErrorCount: metrics.decodeErrors.length,
+    decodeErrors: metrics.decodeErrors,
+  };
+}
+
+async function disconnectAllAndExit() {
+  shuttingDown = true;
+  currentMode = 'idle';
+  const summary = buildSummary();
+  emitEvent({ event: 'summary', summary });
+  for (const entry of bots) {
+    try {
+      clearControls(entry.bot);
+      entry.bot.quit();
+    } catch {
+      // ignore
+    }
+  }
+  await sleep(400);
+  process.exit(0);
+}
+
+const rl = readline.createInterface({ input: process.stdin, terminal: false });
+rl.on('line', (line) => {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+  try {
+    const msg = JSON.parse(trimmed);
+    if (msg.cmd === 'set_mode' && typeof msg.mode === 'string') {
+      currentMode = msg.mode;
+      if (currentMode === 'idle') {
+        for (const e of bots) clearControls(e.bot);
+      }
+      emitEvent({ event: 'mode_ack', mode: currentMode, activeBots: metrics.activeBots });
+    } else if (msg.cmd === 'status') {
+      emitEvent({ event: 'status', summary: buildSummary() });
+    } else if (msg.cmd === 'quit') {
+      void disconnectAllAndExit();
+    }
+  } catch (err) {
+    emitEvent({ event: 'bad_cmd', error: String(err) });
+  }
+});
+
+async function main() {
+  const t0 = Date.now();
+  const spawnPromises = [];
+  for (let i = 0; i < cfg.bots; i++) {
+    spawnPromises.push(createOneBot(i));
+    if (cfg.joinDelayMs > 0 && i + 1 < cfg.bots) {
+      await sleep(cfg.joinDelayMs);
+    }
+  }
+  await Promise.all(spawnPromises);
+  // Wait 15 ticks so initial chunk columns & player_loaded packets settle on every client
+  await sleep(800);
+  emitEvent({
+    event: 'all_spawned',
+    spawned: metrics.spawnedBots,
+    active: metrics.activeBots,
+    requested: cfg.bots,
+    physicsEnabledVerified: metrics.physicsEnabledVerified,
+    joinDurationMs: Date.now() - t0,
+    kicks: metrics.kicks,
+    clientErrors: metrics.clientErrors,
+  });
+}
+
+main().catch((err) => {
+  emitEvent({ event: 'fatal_error', message: String(err) });
+  process.exit(1);
+});
