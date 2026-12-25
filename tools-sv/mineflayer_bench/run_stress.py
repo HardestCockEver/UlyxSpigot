@@ -462,6 +462,7 @@ def inspect_server_log(log_text: str) -> dict:
     moved_quickly: list[str] = []
     moved_wrongly: list[str] = []
     paper_branding_lines: list[str] = []
+    lost_connections: list[str] = []
 
     for line in lines:
         if " ERROR]" in line or "/ERROR]:" in line:
@@ -473,6 +474,8 @@ def inspect_server_log(log_text: str) -> dict:
             moved_quickly.append(line[-220:])
         if "moved wrongly!" in line:
             moved_wrongly.append(line[-220:])
+        if "lost connection:" in line and "lost connection: Disconnected" not in line:
+            lost_connections.append(line[-240:])
         if "Loading " in line or "This server is running " in line or "papermc.io/downloads" in line:
             if "Paper" in line or "papermc.io/downloads" in line:
                 paper_branding_lines.append(line[-240:])
@@ -489,6 +492,8 @@ def inspect_server_log(log_text: str) -> dict:
         "movedTooQuicklySample": moved_quickly[:15],
         "movedWronglyCount": len(moved_wrongly),
         "movedWronglySample": moved_wrongly[:15],
+        "abnormalLostConnectionCount": len(lost_connections),
+        "abnormalLostConnections": lost_connections[:25],
     }
 
 
@@ -826,7 +831,11 @@ def execute_four_phases(
             w = run_window_cmd(f"ulyxbench run_window {label} {ticks} {str(farm).lower()}", label, ticks)
             windows.append(w)
 
-        # Phase 3: Chunk Loading & Border Crossing + Rapid Velocity Dash & Cross-Chunk Teleport (300 ticks)
+        # Phase 3: Open arena walls first so clients receive AIR updates, then Chunk Loading & Velocity Dash (300 ticks)
+        before_arena = len(extract_json_markers(backend.read_log(), "ULYXBENCH_ARENA"))
+        backend.send_command("ulyxbench open_arena")
+        wait_for_marker(backend, "ULYXBENCH_ARENA", before_arena, timeout=30.0, poll_sec=poll_sec)
+        time.sleep(0.8)
         swarm.set_mode("chunk_dash")
         dash_w = run_window_cmd("ulyxbench dash phase3_chunk_dash 300", "phase3_chunk_dash", 300)
         windows.append(dash_w)
@@ -999,8 +1008,12 @@ def run_local_diagnostic_bug_audit(
         swarm = SwarmController(bot_dir, host="127.0.0.1", port=port, bots=12, join_delay_ms=60)
         try:
             swarm.wait_for_event("all_spawned", timeout=60.0)
+            before_arena = len(extract_json_markers(backend.read_log(), "ULYXBENCH_ARENA"))
+            backend.send_command("ulyxbench open_arena")
+            wait_for_marker(backend, "ULYXBENCH_ARENA", before_arena, timeout=30.0, poll_sec=0.5)
+            time.sleep(0.6)
             swarm.set_mode("chunk_dash")
-            backend.send_command("ulyxbench dash diag_movement_dash 160")
+            backend.send_command("ulyxbench dash diag_movement_dash 180")
             dash_res = wait_for_marker(backend, "ULYXBENCH_WINDOW_DONE", 0, timeout=45.0, poll_sec=0.5)
         finally:
             swarm_check = swarm.quit_and_collect()

@@ -130,34 +130,30 @@ function applyModeOnTick(entry) {
   entry.wasMoving = true;
 
   if (currentMode === 'crowded_physics') {
+    bot.setControlState('sneak', false);
     bot.setControlState('forward', true);
     bot.setControlState('sprint', true);
 
-    // Periodic jump with physics collision in crowded chunk (0, 0)
-    const jumpPhase = (t + index * 5) % 13;
+    // Periodic jump with physics collision inside central chunk (0, 0)
+    const jumpPhase = (t + index * 5) % 16;
     bot.setControlState('jump', jumpPhase < 2);
 
-    // Random yaw changes + gentle steering toward (8, 8) arena center
-    if ((t + index * 3) % 12 === 0) {
+    // Immediate inward turn whenever approaching the glass perimeter (x or z outside [3.0, 13.0])
+    // so 50-75 colliding bots stay packed inside chunk (0,0) without clipping into the glass walls
+    const nearWall = pos.x < 3.0 || pos.x > 13.0 || pos.z < 3.0 || pos.z > 13.0;
+    if (nearWall && (t + index) % 3 === 0) {
       const toCenterX = 8.0 - pos.x;
       const toCenterZ = 8.0 - pos.z;
-      const distFromCenter = Math.hypot(toCenterX, toCenterZ);
-      let yaw;
-      if (distFromCenter > 6.2) {
-        const baseYaw = Math.atan2(-toCenterX, -toCenterZ);
-        yaw = baseYaw + (Math.random() - 0.5) * 0.9;
-      } else {
-        yaw = (Math.random() * Math.PI * 2) - Math.PI;
-      }
-      const pitch = (Math.random() - 0.5) * 0.35;
+      const baseYaw = Math.atan2(-toCenterX, -toCenterZ);
+      bot.look(baseYaw + (Math.random() - 0.5) * 0.4, 0, true);
+    } else if ((t + index * 3) % 14 === 0) {
+      const yaw = (Math.random() * Math.PI * 2) - Math.PI;
+      const pitch = (Math.random() - 0.5) * 0.3;
       bot.look(yaw, pitch, true);
     }
 
-    // Exercise MetadataWindow (sneak flag byte 0) and packet-reducer (hand swing)
-    if ((t + index * 7) % 24 === 0) {
-      bot.setControlState('sneak', true);
-    } else if ((t + index * 7) % 24 === 2) {
-      bot.setControlState('sneak', false);
+    // Exercise packet-reducer (hand swing) without flooding packet-limiter
+    if ((t + index * 7) % 30 === 0) {
       try {
         bot.swingArm('right');
       } catch {
@@ -168,24 +164,24 @@ function applyModeOnTick(entry) {
     // Radial fan-out across chunk borders in all 360 degrees
     const angle = (2 * Math.PI * index) / Math.max(1, cfg.bots);
     const targetYaw = Math.atan2(-Math.cos(angle), -Math.sin(angle));
-    if (t % 10 === 0) {
+    if (t % 10 === 1) {
       bot.look(targetYaw, 0, true);
     }
     bot.setControlState('sneak', false);
     bot.setControlState('forward', true);
     bot.setControlState('sprint', true);
-    bot.setControlState('jump', (t + index) % 9 < 2);
+    bot.setControlState('jump', (t + index) % 11 < 2);
   } else if (currentMode === 'torture_packets') {
-    // Rapid metadata toggles, look sweeps, valid hotbar switches (0..8), and arm swings
-    bot.setControlState('forward', (t % 8) < 4);
-    bot.setControlState('sprint', (t % 4) < 2);
-    bot.setControlState('sneak', (t % 3) === 0);
-    bot.setControlState('jump', (t % 15) === 0);
-    if (t % 4 === 0) {
-      const yaw = ((t * 0.35 + index) % (Math.PI * 2)) - Math.PI;
-      bot.look(yaw, Math.sin(t * 0.2) * 0.4, true);
+    // Metadata toggles (sprint), look sweeps, valid hotbar switches (0..8), and arm swings
+    bot.setControlState('sneak', false);
+    bot.setControlState('forward', (t % 10) < 5);
+    bot.setControlState('sprint', (t % 8) < 4);
+    bot.setControlState('jump', (t % 18) === 0);
+    if (t % 8 === 0) {
+      const yaw = ((t * 0.3 + index) % (Math.PI * 2)) - Math.PI;
+      bot.look(yaw, Math.sin(t * 0.2) * 0.35, true);
     }
-    if (t % 6 === 0) {
+    if (t % 12 === 0) {
       try {
         bot.setQuickBarSlot((t + index) % 9);
         bot.swingArm('right');

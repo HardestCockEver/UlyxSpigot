@@ -98,6 +98,7 @@ public final class BenchProbePlugin extends JavaPlugin implements Listener, Comm
 
     // Active tick-synchronized measurement window state (accessed on main tick thread)
     private boolean windowActive;
+    private boolean windowTickStarted;
     private String windowLabel = "";
     private boolean windowFarm;
     private boolean windowDash;
@@ -524,6 +525,7 @@ public final class BenchProbePlugin extends JavaPlugin implements Listener, Comm
         if (!this.windowActive || !this.ready) {
             return;
         }
+        this.windowTickStarted = true;
         int t = this.windowTickIndex;
         if (t >= this.windowTargetTicks) {
             return;
@@ -544,7 +546,7 @@ public final class BenchProbePlugin extends JavaPlugin implements Listener, Comm
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onTickEnd(ServerTickEndEvent event) {
-        if (!this.windowActive || !this.ready) {
+        if (!this.windowActive || !this.windowTickStarted || !this.ready) {
             return;
         }
         int t = this.windowTickIndex;
@@ -561,22 +563,22 @@ public final class BenchProbePlugin extends JavaPlugin implements Listener, Comm
         if (tickInWindow == 0 && this.arenaClosed) {
             setArenaWalls(false);
         }
-        if (tickInWindow == 8 || tickInWindow == 95 || tickInWindow == 185) {
-            double speed = (tickInWindow == 8) ? 2.05 : 1.85;
+        if (tickInWindow == 10 || tickInWindow == 85 || tickInWindow == 155) {
+            double speed = (tickInWindow == 10) ? 1.65 : 1.50;
             List<Player> players = new ArrayList<>(Bukkit.getOnlinePlayers());
             int total = Math.max(1, players.size());
             for (int i = 0; i < players.size(); i++) {
                 Player p = players.get(i);
                 double angle = (2.0 * Math.PI * i) / total;
-                Vector velocity = new Vector(Math.cos(angle) * speed, 0.42, Math.sin(angle) * speed);
+                Vector velocity = new Vector(Math.cos(angle) * speed, 0.26, Math.sin(angle) * speed);
                 p.getScheduler().run(this, task -> {
                     if (p.isOnline()) {
                         p.setVelocity(velocity);
                     }
                 }, null);
             }
-        } else if (tickInWindow == 235) {
-            // Cross-chunk async teleport jump (+48 blocks radially outward) to exercise chunk unload/load & teleport ack
+        } else if (tickInWindow == 210) {
+            // Cross-chunk async teleport (+18 blocks radially within streamed view-distance=6 chunks)
             List<Player> players = new ArrayList<>(Bukkit.getOnlinePlayers());
             int total = Math.max(1, players.size());
             int targetFloorY = this.floorY;
@@ -588,8 +590,8 @@ public final class BenchProbePlugin extends JavaPlugin implements Listener, Comm
                 p.getScheduler().run(this, task -> {
                     if (p.isOnline()) {
                         Location cur = p.getLocation();
-                        double destX = cur.getX() + Math.cos(angle) * 48.0;
-                        double destZ = cur.getZ() + Math.sin(angle) * 48.0;
+                        double destX = cur.getX() + Math.cos(angle) * 18.0;
+                        double destZ = cur.getZ() + Math.sin(angle) * 18.0;
                         Location dest = new Location(targetWorld, destX, targetFloorY + 1.0, destZ, yaw, 0.0F);
                         p.teleportAsync(dest);
                     }
@@ -605,6 +607,7 @@ public final class BenchProbePlugin extends JavaPlugin implements Listener, Comm
         this.windowLabel = label;
         this.windowTargetTicks = Math.max(12, ticks);
         this.windowTickIndex = 0;
+        this.windowTickStarted = false;
         this.windowTickMs = new double[this.windowTargetTicks];
         this.windowFarm = farm;
         this.windowDash = dash;
@@ -623,6 +626,7 @@ public final class BenchProbePlugin extends JavaPlugin implements Listener, Comm
 
     private void finishWindow() {
         this.windowActive = false;
+        this.windowTickStarted = false;
         if (this.windowFarm) {
             setFarmPower(false);
         }
@@ -796,18 +800,19 @@ public final class BenchProbePlugin extends JavaPlugin implements Listener, Comm
 
     /**
      * Isolated diagnostic reproducer at chunk (-5, -5) for UlyxRedstoneLimiter state-corruption bugs
-     * when {@code limiters.redstone.enabled: true} drops scheduled Observer turn-off ticks or Piston retract events.
+     * when {@code limiters.redstone.enabled: true} (maxPistonPerTick=2, maxObserverPerTick=2) drops
+     * scheduled Observer turn-off ticks or Piston retract block events.
      */
     private void runIsolatedLimiterBugRepro() {
         this.world.setChunkForceLoaded(-5, -5, true);
-        int baseX = -76;
+        int baseX = -78;
         int baseZ = -76;
         int ry = this.platformY + 1;
 
+        // Part A: 4 sticky pistons extended in two legal 2-piston batches, then depowered simultaneously
         List<Block> drivers = new ArrayList<>(4);
         List<Block> pistons = new ArrayList<>(4);
         List<Block> goldRests = new ArrayList<>(4);
-        List<Block> observers = new ArrayList<>(4);
 
         for (int i = 0; i < 4; i++) {
             int ux = baseX + i * 3;
@@ -832,67 +837,102 @@ public final class BenchProbePlugin extends JavaPlugin implements Listener, Comm
             Block gr = this.world.getBlockAt(ux, ry, baseZ + 2);
             gr.setType(Material.GOLD_BLOCK, false);
             goldRests.add(gr);
+        }
 
-            Block obs = this.world.getBlockAt(ux, ry + 1, baseZ + 3);
+        // Part B: 5 standalone observers watching target blocks below them (z = baseZ + 6)
+        List<Block> obsTargets = new ArrayList<>(5);
+        List<Block> observers = new ArrayList<>(5);
+        for (int i = 0; i < 5; i++) {
+            int ox = baseX + i * 2;
+            int oz = baseZ + 6;
+            this.world.getBlockAt(ox, this.platformY, oz).setType(Material.SMOOTH_STONE, false);
+            Block target = this.world.getBlockAt(ox, ry, oz);
+            target.setType(Material.AIR, false);
+            obsTargets.add(target);
+
+            Block obs = this.world.getBlockAt(ox, ry + 1, oz);
             obs.setType(Material.OBSERVER, false);
             Observer od = (Observer) obs.getBlockData();
             od.setFacing(BlockFace.DOWN);
             od.setPowered(false);
             obs.setBlockData(od, false);
             observers.add(obs);
+            this.world.getBlockAt(ox, ry + 2, oz).setType(Material.AIR, false);
         }
 
-        // Step 1 (after 4 ticks): power ON all 4 drivers simultaneously
+        // Extend batch 1 (pistons 0..1, 2 <= maxPistonPerTick=2)
         Bukkit.getRegionScheduler().runDelayed(this, this.world, -5, -5, t1 -> {
-            for (Block drv : drivers) {
-                drv.setType(Material.REDSTONE_BLOCK, true);
-            }
-            // Step 2 (after 6 ticks): power OFF all 4 drivers simultaneously
+            drivers.get(0).setType(Material.REDSTONE_BLOCK, true);
+            drivers.get(1).setType(Material.REDSTONE_BLOCK, true);
+
+            // Extend batch 2 two ticks later (pistons 2..3, 2 <= maxPistonPerTick=2) -> all 4 pistons now EXTENDED
             Bukkit.getRegionScheduler().runDelayed(this, this.world, -5, -5, t2 -> {
-                for (Block drv : drivers) {
-                    drv.setType(Material.STONE, true);
-                }
-                // Step 3 (after 12 ticks of complete quiescence): inspect permanent stuck states
+                drivers.get(2).setType(Material.REDSTONE_BLOCK, true);
+                drivers.get(3).setType(Material.REDSTONE_BLOCK, true);
+
+                // Trigger observers 3..4 (2 <= maxObserverPerTick=2) -> they turn POWERED=true in +2t and schedule OFF in +4t
                 Bukkit.getRegionScheduler().runDelayed(this, this.world, -5, -5, t3 -> {
-                    int stuckPoweredObs = 0;
-                    int stuckExtendedPst = 0;
-                    int displacedGold = 0;
-                    for (int i = 0; i < 4; i++) {
-                        if (observers.get(i).getBlockData() instanceof Observer od && od.isPowered()) {
-                            stuckPoweredObs++;
-                        }
-                        if (pistons.get(i).getBlockData() instanceof Piston pd && pd.isExtended()) {
-                            stuckExtendedPst++;
-                        }
-                        if (goldRests.get(i).getType() != Material.GOLD_BLOCK) {
-                            displacedGold++;
-                        }
-                    }
-                    // Also trigger another pulse attempt to verify stuck observers remain permanently bricked
-                    drivers.getFirst().setType(Material.REDSTONE_BLOCK, true);
-                    int finalStuckObs = stuckPoweredObs;
-                    int finalStuckPst = stuckExtendedPst;
-                    int finalDisplaced = displacedGold;
+                    obsTargets.get(3).setType(Material.STONE, true);
+                    obsTargets.get(4).setType(Material.STONE, true);
+
+                    // +2t later: observers 3..4 just became POWERED=true (turn-off due in +2t).
+                    // Now trigger observers 0..2 so at +2t all 5 observers compete for maxObserverPerTick=2,
+                    // AND depower all 4 extended pistons simultaneously so 4 retracts compete for maxPistonPerTick=2!
                     Bukkit.getRegionScheduler().runDelayed(this, this.world, -5, -5, t4 -> {
-                        drivers.getFirst().setType(Material.STONE, true);
-                        int stillBrickedObs = 0;
-                        for (int i = 0; i < 4; i++) {
-                            if (observers.get(i).getBlockData() instanceof Observer od && od.isPowered()) {
-                                stillBrickedObs++;
-                            }
+                        obsTargets.get(0).setType(Material.STONE, true);
+                        obsTargets.get(1).setType(Material.STONE, true);
+                        obsTargets.get(2).setType(Material.STONE, true);
+                        for (Block drv : drivers) {
+                            drv.setType(Material.STONE, true);
                         }
-                        getLogger().info(
-                            "ULYXBENCH_LIMITER_REPRO {"
-                                + "\"rigUnits\":4,"
-                                + "\"stuckPoweredObserversAfterQuiescence\":" + finalStuckObs + ","
-                                + "\"stillBrickedObserversAfterRetry\":" + stillBrickedObs + ","
-                                + "\"stuckUnpoweredExtendedPistons\":" + finalStuckPst + ","
-                                + "\"displacedBlocksOnUnpoweredRig\":" + finalDisplaced
-                                + "}"
-                        );
-                    }, 8L);
-                }, 12L);
-            }, 6L);
+
+                        // Wait 12 ticks of complete quiescence, then inspect stuck states
+                        Bukkit.getRegionScheduler().runDelayed(this, this.world, -5, -5, t5 -> {
+                            int stuckPoweredObs = 0;
+                            for (Block obs : observers) {
+                                if (obs.getBlockData() instanceof Observer od && od.isPowered()) {
+                                    stuckPoweredObs++;
+                                }
+                            }
+                            int stuckExtendedPst = 0;
+                            int displacedGold = 0;
+                            for (int i = 0; i < 4; i++) {
+                                if (pistons.get(i).getBlockData() instanceof Piston pd && pd.isExtended()) {
+                                    stuckExtendedPst++;
+                                }
+                                if (goldRests.get(i).getType() != Material.GOLD_BLOCK) {
+                                    displacedGold++;
+                                }
+                            }
+                            // Mutate watched blocks under stuck observers to prove they remain permanently bricked even under zero load
+                            for (Block target : obsTargets) {
+                                target.setType(Material.AIR, true);
+                            }
+                            int finalStuckObs = stuckPoweredObs;
+                            int finalStuckPst = stuckExtendedPst;
+                            int finalDisplaced = displacedGold;
+                            Bukkit.getRegionScheduler().runDelayed(this, this.world, -5, -5, t6 -> {
+                                int stillBrickedObs = 0;
+                                for (Block obs : observers) {
+                                    if (obs.getBlockData() instanceof Observer od && od.isPowered()) {
+                                        stillBrickedObs++;
+                                    }
+                                }
+                                getLogger().info(
+                                    "ULYXBENCH_LIMITER_REPRO {"
+                                        + "\"pistonRigUnits\":4,"
+                                        + "\"observerRigUnits\":5,"
+                                        + "\"stuckPoweredObserversAfterQuiescence\":" + finalStuckObs + ","
+                                        + "\"stillBrickedObserversAfterRetry\":" + stillBrickedObs + ","
+                                        + "\"stuckUnpoweredExtendedPistons\":" + finalStuckPst + ","
+                                        + "\"displacedBlocksOnUnpoweredRig\":" + finalDisplaced
+                                        + "}"
+                                );
+                            }, 10L);
+                        }, 12L);
+                    }, 2L);
+                }, 4L);
+            }, 2L);
         }, 4L);
     }
 
@@ -926,6 +966,7 @@ public final class BenchProbePlugin extends JavaPlugin implements Listener, Comm
                     if (this.windowActive) {
                         setFarmPower(false);
                         this.windowActive = false;
+        this.windowTickStarted = false;
                     }
                     InvariantSnapshot inv = inspectInvariants();
                     String json = "{"
