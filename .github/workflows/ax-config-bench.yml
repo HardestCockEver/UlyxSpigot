@@ -37,6 +37,48 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends curl patch
 
+      - name: Cache pinned build inputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            tools-sv/*.jar
+            work/latest-clip.jar
+            smoke/cache
+          key: ax-bench-inputs-1.21.11-133-v1
+
+      - name: Pre-fetch Maven dependencies via mirror fallback with SHA-256 verification
+        shell: bash
+        run: |
+          python3 - << 'PYEOF'
+          import hashlib
+          import subprocess
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path("tools-sv").resolve()))
+          import materialize
+
+          mirrors = [
+              "https://maven-central.storage-download.googleapis.com/maven2/",
+              "https://repo1.maven.org/maven2/",
+              "https://repo.maven.apache.org/maven2/",
+          ]
+          for name, (artifact, expected) in materialize.DEPS.items():
+              target = Path("tools-sv") / name
+              if target.is_file() and hashlib.sha256(target.read_bytes()).hexdigest() == expected:
+                  continue
+              part = target.with_suffix(".part")
+              fetched = False
+              for base in mirrors:
+                  res = subprocess.run(["curl", "-fsSL", "--retry", "3", base + artifact, "-o", str(part)])
+                  if res.returncode == 0 and part.is_file() and hashlib.sha256(part.read_bytes()).hexdigest() == expected:
+                      part.replace(target)
+                      fetched = True
+                      print(f"Fetched and verified {name} from {base}")
+                      break
+              if not fetched:
+                  raise RuntimeError(f"Failed to fetch {artifact} from all Maven mirrors")
+          PYEOF
+
       - name: Build server and materialize base sources
         run: python3 build.py
 
