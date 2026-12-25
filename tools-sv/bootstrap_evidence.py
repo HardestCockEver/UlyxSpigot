@@ -22,6 +22,7 @@ import sys
 import tempfile
 import threading
 import time
+import zipfile
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -552,8 +553,207 @@ def sanitize_tsv_cell(text: str) -> str:
     return text.replace('\t', '    ').replace('\r', '').replace('\n', '')
 
 
+def resolve_asm_classpath(abs_jar: Path, scratch_dir: Path) -> str:
+    """Locate ASM JARs from smoke/libraries (after build.py) or extract from outer JAR."""
+    smoke_libs = REPO_ROOT / 'smoke' / 'libraries'
+    if smoke_libs.is_dir():
+        asm_jars = sorted(str(p) for p in smoke_libs.rglob('asm*.jar'))
+        if asm_jars:
+            return os.pathsep.join(asm_jars)
+
+    extracted_dir = scratch_dir / 'asm-libs'
+    extracted_dir.mkdir(parents=True, exist_ok=True)
+    extracted: list[str] = []
+    with zipfile.ZipFile(abs_jar) as zf:
+        for idx, name in enumerate(sorted(zf.namelist())):
+            if name.startswith('META-INF/libraries/org/ow2/asm/') and name.endswith('.jar'):
+                dst = extracted_dir / f'{idx}-{Path(name).name}'
+                dst.write_bytes(zf.read(name))
+                extracted.append(str(dst))
+    if not extracted:
+        raise RuntimeError(f'Could not locate org.objectweb.asm JARs in {smoke_libs} or inside {abs_jar}')
+    return os.pathsep.join(extracted)
+
+
+def run_brand_scan(abs_jar: Path, out_dir: Path) -> dict[str, object]:
+    """Compile and execute tools-sv/BrandScan.java against abs_jar, writing out_dir/brand-scan.tsv."""
+    brand_scan_src = REPO_ROOT / 'tools-sv' / 'BrandScan.java'
+    if not brand_scan_src.is_file():
+        raise FileNotFoundError(f'BrandScan.java not found: {brand_scan_src}')
+
+    brand_scan_tsv = out_dir / 'brand-scan.tsv'
+    print('[BrandScan] Compiling and running static ASM brand scan...', flush=True)
+    with tempfile.TemporaryDirectory(prefix='ulyx-ev-brandscan-') as tmp:
+        tmp_path = Path(tmp)
+        classes_dir = tmp_path / 'classes'
+        classes_dir.mkdir(parents=True, exist_ok=True)
+        asm_cp = resolve_asm_classpath(abs_jar, tmp_path)
+
+        compile_res = subprocess.run(
+            [
+                'javac',
+                '-proc:none',
+                '-encoding',
+                'UTF-8',
+                '-cp',
+                asm_cp,
+                '-d',
+                str(classes_dir),
+                str(brand_scan_src),
+            ],
+            cwd=REPO_ROOT,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+            env=child_env(),
+            timeout=120,
+        )
+        if compile_res.returncode != 0:
+            raise RuntimeError(
+                f'Failed to compile BrandScan.java (exit={compile_res.returncode}):\n{compile_res.stdout}'
+            )
+
+        run_cp = os.pathsep.join([str(classes_dir), asm_cp])
+        scan_res = subprocess.run(
+            [
+                'java',
+                '-Xmx384m',
+                '-cp',
+                run_cp,
+                'BrandScan',
+                str(abs_jar),
+                str(brand_scan_tsv),
+            ],
+            cwd=REPO_ROOT,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+            env=child_env(),
+            timeout=180,
+        )
+        if scan_res.stdout.strip():
+            print(scan_res.stdout.rstrip(), flush=True)
+        if scan_res.returncode != 0:
+            raise RuntimeError(
+                f'BrandScan execution failed (exit={scan_res.returncode}):\n{scan_res.stdout}'
+            )
+
+    if not brand_scan_tsv.is_file():
+        raise RuntimeError(f'BrandScan did not create {brand_scan_tsv}')
+
+    manifest_lines: list[str] = []
+    scan_count_lines: list[str] = []
+    for ln in scan_res.stdout.splitlines():
+        s = ln.strip()
+        if ' MANIFEST:' in s or ' MANIFEST.MF:' in s:
+            manifest_lines.append(s.removeprefix('[BrandScan] ').strip())
+        elif s.startswith('[BrandScan] Scanned '):
+            scan_count_lines.append(s.removeprefix('[BrandScan] ').strip())
+
+    raw_lines = brand_scan_tsv.read_text(encoding='utf-8').splitlines()
+    if not raw_lines:
+        raise RuntimeError('brand-scan.tsv is empty (missing header)')
+    header = raw_lines[0].split('\t')
+    expected_cols = [
+        'container',
+        'archive_entry',
+        'target',
+        'member',
+        'source_kind',
+        'line_no',
+        'exact_word_Paper',
+        'in_brandoutput_list',
+        'category',
+        'sink_hint',
+        'literal',
+    ]
+    if header != expected_cols:
+        raise RuntimeError(f'Unexpected brand-scan.tsv header: {header!r}')
+
+    containers = ('outer-paperclip', 'inner-server', 'inner-api')
+    categories = (
+        'Paperclip bootstrap',
+        'Manifest',
+        'Command',
+        'CrashReport',
+        'Logger-Exception',
+        'Compatibility-Config-Key',
+    )
+    by_container: dict[str, dict[str, int]] = {
+        c: {'total': 0, 'exact': 0, 'in_brandoutput': 0, 'in_brandoutput_exact': 0}
+        for c in containers
+    }
+    by_category: dict[str, dict[str, int]] = {
+        cat: {'total': 0, 'exact': 0, 'in_brandoutput': 0, 'in_brandoutput_exact': 0}
+        for cat in categories
+    }
+
+    total_rows = 0
+    exact_rows = 0
+    in_bo_rows = 0
+    in_bo_exact_rows = 0
+
+    for idx, line in enumerate(raw_lines[1:], start=2):
+        parts = line.split('\t')
+        if len(parts) != 11:
+            raise RuntimeError(f'Malformed row at brand-scan.tsv:{idx}: got {len(parts)} columns')
+        container, _, _, _, _, _, exact_s, in_bo_s, category, _, _ = parts
+        is_exact = (exact_s == 'true')
+        is_in_bo = (in_bo_s == 'true')
+
+        total_rows += 1
+        if is_exact:
+            exact_rows += 1
+        if is_in_bo:
+            in_bo_rows += 1
+            if is_exact:
+                in_bo_exact_rows += 1
+
+        c_bucket = by_container.setdefault(
+            container, {'total': 0, 'exact': 0, 'in_brandoutput': 0, 'in_brandoutput_exact': 0}
+        )
+        c_bucket['total'] += 1
+        if is_exact:
+            c_bucket['exact'] += 1
+        if is_in_bo:
+            c_bucket['in_brandoutput'] += 1
+            if is_exact:
+                c_bucket['in_brandoutput_exact'] += 1
+
+        cat_bucket = by_category.setdefault(
+            category, {'total': 0, 'exact': 0, 'in_brandoutput': 0, 'in_brandoutput_exact': 0}
+        )
+        cat_bucket['total'] += 1
+        if is_exact:
+            cat_bucket['exact'] += 1
+        if is_in_bo:
+            cat_bucket['in_brandoutput'] += 1
+            if is_exact:
+                cat_bucket['in_brandoutput_exact'] += 1
+
+    return {
+        'tsv_bytes': brand_scan_tsv.stat().st_size,
+        'tsv_lines': len(raw_lines),
+        'total_rows': total_rows,
+        'exact_rows': exact_rows,
+        'in_brandoutput_rows': in_bo_rows,
+        'in_brandoutput_exact_rows': in_bo_exact_rows,
+        'outside_brandoutput_exact_rows': exact_rows - in_bo_exact_rows,
+        'by_container': by_container,
+        'by_category': by_category,
+        'manifest_lines': manifest_lines,
+        'scan_count_lines': scan_count_lines,
+    }
+
+
 def matches_scan_glob(filename: str) -> bool:
-    if filename in ('paper-hits.tsv', 'SUMMARY.md'):
+    if filename in ('paper-hits.tsv', 'brand-scan.tsv', 'SUMMARY.md'):
         return False
     return any(fnmatch.fnmatchcase(filename, pat) for pat in SCAN_PATTERNS)
 
@@ -564,7 +764,7 @@ def scan_paper_hits(out_dir: Path) -> tuple[list[dict[str, object]], dict[str, d
 
     for file_path in sorted(p for p in out_dir.iterdir() if p.is_file()):
         name = file_path.name
-        if name in ('paper-hits.tsv', 'SUMMARY.md'):
+        if name in ('paper-hits.tsv', 'brand-scan.tsv', 'SUMMARY.md'):
             continue
         lines = file_path.read_text(encoding='utf-8', errors='replace').splitlines()
         scanned = matches_scan_glob(name)
@@ -636,6 +836,7 @@ def write_summary(
     e_port: int | None,
     rows: list[dict[str, object]],
     per_file_stats: dict[str, dict[str, int]],
+    brand_scan_meta: dict[str, object],
 ) -> None:
     version_ok = (a_last_line == EXPECTED_VERSION)
     total_ci_hits = sum(v['ci_hits'] for v in per_file_stats.values() if v['scanned'])
@@ -673,6 +874,11 @@ def write_summary(
         f'- **Total scanned `paper` hits (case-insensitive):** `{total_ci_hits}`',
         f'- **Total scanned `\\bPaper\\b` hits (word boundary):** `{total_word_hits}`',
         f'- **Total scanned `\\bPaper\\b` hits inside `message_part`:** `{total_msg_word_hits}`',
+        f'- **Static ASM scan (`brand-scan.tsv`) `paper` hits (`re.I`):** `{brand_scan_meta["total_rows"]}` '
+        f'(`{brand_scan_meta["tsv_bytes"]}` bytes, `{brand_scan_meta["tsv_lines"]}` lines)',
+        f'- **Static ASM scan (`brand-scan.tsv`) `\\bPaper\\b` hits (`exact_word_Paper=true`):** `{brand_scan_meta["exact_rows"]}` '
+        f'(`in_brandoutput_list=true`: `{brand_scan_meta["in_brandoutput_exact_rows"]}`, '
+        f'`in_brandoutput_list=false`: `{brand_scan_meta["outside_brandoutput_exact_rows"]}`)',
         '',
         '## Evidence Files (A–E)',
         '',
@@ -705,6 +911,52 @@ def write_summary(
             '',
         ])
 
+    md.extend([
+        '## Static Bytecode & Metadata Brand Scan (`BrandScan.java` -> `brand-scan.tsv`)',
+        '',
+    ])
+    scan_count_lines = brand_scan_meta.get('scan_count_lines', [])
+    if isinstance(scan_count_lines, list):
+        for sc_line in scan_count_lines:
+            md.append(f'- `{sc_line}`')
+    manifest_lines = brand_scan_meta.get('manifest_lines', [])
+    if isinstance(manifest_lines, list):
+        for mf_line in manifest_lines:
+            md.append(f'- `{mf_line}`')
+    md.extend([
+        '',
+        '### Breakdown by Container',
+        '',
+        '| Container | Total `paper` (`re.I`) | `exact_word_Paper` (`\\bPaper\\b`) | `in_brandoutput_list` | `in_brandoutput_list` & `\\bPaper\\b` |',
+        '| --- | ---: | ---: | ---: | ---: |',
+    ])
+    by_container = brand_scan_meta.get('by_container', {})
+    if isinstance(by_container, dict):
+        for c_name, c_st in by_container.items():
+            md.append(
+                f'| `{c_name}` | {c_st["total"]} | {c_st["exact"]} | '
+                f'{c_st["in_brandoutput"]} | {c_st["in_brandoutput_exact"]} |'
+            )
+    md.extend([
+        '',
+        '### Breakdown by Preliminary Category',
+        '',
+        '| Category | Total `paper` (`re.I`) | `exact_word_Paper` (`\\bPaper\\b`) | `in_brandoutput_list` | `in_brandoutput_list` & `\\bPaper\\b` |',
+        '| --- | ---: | ---: | ---: | ---: |',
+    ])
+    by_category = brand_scan_meta.get('by_category', {})
+    if isinstance(by_category, dict):
+        for cat_name, cat_st in by_category.items():
+            md.append(
+                f'| `{cat_name}` | {cat_st["total"]} | {cat_st["exact"]} | '
+                f'{cat_st["in_brandoutput"]} | {cat_st["in_brandoutput_exact"]} |'
+            )
+    md.extend([
+        '',
+        'See `brand-scan.tsv` for all machine-readable static rows (`container`, `archive_entry`, `target`, `member`, `source_kind`, `line_no`, `exact_word_Paper`, `in_brandoutput_list`, `category`, `sink_hint`, `literal`).',
+        '',
+    ])
+
     (out_dir / 'SUMMARY.md').write_text('\n'.join(md), encoding='utf-8')
 
 
@@ -729,6 +981,7 @@ def main() -> None:
     jar_sha256 = sha256_file(abs_jar)
     print(f'[init] Commit={commit_sha} JAR={abs_jar} SHA256={jar_sha256}', flush=True)
 
+    brand_scan_meta = run_brand_scan(abs_jar, out_dir)
     a_last_line = run_scenario_a(abs_jar, out_dir)
     run_scenario_b(abs_jar, out_dir)
 
@@ -751,6 +1004,7 @@ def main() -> None:
         e_port=e_port,
         rows=rows,
         per_file_stats=per_file_stats,
+        brand_scan_meta=brand_scan_meta,
     )
 
     if a_last_line != EXPECTED_VERSION:
