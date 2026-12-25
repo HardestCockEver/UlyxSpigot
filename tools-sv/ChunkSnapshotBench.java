@@ -2147,7 +2147,7 @@ public final class ChunkSnapshotBench {
                 p.setInvulnerable(true);
 
                 ServerPlayer sp = ((CraftPlayer) p).getHandle();
-                var pipeline = sp.connection.channel.pipeline();
+                var pipeline = sp.connection.connection.channel.pipeline();
                 if (pipeline.context("packet_handler") != null && pipeline.context("ulyx_chunk_bench_audit") == null) {
                     pipeline.addBefore("packet_handler", "ulyx_chunk_bench_audit", new ChunkOrderAuditor());
                 }
