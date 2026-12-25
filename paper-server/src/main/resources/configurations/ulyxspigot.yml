@@ -36,6 +36,26 @@ network:
   # Recommended value: false
   tcp-fast-open: false
 
+anti-xray:
+  block-entities:
+    # Filters fully enclosed block entities below Paper's anti-xray max-block-height from chunk packets.
+    # Bypassed recipients (paper.antixray.bypass when use-permission is enabled) still receive all block entities.
+    enabled: false
+    # BlockEntityType registry keys eligible for hiding when surrounded on all 6 faces by solid opaque blocks.
+    types:
+    - chest
+    - trapped_chest
+    - barrel
+    - mob_spawner
+    - ender_chest
+    - shulker_box
+    - trial_spawner
+    - vault
+    - hopper
+    - furnace
+    - blast_furnace
+    - smoker
+
 behavior:
   # Diagnostic pauses only. Queued work may accumulate. Keep false for survival farms.
   disableBlockTicking: false
