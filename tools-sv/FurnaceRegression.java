@@ -705,10 +705,11 @@ public final class FurnaceRegression {
 
     private static Method resolveAllocatedBytesMethod() {
         try {
+            Class<?> extInterface = Class.forName("com.sun.management.ThreadMXBean");
             var bean = ManagementFactory.getThreadMXBean();
-            Method m = bean.getClass().getMethod("getThreadAllocatedBytes", long.class);
-            m.setAccessible(true);
-            return m;
+            return extInterface.isInstance(bean)
+                ? extInterface.getMethod("getThreadAllocatedBytes", long.class)
+                : null;
         } catch (Throwable ignored) {
             return null;
         }
