@@ -1643,13 +1643,14 @@ public final class RedstoneBenchHarness {
         }
 
         void finalizeAllMovingPistons() {
-            for (int pass = 0; pass < 4; pass++) {
+            for (int tickStep = 0; tickStep < 6; tickStep++) {
                 List<BlockEntity> current = new ArrayList<>(this.tileEntities.values());
                 boolean any = false;
                 for (BlockEntity be : current) {
-                    if (be instanceof PistonMovingBlockEntity pmbe) {
+                    if (be instanceof PistonMovingBlockEntity pmbe && !pmbe.isRemoved()) {
                         any = true;
-                        pmbe.finalTick();
+                        BlockPos pos = pmbe.getBlockPos();
+                        PistonMovingBlockEntity.tick(this, pos, this.getBlockState(pos), pmbe);
                     }
                 }
                 if (!any) break;
