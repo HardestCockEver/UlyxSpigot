@@ -8,9 +8,11 @@ runner for Scenarios D and E and is never written to the repository workspace.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 import fnmatch
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -49,6 +51,16 @@ SCAN_PATTERNS = (
     'D-*.json',
     'E-*',
 )
+
+PROBE_DIAGNOSTIC_FILES = (
+    'D-brand-probe.log',
+    'D-movement.txt',
+)
+
+ENTITY_POS_RE = re.compile(
+    r'has the following entity data:\s*\[\s*([-+0-9.eE]+)d\s*,\s*([-+0-9.eE]+)d\s*,\s*([-+0-9.eE]+)d\s*\]'
+)
+DOUBLE_MAX_STR = '1.7976931348623157E308'
 
 
 def base_java_cmd(abs_jar: Path, *extra_args: str) -> list[str]:
@@ -317,6 +329,553 @@ def run_scenario_c(abs_jar: Path, out_dir: Path) -> None:
             shutil.copyfile(latest, out_dir / 'C-latest.log')
 
 
+def parse_probe_kv(line: str) -> tuple[str, dict[str, str]]:
+    parts = line.strip().split()
+    if not parts:
+        return '', {}
+    kv: dict[str, str] = {}
+    for tok in parts[1:]:
+        if '=' in tok:
+            k, v = tok.split('=', 1)
+            kv[k] = v
+    return parts[0], kv
+
+
+def wait_for_server_line(
+    cond: threading.Condition,
+    captured: list[tuple[float, str]],
+    is_eof: Callable[[], bool],
+    start_idx: int,
+    predicate: Callable[[str], bool],
+    timeout_sec: float,
+    description: str,
+) -> tuple[int, str]:
+    deadline = time.monotonic() + timeout_sec
+    idx = start_idx
+    with cond:
+        while True:
+            while idx < len(captured):
+                _, ln = captured[idx]
+                idx += 1
+                if predicate(ln):
+                    return idx, ln
+            now = time.monotonic()
+            if is_eof() or now >= deadline:
+                tail = ''.join(l for _, l in captured[-40:])
+                raise RuntimeError(
+                    f'Timed out waiting for server console {description} (eof={is_eof()}):\n{tail}'
+                )
+            cond.wait(timeout=min(0.25, deadline - now))
+
+
+def execute_interactive_probe_session(
+    hook_cmd: list[str],
+    port: int,
+    out_dir: Path,
+    server_dir: Path,
+    classes_dir: Path,
+    server_stdin: object,
+    cond: threading.Condition,
+    captured: list[tuple[float, str]],
+    is_eof: Callable[[], bool],
+    login_search_idx: int,
+    collect_brand_and_version: bool,
+    bot_name: str = 'UlyxProbe',
+) -> dict[str, object]:
+    """Run synchronized TCP client bot + server console session for brand, /version, and S20 movement."""
+    cmd = [
+        *hook_cmd,
+        '--port',
+        str(port),
+        '--bot',
+        bot_name,
+        '--out',
+        str(out_dir.resolve()),
+        '--server-dir',
+        str(server_dir.resolve()),
+        '--classes-dir',
+        str(classes_dir.resolve()),
+        '--interactive',
+    ]
+    if not collect_brand_and_version:
+        cmd.append('--movement-only')
+
+    probe_proc = subprocess.Popen(
+        cmd,
+        cwd=REPO_ROOT,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding='utf-8',
+        errors='replace',
+        bufsize=1,
+        env=child_env(),
+    )
+
+    diag_lines: list[str] = []
+
+    def stderr_reader() -> None:
+        assert probe_proc.stderr is not None
+        for ln in probe_proc.stderr:
+            diag_lines.append(ln)
+
+    err_thread = threading.Thread(target=stderr_reader, name='probe-stderr', daemon=True)
+    err_thread.start()
+
+    def read_probe_event(expected_prefix: str) -> dict[str, str]:
+        assert probe_proc.stdout is not None
+        while True:
+            ln = probe_proc.stdout.readline()
+            if not ln:
+                err_thread.join(timeout=3)
+                raise RuntimeError(
+                    f'Probe exited prematurely waiting for {expected_prefix} '
+                    f'(rc={probe_proc.poll()}):\n{"".join(diag_lines)}'
+                )
+            diag_lines.append(f'[stdout] {ln}')
+            tag, kv = parse_probe_kv(ln)
+            if tag == expected_prefix:
+                return kv
+
+    def send_probe_cmd(line: str) -> None:
+        assert probe_proc.stdin is not None
+        diag_lines.append(f'[stdin] {line}\n')
+        probe_proc.stdin.write(line + '\n')
+        probe_proc.stdin.flush()
+
+    def send_server_cmds(*lines: str) -> int:
+        with cond:
+            mark = len(captured)
+        for c in lines:
+            server_stdin.write(c + '\n')  # type: ignore[attr-defined]
+        server_stdin.flush()  # type: ignore[attr-defined]
+        return mark
+
+    try:
+        ready_kv = read_probe_event('PROBE_READY')
+        wait_for_server_line(
+            cond,
+            captured,
+            is_eof,
+            login_search_idx,
+            lambda ln: f'{bot_name}[' in ln and 'logged in with entity id' in ln,
+            timeout_sec=30.0,
+            description=f'{bot_name} login confirmation',
+        )
+
+        spawn_x = float(ready_kv['spawnX'])
+        spawn_y = float(ready_kv['spawnY'])
+        spawn_z = float(ready_kv['spawnZ'])
+        brand_value = ready_kv.get('brand', '')
+        ingame_ver_lines = 0
+
+        if collect_brand_and_version:
+            mark = send_server_cmds(f'op {bot_name}')
+            wait_for_server_line(
+                cond,
+                captured,
+                is_eof,
+                mark,
+                lambda ln: f'Made {bot_name} a server operator' in ln or 'already is an operator' in ln,
+                timeout_sec=20.0,
+                description=f'op {bot_name}',
+            )
+            send_probe_cmd('RUN_INGAME_VERSION')
+            ver_kv = read_probe_event('PROBE_VERSION_DONE')
+            ingame_ver_lines = int(ver_kv['lines'])
+
+        bx = int(math.floor(spawn_x))
+        by = int(math.floor(spawn_y))
+        bz = int(math.floor(spawn_z))
+        floor_y = max(-63, by - 1)
+        start_x = bx + 0.5
+        start_y = float(by)
+        start_z = bz + 0.5
+        jump_target_x = start_x + 60.0
+        wrong_target_x = start_x - 2.0
+
+        # Step 1: 60-block horizontal jump in 1 packet (Survival, non-OP, flat ground)
+        send_probe_cmd('QUERY_TP_COUNT')
+        tp0 = int(read_probe_event('PROBE_TP_COUNT')['tpCount'])
+        mark = send_server_cmds(
+            f'forceload add {bx - 32} {bz - 32} {bx + 96} {bz + 32}',
+            f'fill {bx - 4} {floor_y} {bz - 2} {bx + 70} {floor_y} {bz + 2} minecraft:grass_block',
+            f'fill {bx - 4} {by} {bz - 2} {bx + 70} {by + 2} {bz + 2} minecraft:air',
+            f'gamemode survival {bot_name}',
+            f'deop {bot_name}',
+            f'tp {bot_name} {start_x:.1f} {start_y:.1f} {start_z:.1f} 0 0',
+        )
+        wait_for_server_line(
+            cond,
+            captured,
+            is_eof,
+            mark,
+            lambda ln: f'Teleported {bot_name} to' in ln,
+            timeout_sec=30.0,
+            description='teleport before jump60',
+        )
+        send_probe_cmd(
+            f'STEP_MOVE label=jump60 afterTpCount={tp0} '
+            f'startX={start_x:.1f} startY={start_y:.1f} startZ={start_z:.1f} '
+            f'targetX={jump_target_x:.1f} targetY={start_y:.1f} targetZ={start_z:.1f}'
+        )
+        jump_kv = read_probe_event('PROBE_MOVE_DONE')
+
+        mark = send_server_cmds(f'data get entity {bot_name} Pos')
+        _, jump_pos_line = wait_for_server_line(
+            cond,
+            captured,
+            is_eof,
+            mark,
+            lambda ln: ENTITY_POS_RE.search(ln) is not None,
+            timeout_sec=15.0,
+            description='entity Pos after jump60',
+        )
+        m_jump = ENTITY_POS_RE.search(jump_pos_line)
+        assert m_jump is not None
+        jump_server_pos = (float(m_jump.group(1)), float(m_jump.group(2)), float(m_jump.group(3)))
+
+        # Step 2: Lateral move (-2.0 blocks) across a 1-block ground obstacle at (bx - 1, by, bz)
+        tp1 = int(jump_kv['tpCount'])
+        mark = send_server_cmds(
+            f'setblock {bx - 1} {by} {bz} minecraft:stone',
+            f'tp {bot_name} {start_x:.1f} {start_y:.1f} {start_z:.1f} 0 0',
+        )
+        wait_for_server_line(
+            cond,
+            captured,
+            is_eof,
+            mark,
+            lambda ln: f'Teleported {bot_name} to' in ln,
+            timeout_sec=20.0,
+            description='teleport before wrongmove',
+        )
+        send_probe_cmd(
+            f'STEP_MOVE label=wrongmove afterTpCount={tp1} '
+            f'startX={start_x:.1f} startY={start_y:.1f} startZ={start_z:.1f} '
+            f'targetX={wrong_target_x:.1f} targetY={start_y:.1f} targetZ={start_z:.1f}'
+        )
+        wrong_kv = read_probe_event('PROBE_MOVE_DONE')
+
+        mark = send_server_cmds(f'data get entity {bot_name} Pos')
+        _, wrong_pos_line = wait_for_server_line(
+            cond,
+            captured,
+            is_eof,
+            mark,
+            lambda ln: ENTITY_POS_RE.search(ln) is not None,
+            timeout_sec=15.0,
+            description='entity Pos after wrongmove',
+        )
+        m_wrong = ENTITY_POS_RE.search(wrong_pos_line)
+        assert m_wrong is not None
+        wrong_server_pos = (float(m_wrong.group(1)), float(m_wrong.group(2)), float(m_wrong.group(3)))
+
+        send_probe_cmd('QUIT')
+        read_probe_event('PROBE_BYE')
+        if probe_proc.stdin is not None:
+            probe_proc.stdin.close()
+        rc = probe_proc.wait(timeout=20)
+        err_thread.join(timeout=5)
+        if rc != 0:
+            raise RuntimeError(f'Probe client exited with {rc}:\n{"".join(diag_lines)}')
+    finally:
+        if probe_proc.poll() is None:
+            probe_proc.kill()
+            probe_proc.wait(timeout=10)
+        err_thread.join(timeout=5)
+
+    return {
+        'bot_name': bot_name,
+        'brand': brand_value,
+        'ingame_version_lines': ingame_ver_lines,
+        'start_pos': (start_x, start_y, start_z),
+        'obstacle_block': (bx - 1, by, bz),
+        'jump60': {
+            'target_x': jump_target_x,
+            'setbacks': int(jump_kv['setbacks']),
+            'client_pos': (float(jump_kv['clientX']), float(jump_kv['clientY']), float(jump_kv['clientZ'])),
+            'server_pos': jump_server_pos,
+            'server_pos_raw': jump_pos_line.strip(),
+        },
+        'wrongmove': {
+            'target_x': wrong_target_x,
+            'setbacks': int(wrong_kv['setbacks']),
+            'client_pos': (float(wrong_kv['clientX']), float(wrong_kv['clientY']), float(wrong_kv['clientZ'])),
+            'server_pos': wrong_server_pos,
+            'server_pos_raw': wrong_pos_line.strip(),
+        },
+        'diag_log': ''.join(diag_lines),
+    }
+
+
+def extract_spigot_movement_settings(spigot_yml_text: str) -> dict[str, str]:
+    found: dict[str, str] = {}
+    section = ''
+    for raw_ln in spigot_yml_text.splitlines():
+        if not raw_ln.strip() or raw_ln.lstrip().startswith('#'):
+            continue
+        indent = len(raw_ln) - len(raw_ln.lstrip(' '))
+        stripped = raw_ln.strip()
+        if indent == 0 and stripped.endswith(':'):
+            section = stripped[:-1]
+        elif indent == 2 and ':' in stripped and section in ('settings', 'ulyxspigot-migrations'):
+            k, v = stripped.split(':', 1)
+            key_name = k.strip()
+            if key_name in ('moved-wrongly-threshold', 'moved-too-quickly-multiplier'):
+                found[f'{section}.{key_name}'] = v.strip()
+    return found
+
+
+def run_s20_negative_control(
+    abs_jar: Path,
+    hook_cmd: list[str],
+    classes_dir: Path,
+    plugin_jar: Path,
+) -> dict[str, object]:
+    """Boot an isolated negative-control server with 0.0625 / 10.0 + migration markers true + FailMoveProbe."""
+    port = pick_free_port()
+    print(f'[Scenario D Negative Control] Booting negative control server on 127.0.0.1:{port}...', flush=True)
+
+    pre_spigot_yml = '\n'.join([
+        'config-version: 12',
+        'settings:',
+        '  moved-wrongly-threshold: 0.0625',
+        '  moved-too-quickly-multiplier: 10.0',
+        'ulyxspigot-migrations:',
+        '  moved-wrongly-threshold: true',
+        '  moved-too-quickly-multiplier: true',
+        '',
+    ])
+
+    with tempfile.TemporaryDirectory(prefix='ulyx-ev-D-negctrl-') as tmp:
+        tmp_path = Path(tmp)
+        (tmp_path / 'eula.txt').write_text('eula=true\n', encoding='utf-8')
+        (tmp_path / 'spigot.yml').write_text(pre_spigot_yml, encoding='utf-8')
+        (tmp_path / 'server.properties').write_text(
+            '\n'.join([
+                'online-mode=false',
+                r'level-type=minecraft\:flat',
+                'spawn-protection=0',
+                f'server-port={port}',
+                f'query.port={port}',
+                '',
+            ]),
+            encoding='utf-8',
+        )
+        plugins_dir = tmp_path / 'plugins'
+        plugins_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(plugin_jar, plugins_dir / 'FailMoveProbe.jar')
+
+        proc = subprocess.Popen(
+            base_java_cmd(abs_jar, '--nogui'),
+            cwd=tmp_path,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+            bufsize=1,
+            env=child_env(),
+        )
+
+        cond = threading.Condition()
+        captured: list[tuple[float, str]] = []
+        done_seen = False
+        eof_seen = False
+
+        def reader() -> None:
+            nonlocal done_seen, eof_seen
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                now = time.monotonic()
+                with cond:
+                    captured.append((now, line))
+                    if DONE_RE.search(line) or 'Done (' in line:
+                        done_seen = True
+                    cond.notify_all()
+            with cond:
+                eof_seen = True
+                cond.notify_all()
+
+        reader_thread = threading.Thread(target=reader, name='negctrl-stdout', daemon=True)
+        reader_thread.start()
+
+        try:
+            boot_deadline = time.monotonic() + 240.0
+            with cond:
+                while not done_seen and not eof_seen:
+                    remaining = boot_deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    cond.wait(timeout=min(1.0, remaining))
+            if not done_seen:
+                tail = ''.join(ln for _, ln in captured[-80:])
+                raise RuntimeError(f'Negative control server failed to reach Done:\n{tail}')
+
+            with cond:
+                boot_text = ''.join(ln for _, ln in captured)
+                login_idx = len(captured)
+            if 'FAIL_MOVE_PROBE_READY' not in boot_text:
+                raise RuntimeError('FailMoveProbe plugin did not report FAIL_MOVE_PROBE_READY on startup')
+
+            assert proc.stdin is not None
+            neg_probe = execute_interactive_probe_session(
+                hook_cmd=hook_cmd,
+                port=port,
+                out_dir=tmp_path / 'probe-out',
+                server_dir=tmp_path,
+                classes_dir=classes_dir,
+                server_stdin=proc.stdin,
+                cond=cond,
+                captured=captured,
+                is_eof=lambda: eof_seen,
+                login_search_idx=login_idx,
+                collect_brand_and_version=False,
+            )
+
+            proc.stdin.write('stop\n')
+            proc.stdin.flush()
+            proc.stdin.close()
+            proc.wait(timeout=120)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=15)
+            reader_thread.join(timeout=10)
+
+        post_spigot_text = (tmp_path / 'spigot.yml').read_text(encoding='utf-8', errors='replace')
+        neg_latest_text = (tmp_path / 'logs' / 'latest.log').read_text(encoding='utf-8', errors='replace')
+
+    return {
+        'port': port,
+        'post_spigot_settings': extract_spigot_movement_settings(post_spigot_text),
+        'probe': neg_probe,
+        'latest_log': neg_latest_text,
+    }
+
+
+def verify_and_write_movement_report(
+    out_dir: Path,
+    d_spigot_text: str,
+    d_latest_text: str,
+    pos_probe: dict[str, object],
+    neg_ctrl: dict[str, object],
+) -> None:
+    """Assert S20 positive + negative control invariants and write evidence/D-movement.txt."""
+    d_settings = extract_spigot_movement_settings(d_spigot_text)
+    if d_settings.get('settings.moved-wrongly-threshold') != DOUBLE_MAX_STR:
+        raise AssertionError(f'D-spigot.yml moved-wrongly-threshold != {DOUBLE_MAX_STR}: {d_settings}')
+    if d_settings.get('settings.moved-too-quickly-multiplier') != DOUBLE_MAX_STR:
+        raise AssertionError(f'D-spigot.yml moved-too-quickly-multiplier != {DOUBLE_MAX_STR}: {d_settings}')
+    if d_settings.get('ulyxspigot-migrations.moved-wrongly-threshold') != 'true':
+        raise AssertionError(f'D-spigot.yml missing migration marker moved-wrongly-threshold=true: {d_settings}')
+    if d_settings.get('ulyxspigot-migrations.moved-too-quickly-multiplier') != 'true':
+        raise AssertionError(f'D-spigot.yml missing migration marker moved-too-quickly-multiplier=true: {d_settings}')
+
+    pos_too_quickly_lines = [ln for ln in d_latest_text.splitlines() if 'moved too quickly!' in ln]
+    pos_wrongly_lines = [ln for ln in d_latest_text.splitlines() if 'moved wrongly!' in ln]
+    if pos_too_quickly_lines or pos_wrongly_lines:
+        raise AssertionError(
+            f'Scenario D latest.log unexpectedly contained movement warnings: '
+            f'too_quickly={pos_too_quickly_lines}, wrongly={pos_wrongly_lines}'
+        )
+
+    pos_jump = pos_probe['jump60']  # type: ignore[index]
+    pos_wrong = pos_probe['wrongmove']  # type: ignore[index]
+    if pos_jump['setbacks'] != 0 or abs(pos_jump['server_pos'][0] - pos_jump['target_x']) > 0.05:  # type: ignore[index]
+        raise AssertionError(f'Scenario D 60-block jump was not accepted by server: {pos_jump}')
+    if pos_wrong['setbacks'] != 0 or abs(pos_wrong['server_pos'][0] - pos_wrong['target_x']) > 0.05:  # type: ignore[index]
+        raise AssertionError(f'Scenario D lateral across-block move was not accepted by server: {pos_wrong}')
+
+    neg_settings = neg_ctrl['post_spigot_settings']  # type: ignore[index]
+    if float(neg_settings.get('settings.moved-wrongly-threshold', '-1')) != 0.0625:  # type: ignore[union-attr]
+        raise AssertionError(f'Negative control spigot.yml did not preserve 0.0625: {neg_settings}')
+    if float(neg_settings.get('settings.moved-too-quickly-multiplier', '-1')) != 10.0:  # type: ignore[union-attr]
+        raise AssertionError(f'Negative control spigot.yml did not preserve 10.0: {neg_settings}')
+
+    neg_probe = neg_ctrl['probe']  # type: ignore[index]
+    neg_start_x = neg_probe['start_pos'][0]  # type: ignore[index]
+    neg_jump = neg_probe['jump60']  # type: ignore[index]
+    neg_wrong = neg_probe['wrongmove']  # type: ignore[index]
+    neg_log = str(neg_ctrl['latest_log'])
+
+    neg_too_quickly_lines = [ln for ln in neg_log.splitlines() if 'moved too quickly!' in ln]
+    neg_wrongly_lines = [ln for ln in neg_log.splitlines() if 'moved wrongly!' in ln]
+    neg_event_lines = [ln for ln in neg_log.splitlines() if 'FAIL_MOVE_EVENT_FIRED:' in ln]
+
+    if neg_jump['setbacks'] < 1 or abs(neg_jump['server_pos'][0] - neg_start_x) > 0.05:  # type: ignore[index]
+        raise AssertionError(f'Negative control 60-block jump was not pulled back to start_x={neg_start_x}: {neg_jump}')
+    if neg_wrong['setbacks'] < 1 or abs(neg_wrong['server_pos'][0] - neg_start_x) > 0.05:  # type: ignore[index]
+        raise AssertionError(f'Negative control across-block move was not pulled back to start_x={neg_start_x}: {neg_wrong}')
+    if not neg_too_quickly_lines:
+        raise AssertionError('Negative control latest.log missing "moved too quickly!" warning')
+    if not neg_wrongly_lines:
+        raise AssertionError('Negative control latest.log missing "moved wrongly!" warning')
+    if not any('reason=MOVED_TOO_QUICKLY' in ln for ln in neg_event_lines):
+        raise AssertionError(f'Negative control missing PlayerFailMoveEvent MOVED_TOO_QUICKLY: {neg_event_lines}')
+    if not any('reason=MOVED_WRONGLY' in ln for ln in neg_event_lines):
+        raise AssertionError(f'Negative control missing PlayerFailMoveEvent MOVED_WRONGLY: {neg_event_lines}')
+
+    pos_start = pos_probe['start_pos']  # type: ignore[index]
+    pos_obs = pos_probe['obstacle_block']  # type: ignore[index]
+    neg_start = neg_probe['start_pos']  # type: ignore[index]
+    neg_obs = neg_probe['obstacle_block']  # type: ignore[index]
+
+    report_lines = [
+        '=== S20 Runtime Movement Defaults Verification & Negative Control ===',
+        '',
+        '[1] Scenario D Freshly Generated D-spigot.yml',
+        f'  settings.moved-wrongly-threshold: {d_settings["settings.moved-wrongly-threshold"]}',
+        f'  settings.moved-too-quickly-multiplier: {d_settings["settings.moved-too-quickly-multiplier"]}',
+        f'  ulyxspigot-migrations.moved-wrongly-threshold: {d_settings["ulyxspigot-migrations.moved-wrongly-threshold"]}',
+        f'  ulyxspigot-migrations.moved-too-quickly-multiplier: {d_settings["ulyxspigot-migrations.moved-too-quickly-multiplier"]}',
+        '',
+        '[2] Scenario D Positive Runtime Test (Default Double.MAX_VALUE, Survival, Non-OP, No Flight)',
+        f'  Bot: {pos_probe["bot_name"]}',
+        f'  Start position: ({pos_start[0]:.3f}, {pos_start[1]:.3f}, {pos_start[2]:.3f})',
+        f'  Step A (60-block horizontal jump in 1 packet -> target X={pos_jump["target_x"]:.3f}):',
+        f'    Client setback teleports received: {pos_jump["setbacks"]}',
+        f'    Server authoritative entity Pos: {pos_jump["server_pos_raw"]}',
+        f'    Result: ACCEPTED ({pos_jump["server_pos"][0]:.3f}, {pos_jump["server_pos"][1]:.3f}, {pos_jump["server_pos"][2]:.3f})',
+        f'  Step B (Lateral -2.0 move across ground stone block at {pos_obs} -> target X={pos_wrong["target_x"]:.3f}):',
+        f'    Client setback teleports received: {pos_wrong["setbacks"]}',
+        f'    Server authoritative entity Pos: {pos_wrong["server_pos_raw"]}',
+        f'    Result: ACCEPTED ({pos_wrong["server_pos"][0]:.3f}, {pos_wrong["server_pos"][1]:.3f}, {pos_wrong["server_pos"][2]:.3f})',
+        f'  D-latest.log "moved too quickly!" count: {len(pos_too_quickly_lines)}',
+        f'  D-latest.log "moved wrongly!" count: {len(pos_wrongly_lines)}',
+        '',
+        '[3] Negative Control Runtime Test (Admin-Reverted 0.0625 / 10.0 + Migration Markers true + FailMoveProbe)',
+        f'  Isolated negative-control TCP port: {neg_ctrl["port"]}',
+        f'  Post-boot spigot.yml settings.moved-wrongly-threshold: {neg_settings["settings.moved-wrongly-threshold"]} (preserved)',
+        f'  Post-boot spigot.yml settings.moved-too-quickly-multiplier: {neg_settings["settings.moved-too-quickly-multiplier"]} (preserved)',
+        f'  Post-boot spigot.yml ulyxspigot-migrations.moved-wrongly-threshold: {neg_settings["ulyxspigot-migrations.moved-wrongly-threshold"]}',
+        f'  Post-boot spigot.yml ulyxspigot-migrations.moved-too-quickly-multiplier: {neg_settings["ulyxspigot-migrations.moved-too-quickly-multiplier"]}',
+        f'  Start position: ({neg_start[0]:.3f}, {neg_start[1]:.3f}, {neg_start[2]:.3f})',
+        f'  Step A (60-block horizontal jump in 1 packet -> target X={neg_jump["target_x"]:.3f}):',
+        f'    Client setback teleports received: {neg_jump["setbacks"]}',
+        f'    Server authoritative entity Pos after setback: {neg_jump["server_pos_raw"]}',
+        f'    Result: REJECTED & PULLED BACK to ({neg_jump["server_pos"][0]:.3f}, {neg_jump["server_pos"][1]:.3f}, {neg_jump["server_pos"][2]:.3f})',
+        f'  Step B (Lateral -2.0 move across ground stone block at {neg_obs} -> target X={neg_wrong["target_x"]:.3f}):',
+        f'    Client setback teleports received: {neg_wrong["setbacks"]}',
+        f'    Server authoritative entity Pos after setback: {neg_wrong["server_pos_raw"]}',
+        f'    Result: REJECTED & PULLED BACK to ({neg_wrong["server_pos"][0]:.3f}, {neg_wrong["server_pos"][1]:.3f}, {neg_wrong["server_pos"][2]:.3f})',
+        f'  Negative control latest.log "moved too quickly!" count: {len(neg_too_quickly_lines)}',
+        f'  Negative control latest.log "moved wrongly!" count: {len(neg_wrongly_lines)}',
+        '  Verbatim negative control latest.log movement warnings & PlayerFailMoveEvent lines:',
+    ]
+    for ln in [*neg_too_quickly_lines, *neg_wrongly_lines, *neg_event_lines]:
+        report_lines.append(f'    {ln}')
+    report_lines.extend([
+        '',
+        'OVERALL S20 RUNTIME & NEGATIVE CONTROL VERDICT: PASS',
+        '',
+    ])
+    (out_dir / 'D-movement.txt').write_text('\n'.join(report_lines), encoding='utf-8')
+
+
 def run_scenario_d(abs_jar: Path, out_dir: Path, run_probe: bool) -> dict[str, object]:
     print('[Scenario D] Preparing full startup, version command, status ping, and clean stop...', flush=True)
     hook = resolve_brand_probe_hook() if run_probe else None
@@ -326,8 +885,13 @@ def run_scenario_d(abs_jar: Path, out_dir: Path, run_probe: bool) -> dict[str, o
     probe_status = 'disabled (--no-probe)' if not run_probe else ('not present' if hook is None else 'pending')
     status_json_parsed: dict[str, object] = {}
 
-    with tempfile.TemporaryDirectory(prefix='ulyx-ev-D-') as tmp:
+    with (
+        tempfile.TemporaryDirectory(prefix='ulyx-ev-D-') as tmp,
+        tempfile.TemporaryDirectory(prefix='ulyx-ev-probe-build-') as probe_build_tmp,
+    ):
         tmp_path = Path(tmp)
+        probe_build_dir = Path(probe_build_tmp)
+        probe_classes_dir = probe_build_dir / 'client-classes'
         (tmp_path / 'eula.txt').write_text('eula=true\n', encoding='utf-8')
         (tmp_path / 'server.properties').write_text(
             '\n'.join([
@@ -433,28 +997,26 @@ def run_scenario_d(abs_jar: Path, out_dir: Path, run_probe: bool) -> dict[str, o
             (out_dir / 'D-status-ping.json').write_text(raw_status_json + '\n', encoding='utf-8')
             status_json_parsed = json.loads(raw_status_json)
 
+            pos_probe_result: dict[str, object] | None = None
             if hook is not None:
                 _, hook_cmd, _ = hook
-                full_hook_cmd = [*hook_cmd, '--port', str(port), '--out', str(out_dir.resolve())]
-                print(f'[Scenario D] Running brand_probe hook: {" ".join(full_hook_cmd)}', flush=True)
-                hook_res = subprocess.run(
-                    full_hook_cmd,
-                    cwd=REPO_ROOT,
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    encoding='utf-8',
-                    errors='replace',
-                    env=child_env(),
-                    timeout=180,
+                with cond:
+                    login_search_idx = len(captured)
+                print(f'[Scenario D] Running interactive brand_probe session via {hook_cmd[1]}...', flush=True)
+                pos_probe_result = execute_interactive_probe_session(
+                    hook_cmd=hook_cmd,
+                    port=port,
+                    out_dir=out_dir,
+                    server_dir=tmp_path,
+                    classes_dir=probe_classes_dir,
+                    server_stdin=proc.stdin,
+                    cond=cond,
+                    captured=captured,
+                    is_eof=lambda: eof_seen,
+                    login_search_idx=login_search_idx,
+                    collect_brand_and_version=True,
                 )
-                (out_dir / 'D-brand-probe.log').write_text(hook_res.stdout, encoding='utf-8')
-                if hook_res.returncode != 0:
-                    raise RuntimeError(
-                        f'brand_probe hook failed with exit {hook_res.returncode}:\n{hook_res.stdout}'
-                    )
-                probe_status = f'executed ({Path(hook_cmd[1]).name})'
+                probe_status = f'executed ({Path(hook_cmd[1]).name} + S20 negative control)'
 
             proc.stdin.write('stop\n')
             proc.stdin.flush()
@@ -480,10 +1042,60 @@ def run_scenario_d(abs_jar: Path, out_dir: Path, run_probe: bool) -> dict[str, o
             if src_path.is_file():
                 shutil.copyfile(src_path, dst_path)
 
+        d_brand_val = ''
+        d_ingame_ver_lines: list[str] = []
+        if hook is not None and pos_probe_result is not None:
+            _, hook_cmd, probe_dir = hook
+            if str(probe_dir) not in sys.path:
+                sys.path.insert(0, str(probe_dir))
+            import run_probe as probe_mod  # type: ignore[import-not-found]
+
+            fail_move_jar = probe_build_dir / 'FailMoveProbe.jar'
+            probe_mod.build_fail_move_plugin_jar(fail_move_jar, server_dir=tmp_path)
+            neg_ctrl_result = run_s20_negative_control(
+                abs_jar=abs_jar,
+                hook_cmd=hook_cmd,
+                classes_dir=probe_classes_dir,
+                plugin_jar=fail_move_jar,
+            )
+            probe_log_sections = [
+                '=== Scenario D Probe Session Diagnostics ===',
+                str(pos_probe_result['diag_log']).rstrip(),
+                '',
+                '=== Negative Control Probe Session Diagnostics ===',
+                str(neg_ctrl_result['probe']['diag_log']).rstrip(),  # type: ignore[index]
+                '',
+            ]
+            (out_dir / 'D-brand-probe.log').write_text('\n'.join(probe_log_sections), encoding='utf-8')
+
+            d_spigot_text = (out_dir / 'D-spigot.yml').read_text(encoding='utf-8', errors='replace')
+            d_latest_text = (out_dir / 'D-latest.log').read_text(encoding='utf-8', errors='replace')
+            verify_and_write_movement_report(
+                out_dir=out_dir,
+                d_spigot_text=d_spigot_text,
+                d_latest_text=d_latest_text,
+                pos_probe=pos_probe_result,
+                neg_ctrl=neg_ctrl_result,
+            )
+
+            d_brand_val = (out_dir / 'D-brand.txt').read_text(encoding='utf-8').strip()
+            d_ingame_ver_lines = [
+                ln for ln in (out_dir / 'D-ingame-version.txt').read_text(encoding='utf-8').splitlines() if ln.strip()
+            ]
+            if d_brand_val != 'UlyxSpigot':
+                raise AssertionError(f"Expected D-brand.txt to equal 'UlyxSpigot', got {d_brand_val!r}")
+            if not any(EXPECTED_VERSION in ln for ln in d_ingame_ver_lines):
+                raise AssertionError(
+                    f'Expected D-ingame-version.txt to mention version {EXPECTED_VERSION!r}: {d_ingame_ver_lines}'
+                )
+
     return {
         'port': port,
         'probe_status': probe_status,
         'status_ping': status_json_parsed,
+        'brand': d_brand_val,
+        'ingame_version': d_ingame_ver_lines,
+        'movement_verified': hook is not None,
     }
 
 
@@ -753,7 +1365,7 @@ def run_brand_scan(abs_jar: Path, out_dir: Path) -> dict[str, object]:
 
 
 def matches_scan_glob(filename: str) -> bool:
-    if filename in ('paper-hits.tsv', 'brand-scan.tsv', 'SUMMARY.md'):
+    if filename in ('paper-hits.tsv', 'brand-scan.tsv', 'SUMMARY.md', *PROBE_DIAGNOSTIC_FILES):
         return False
     return any(fnmatch.fnmatchcase(filename, pat) for pat in SCAN_PATTERNS)
 
@@ -866,6 +1478,14 @@ def write_summary(
                 f'`protocol={json.dumps(ver_info.get("protocol"))}`'
             )
             md.append(f'- **Scenario D Status Ping `description`:** `{json.dumps(desc_info, ensure_ascii=False)}`')
+        brand_val = d_meta.get('brand')
+        if isinstance(brand_val, str) and brand_val:
+            md.append(f'- **Scenario D F3 `minecraft:brand` (`D-brand.txt`):** `{brand_val}`')
+        ingame_ver = d_meta.get('ingame_version')
+        if isinstance(ingame_ver, list) and ingame_ver:
+            md.append(f'- **Scenario D in-game `/version` (`D-ingame-version.txt`):** `{len(ingame_ver)}` line(s) captured')
+        if d_meta.get('movement_verified'):
+            md.append('- **Scenario D S20 movement & negative control (`D-movement.txt`):** `PASS`')
 
     if e_port is not None:
         md.append(f'- **Scenario E occupied port (`127.0.0.1`):** `{e_port}`')
@@ -887,7 +1507,12 @@ def write_summary(
     ])
 
     for name, st in sorted(per_file_stats.items()):
-        scanned_flag = 'yes' if st['scanned'] else 'no (config snapshot)'
+        if st['scanned']:
+            scanned_flag = 'yes'
+        elif name in PROBE_DIAGNOSTIC_FILES:
+            scanned_flag = 'no (S16/S20 probe diagnostics)'
+        else:
+            scanned_flag = 'no (config snapshot)'
         ci_cell = str(st['ci_hits']) if st['scanned'] else '—'
         word_cell = str(st['word_hits']) if st['scanned'] else '—'
         msg_word_cell = str(st['msg_word_hits']) if st['scanned'] else '—'
