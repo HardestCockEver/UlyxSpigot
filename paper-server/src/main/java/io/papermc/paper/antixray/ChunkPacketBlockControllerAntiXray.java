@@ -261,16 +261,8 @@ public final class ChunkPacketBlockControllerAntiXray extends ChunkPacketBlockCo
         final int sectionsCount = chunk.getSectionsCount();
         final int minSectionY = chunk.getMinSectionY();
         final int maxChunkSectionIndex = Math.min((maxBlockHeight >> 4) - minSectionY, sectionsCount) - 1;
-        if (maxChunkSectionIndex < 0) {
-            chunkPacketInfoAntiXray.getChunkPacket().setReady(true);
-            return;
-        }
 
-        final byte[] buffer = chunkPacketInfoAntiXray.getBuffer();
-        bitStorageReader.setBuffer(buffer);
-        bitStorageWriter.setBuffer(buffer);
-
-        // RNG mode:
+        // RNG mode (initialized before early-exit so even ThreadLocalRandom draw count matches Paper when maxChunkSectionIndex < 0):
         // 0 = single replacement block (constant index 0, zero RNG draws)
         // 2 = EngineMode.OBFUSCATE (xorshift draw per obfuscated block)
         // 3 = EngineMode.OBFUSCATE_LAYER (xorshift draw once per nextLayer(), constant within layer)
@@ -297,6 +289,15 @@ public final class ChunkPacketBlockControllerAntiXray extends ChunkPacketBlockCo
                 while ((rngState = ThreadLocalRandom.current().nextInt()) == 0) ;
             }
         }
+
+        if (maxChunkSectionIndex < 0) {
+            chunkPacketInfoAntiXray.getChunkPacket().setReady(true);
+            return;
+        }
+
+        final byte[] buffer = chunkPacketInfoAntiXray.getBuffer();
+        bitStorageReader.setBuffer(buffer);
+        bitStorageWriter.setBuffer(buffer);
 
         final LevelChunk[] nearbyChunks = chunkPacketInfoAntiXray.getNearbyChunks();
         final LevelChunk nearby0 = nearbyChunks[0];
