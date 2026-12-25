@@ -1,7 +1,6 @@
 --- a/io/papermc/paper/configuration/WorldConfiguration.java
 +++ b/io/papermc/paper/configuration/WorldConfiguration.java
-@@ -118,24 +118,46 @@
-                 Blocks.RAW_COPPER_BLOCK,
+@@ -119,24 +119,46 @@
                  Blocks.GOLD_ORE,
                  Blocks.DEEPSLATE_GOLD_ORE,
 +                Blocks.RAW_GOLD_BLOCK,
@@ -49,6 +48,7 @@
 +                Blocks.BASALT
 +            );
          }
+     }
 @@ -528,5 +528,5 @@
          public boolean updatePathfindingOnBlockUpdate = true;
          public boolean showSignClickCommandFailureMsgsToPlayer = false;
