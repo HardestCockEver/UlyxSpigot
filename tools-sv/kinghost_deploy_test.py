@@ -95,7 +95,9 @@ class KingHost:
         return str(data["fingerprint"]).lower()
 
     def delete(self, paths):
-        self.api("/files/delete", {"root": "/", "files": list(paths)}, "DELETE")
+        # KingHost answers 405 to DELETE on this route; POST with the same
+        # body works (verified against a throwaway probe file).
+        self.api("/files/delete", {"root": "/", "files": list(paths)}, "POST")
 
     def power(self, action):
         self.api("/power", {"action": action}, "POST")
