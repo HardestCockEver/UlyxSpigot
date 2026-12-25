@@ -4,13 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: Read-only preflight, or replace server.jar (left in place), test in an isolated world, then delete that world
+        description: Read-only preflight (dry_run), isolated smoke test (deploy_test), or manual stop to offline (stop)
         required: true
         default: dry_run
         type: choice
         options:
           - dry_run
           - deploy_test
+          - stop
 
 permissions:
   contents: read
@@ -29,6 +30,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Java 21
+        if: ${{ inputs.action != 'stop' }}
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -40,29 +42,55 @@ jobs:
           python-version: '3.12'
 
       - name: Install build tools
+        if: ${{ inputs.action != 'stop' }}
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends curl patch
 
       - name: Build exact JAR to test
+        if: ${{ inputs.action != 'stop' }}
         run: python3 build.py
 
       - name: Test exact JAR to test
+        if: ${{ inputs.action != 'stop' }}
         run: python3 test.py
 
-      - name: Run KingHost preflight or isolated deploy test
+      - name: Run KingHost preflight, isolated deploy test, or manual stop
         env:
           KINGHOST_API_TOKEN: ${{ secrets.KINGHOST_API_TOKEN }}
           KINGHOST_SERVER_ID: ${{ secrets.KINGHOST_SERVER_ID }}
           KINGHOST_ACTION: ${{ inputs.action }}
         shell: bash
         run: |
-          if [ -z "$KINGHOST_API_TOKEN" ] || [ -z "$KINGHOST_SERVER_ID" ]; then
+          set +x
+          set -euo pipefail
+          trimmed_token="$(printf '%s' "${KINGHOST_API_TOKEN:-}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          trimmed_server_id="$(printf '%s' "${KINGHOST_SERVER_ID:-}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          if [ -n "$trimmed_token" ]; then
+            echo "::add-mask::$trimmed_token"
+          fi
+          if [ -n "$trimmed_server_id" ]; then
+            echo "::add-mask::$trimmed_server_id"
+          fi
+          if [ -z "$trimmed_token" ] || [ -z "$trimmed_server_id" ]; then
             echo "::error::KINGHOST_API_TOKEN and KINGHOST_SERVER_ID repository secrets are required"
             exit 1
           fi
-          args=(--mode "$KINGHOST_ACTION")
-          if [ "$KINGHOST_ACTION" = "deploy_test" ]; then
-            args+=(--confirm replace-jar-delete-world)
-          fi
+          export KINGHOST_API_TOKEN="$trimmed_token"
+          export KINGHOST_SERVER_ID="$trimmed_server_id"
+          case "$KINGHOST_ACTION" in
+            dry_run)
+              args=(--mode dry_run)
+              ;;
+            deploy_test)
+              args=(--mode deploy_test --confirm replace-jar-delete-world)
+              ;;
+            stop)
+              args=(--mode stop --confirm stop-server)
+              ;;
+            *)
+              echo "::error::Unsupported KingHost action: $KINGHOST_ACTION"
+              exit 1
+              ;;
+          esac
           python3 tools-sv/kinghost_deploy_test.py "${args[@]}"
