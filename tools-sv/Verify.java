@@ -6,7 +6,7 @@ public class Verify {
             Path root = Path.of(directory);
             try (var paths = Files.walk(root)) {
                 for (Path file : paths.filter(p -> p.toString().endsWith(".class")).toList()) {
-                    String name = root.relativize(file).toString().replace('/', '.').replace(".class", "");
+                    String name = root.relativize(file).toString().replace('/', '.').replace('\\', '.').replace(".class", "");
                     Class.forName(name, false, Verify.class.getClassLoader()).getDeclaredMethods();
                     count++;
                 }

@@ -56,8 +56,12 @@ public final class BrandOutput {
             for (String file : files) {
                 Path target = root.resolve(file + ".class");
                 String name = target.getFileName().toString().replace(".class", "");
+                var jarEntry = jar.getJarEntry(file + ".class");
+                if (!Files.exists(target) && jarEntry == null) {
+                    continue;
+                }
                 byte[] bytes;
-                try (var in = Files.exists(target) ? Files.newInputStream(target) : jar.getInputStream(jar.getJarEntry(file + ".class"))) {
+                try (var in = Files.exists(target) ? Files.newInputStream(target) : jar.getInputStream(jarEntry)) {
                     bytes = in.readAllBytes();
                 }
                 ClassReader reader = new ClassReader(bytes);

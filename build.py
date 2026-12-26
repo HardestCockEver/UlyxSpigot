@@ -1,4 +1,7 @@
-from pathlib import Path
-import runpy
+"""CLI entrypoint delegating to source-build.py."""
+from __future__ import annotations
 
-runpy.run_path(str(Path(__file__).resolve().with_name('source-build.py')),run_name='__main__')
+import runpy
+from pathlib import Path
+
+runpy.run_path(str(Path(__file__).resolve().with_name("source-build.py")), run_name="__main__")

@@ -1,7 +1,6 @@
 /work/
 /smoke/
 *.jar
-!gradle/wrapper/gradle-wrapper.jar
 .gradle/
 build/
 out/
