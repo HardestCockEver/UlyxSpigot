@@ -1,0 +1,17 @@
+--- a/org/bukkit/craftbukkit/inventory/CraftMetaEnchantedBook.java
++++ b/org/bukkit/craftbukkit/inventory/CraftMetaEnchantedBook.java
+@@ -13,4 +13,5 @@
+ import org.bukkit.enchantments.Enchantment;
+ import org.bukkit.inventory.meta.EnchantmentStorageMeta;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ @DelegateDeserialization(SerializableMeta.class)
+@@ -116,5 +117,7 @@
+         }
+ 
+-        if (ignoreRestrictions || level >= enchant.getStartLevel() && level <= enchant.getMaxLevel()) {
++        if (ignoreRestrictions
++            || UlyxConfig.isDeveloperAllowInvalidEnchantLevels() && "minecraft".equals(enchant.getKey().getNamespace())
++            || level >= enchant.getStartLevel() && level <= enchant.getMaxLevel()) {
+             Integer old = this.enchantments.put(enchant, level);
+             return old == null || old != level;

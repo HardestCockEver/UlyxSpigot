@@ -1,0 +1,19 @@
+--- a/org/spigotmc/AsyncCatcher.java
++++ b/org/spigotmc/AsyncCatcher.java
+@@ -3,10 +3,13 @@
+ import ca.spottedleaf.moonrise.common.util.TickThread;
+ import net.minecraft.server.MinecraftServer;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class AsyncCatcher {
+     public static void catchOp(String reason) {
+-        if (!TickThread.isTickThread()) {
+-            MinecraftServer.LOGGER.error("Thread {} failed main thread check: {}", new Object[]{Thread.currentThread().getName(), reason, new Throwable()});
+-            throw new IllegalStateException("Asynchronous " + reason + "!");
++        if (!UlyxConfig.isDeveloperDisableAsyncCatcher()) {
++            if (!TickThread.isTickThread()) {
++                MinecraftServer.LOGGER.error("Thread {} failed main thread check: {}", new Object[]{Thread.currentThread().getName(), reason, new Throwable()});
++                throw new IllegalStateException("Asynchronous " + reason + "!");
++            }
+         }
+     }

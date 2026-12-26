@@ -6,12 +6,19 @@
 +import org.ulyxspigot.ulyxspigot.UlyxConfig;
  
  public abstract class CraftBlockEntityState<T extends BlockEntity> extends CraftBlockState implements TileState {
-@@ -39,6 +40,8 @@
+@@ -33,4 +34,6 @@
+     public boolean snapshotDisabled;
+     public static boolean DISABLE_SNAPSHOT = false;
++    public static final ThreadLocal<Boolean> ULYX_DISABLE_SNAPSHOT = ThreadLocal.withInitial(() -> Boolean.FALSE);
++    public static boolean ulyx$isSnapshotDisabled() { return Boolean.TRUE.equals(ULYX_DISABLE_SNAPSHOT.get()) || (!org.ulyxspigot.ulyxspigot.async.UlyxParallelWorldTicker.isInParallelFanOut() && DISABLE_SNAPSHOT); }
+ 
+     public CraftBlockEntityState(World world, T blockEntity) {
+@@ -39,6 +42,8 @@
  
          try {
 -            this.snapshotDisabled = DISABLE_SNAPSHOT;
 -            if (DISABLE_SNAPSHOT) {
-+            this.snapshotDisabled = DISABLE_SNAPSHOT
++            this.snapshotDisabled = ulyx$isSnapshotDisabled()
 +                || UlyxConfig.isPerformanceDisableTileSnapshotCreation()
 +                || UlyxConfig.isPerformanceOptimiseBlockEntities();
 +            if (this.snapshotDisabled) {

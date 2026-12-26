@@ -1,0 +1,106 @@
+--- a/org/bukkit/craftbukkit/entity/CraftPlayer.java
++++ b/org/bukkit/craftbukkit/entity/CraftPlayer.java
+@@ -297,9 +297,10 @@
+ import org.slf4j.Logger;
+ import org.spigotmc.AsyncCatcher;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ @DelegateDeserialization(CraftOfflinePlayer.class)
+ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessageBridgeImpl {
+     private static final Logger LOGGER = LogUtils.getClassLogger();
+-    private static final PointersSupplier<Player> POINTERS_SUPPLIER = (PointersSupplier<Player>)PointersSupplier.builder()
++    private static final PointersSupplier<Player> POINTERS_SUPPLIER = PointersSupplier.<Player>builder()
+         .parent(CraftEntity.POINTERS_SUPPLIER)
+         .resolving(Identity.NAME, Player::getName)
+@@ -325,5 +326,5 @@
+     private Component playerListFooter;
+     private @Nullable Set<BossBar> activeBossBars;
+-    private final Spigot spigot = new Spigot() {
++    private final Player.Spigot spigot = new Player.Spigot() {
+         public InetSocketAddress getRawAddress() {
+             return (InetSocketAddress)CraftPlayer.this.getHandle().connection.getRawAddress();
+@@ -434,11 +435,15 @@
+     public void setOp(boolean value) {
+         if (value != this.isOp()) {
+-            if (value) {
+-                this.server.getHandle().op(this.getHandle().nameAndId());
++            if (value && UlyxConfig.isFixesLockOpSystem()) {
++                org.bukkit.Bukkit.getLogger().warning("[UlyxSpigot] Blocked setOp(true) for " + this.getName() + " because fixes.lockOpSystem is enabled");
+             } else {
+-                this.server.getHandle().deop(this.getHandle().nameAndId());
+-            }
+-
+-            this.perm.recalculatePermissions();
++                if (value) {
++                    this.server.getHandle().op(this.getHandle().nameAndId());
++                } else {
++                    this.server.getHandle().deop(this.getHandle().nameAndId());
++                }
++
++                this.perm.recalculatePermissions();
++            }
+         }
+     }
+@@ -1324,5 +1329,5 @@
+     }
+ 
+-    public void lookAt(@NonNull Entity entity, @NonNull LookAnchor playerAnchor, @NonNull LookAnchor entityAnchor) {
++    public void lookAt(org.bukkit.entity.@NonNull Entity entity, @NonNull LookAnchor playerAnchor, @NonNull LookAnchor entityAnchor) {
+         this.getHandle().lookAt(toNmsAnchor(playerAnchor), ((CraftEntity)entity).getHandle(), toNmsAnchor(entityAnchor));
+     }
+@@ -1353,4 +1358,5 @@
+ 
+     public void loadData() {
++        org.ulyxspigot.ulyxspigot.async.UlyxAsyncDataSaving.awaitSave(this.getHandle().getUUID());
+         this.server
+             .getHandle()
+@@ -1362,4 +1368,5 @@
+ 
+     public void saveData() {
++        org.ulyxspigot.ulyxspigot.async.UlyxAsyncDataSaving.awaitSave(this.getHandle().getUUID());
+         this.server.getHandle().playerIo.save(this.getHandle());
+     }
+@@ -1967,9 +1974,11 @@
+ 
+     public boolean canSee(Player player) {
+-        return this.canSee(player);
++        return this.canSee((org.bukkit.entity.Entity)player);
+     }
+ 
+     public boolean canSee(org.bukkit.entity.Entity entity) {
+-        return this.equals(entity) || entity.isVisibleByDefault() ^ this.invertedVisibilityEntities.containsKey(entity.getUniqueId());
++        return UlyxConfig.isPerformanceDisableBukkitVanishAPI()
++            ? true
++            : this.equals(entity) || entity.isVisibleByDefault() ^ this.invertedVisibilityEntities.containsKey(entity.getUniqueId());
+     }
+ 
+@@ -2156,6 +2165,7 @@
+     }
+ 
++    @SuppressWarnings({"unchecked", "rawtypes"})
+     void sendBundle(List<? extends Packet<? extends ClientCommonPacketListener>> packet) {
+-        this.getHandle().connection.send(new ClientboundBundlePacket(packet));
++        this.getHandle().connection.send(new ClientboundBundlePacket((List)packet));
+     }
+ 
+@@ -2553,5 +2563,5 @@
+ 
+     public Locale locale() {
+-        return (R)this.getHandle().adventure$locale;
++        return this.getHandle().adventure$locale;
+     }
+ 
+@@ -2604,5 +2614,5 @@
+ 
+     public Component displayName() {
+-        return (R)this.getHandle().adventure$displayName;
++        return this.getHandle().adventure$displayName;
+     }
+ 
+@@ -2895,5 +2905,5 @@
+     }
+ 
+-    public Spigot spigot() {
++    public Player.Spigot spigot() {
+         return this.spigot;
+     }

@@ -41,7 +41,25 @@
 +
          Commands commands = this.getHandle().getServer().getCommands();
          CommandDispatcher<CommandSourceStack> dispatcher = commands.getDispatcher();
-@@ -1429,5 +1443,8 @@
+@@ -1324,4 +1338,5 @@
+ 
+     public boolean unloadWorld(World world, boolean save) {
++        ca.spottedleaf.moonrise.common.util.TickThread.ensureGlobalCoordinatorThread("World unload");
+         if (world == null) {
+             return false;
+@@ -1335,8 +1350,11 @@
+                 return false;
+             } else {
++                handle.ulyx$markUnloading(true);
+                 WorldUnloadEvent event = new WorldUnloadEvent(handle.getWorld());
+                 if (!event.callEvent()) {
++                    handle.ulyx$markUnloading(false);
+                     return false;
+                 } else {
++                    handle.ulyx$barrierOutbox().clear();
+                     try {
+                         if (save) {
+@@ -1429,5 +1447,8 @@
  
      public boolean addRecipe(Recipe recipe, boolean resendRecipes) {
 -        if (!(recipe instanceof CraftRecipe toAdd)) {
@@ -51,61 +69,61 @@
 +        } else {
              if (recipe instanceof ShapedRecipe) {
                  toAdd = CraftShapedRecipe.fromBukkitRecipe((ShapedRecipe)recipe);
-@@ -2420,4 +2437,5 @@
+@@ -2420,4 +2441,5 @@
      }
  
 +    @SuppressWarnings("unchecked")
      public <T extends Keyed> Tag<T> getTag(String registry, NamespacedKey tag, Class<T> clazz) {
          Preconditions.checkArgument(registry != null, "registry cannot be null");
-@@ -2430,5 +2448,5 @@
+@@ -2430,5 +2452,5 @@
                  TagKey<Block> blockTagKey = TagKey.create(Registries.BLOCK, key);
                  if (BuiltInRegistries.BLOCK.get(blockTagKey).isPresent()) {
 -                    return new CraftBlockTag(BuiltInRegistries.BLOCK, blockTagKey);
 +                    return (Tag<T>)new CraftBlockTag(BuiltInRegistries.BLOCK, blockTagKey);
                  }
                  break;
-@@ -2437,5 +2455,5 @@
+@@ -2437,5 +2459,5 @@
                  TagKey<Item> itemTagKey = TagKey.create(Registries.ITEM, key);
                  if (BuiltInRegistries.ITEM.get(itemTagKey).isPresent()) {
 -                    return new CraftItemTag(BuiltInRegistries.ITEM, itemTagKey);
 +                    return (Tag<T>)new CraftItemTag(BuiltInRegistries.ITEM, itemTagKey);
                  }
                  break;
-@@ -2444,5 +2462,5 @@
+@@ -2444,5 +2466,5 @@
                  TagKey<Fluid> fluidTagKey = TagKey.create(Registries.FLUID, key);
                  if (BuiltInRegistries.FLUID.get(fluidTagKey).isPresent()) {
 -                    return new CraftFluidTag(BuiltInRegistries.FLUID, fluidTagKey);
 +                    return (Tag<T>)new CraftFluidTag(BuiltInRegistries.FLUID, fluidTagKey);
                  }
                  break;
-@@ -2451,5 +2469,5 @@
+@@ -2451,5 +2473,5 @@
                  TagKey<EntityType<?>> entityTagKey = TagKey.create(Registries.ENTITY_TYPE, key);
                  if (BuiltInRegistries.ENTITY_TYPE.get(entityTagKey).isPresent()) {
 -                    return new CraftEntityTag(BuiltInRegistries.ENTITY_TYPE, entityTagKey);
 +                    return (Tag<T>)new CraftEntityTag(BuiltInRegistries.ENTITY_TYPE, entityTagKey);
                  }
                  break;
-@@ -2459,5 +2477,5 @@
+@@ -2459,5 +2481,5 @@
                  Registry<DamageType> damageRegistry = CraftRegistry.getMinecraftRegistry(Registries.DAMAGE_TYPE);
                  if (damageRegistry.get(damageTagKey).isPresent()) {
 -                    return new CraftDamageTag(damageRegistry, damageTagKey);
 +                    return (Tag<T>)new CraftDamageTag(damageRegistry, damageTagKey);
                  }
                  break;
-@@ -2466,5 +2484,5 @@
+@@ -2466,5 +2488,5 @@
                  TagKey<GameEvent> gameEventTagKey = TagKey.create(Registries.GAME_EVENT, key);
                  if (BuiltInRegistries.GAME_EVENT.get(gameEventTagKey).isPresent()) {
 -                    return new CraftGameEventTag(BuiltInRegistries.GAME_EVENT, gameEventTagKey);
 +                    return (Tag<T>)new CraftGameEventTag(BuiltInRegistries.GAME_EVENT, gameEventTagKey);
                  }
                  break;
-@@ -2476,4 +2494,5 @@
+@@ -2476,4 +2498,5 @@
      }
  
 +    @SuppressWarnings("unchecked")
      public <T extends Keyed> Iterable<Tag<T>> getTags(String registry, Class<T> clazz) {
          Preconditions.checkArgument(registry != null, "registry cannot be null");
-@@ -2483,25 +2502,25 @@
+@@ -2483,25 +2506,25 @@
                  Preconditions.checkArgument(clazz == Material.class, "Block namespace (%s) must have material type", clazz.getName());
                  Registry<Block> blockTags = BuiltInRegistries.BLOCK;
 -                return blockTags.getTags().map(pair -> new CraftBlockTag(blockTags, pair.key())).collect(ImmutableList.toImmutableList());

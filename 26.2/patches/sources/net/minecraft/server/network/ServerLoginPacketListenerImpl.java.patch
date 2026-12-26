@@ -1,0 +1,156 @@
+--- a/net/minecraft/server/network/ServerLoginPacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerLoginPacketListenerImpl.java
+@@ -74,4 +74,6 @@
+ import org.jspecify.annotations.Nullable;
+ import org.slf4j.Logger;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
++import org.ulyxspigot.ulyxspigot.virtual.UlyxVirtualThreadDispatcher;
+ 
+ public class ServerLoginPacketListenerImpl implements ServerLoginPacketListener, TickablePacketListener {
+@@ -199,5 +201,5 @@
+             }
+ 
+-            authenticatorPool.execute(() -> {
++            Runnable authTask = () -> {
+                 try {
+                     GameProfile gameprofile = this.createOfflineProfile(this.requestedUsername);
+@@ -209,5 +211,10 @@
+                     this.server.server.getLogger().log(Level.WARNING, "Exception verifying " + this.requestedUsername, ex);
+                 }
+-            });
++            };
++            if (UlyxConfig.isPerformanceVirtualThreadsEnabled() && UlyxConfig.isPerformanceVirtualThreadsAuthenticatorScheduler()) {
++                UlyxVirtualThreadDispatcher.executeAuthenticator(authTask);
++            } else {
++                authenticatorPool.execute(authTask);
++            }
+         }
+     }
+@@ -274,56 +281,59 @@
+         }
+ 
+-        authenticatorPool.execute(
+-            new Runnable() {
+-                @Override
+-                public void run() {
+-                    String name = Objects.requireNonNull(ServerLoginPacketListenerImpl.this.requestedUsername, "Player name not initialized");
+-
+-                    try {
+-                        ProfileResult result = ServerLoginPacketListenerImpl.this.server
+-                            .services()
+-                            .sessionService()
+-                            .hasJoinedServer(name, digest, this.getAddress());
+-                        if (result != null) {
+-                            GameProfile profile = result.profile();
+-                            if (!ServerLoginPacketListenerImpl.this.connection.isConnected()) {
+-                                return;
+-                            }
+-
+-                            profile = ServerLoginPacketListenerImpl.this.callPlayerPreLoginEvents(profile);
+-                            ServerLoginPacketListenerImpl.LOGGER.info("UUID of player {} is {}", profile.name(), profile.id());
+-                            ServerLoginPacketListenerImpl.this.serverActivityMonitor.reportLoginActivity();
+-                            ServerLoginPacketListenerImpl.this.startClientVerification(profile);
+-                        } else if (ServerLoginPacketListenerImpl.this.server.isSingleplayer()) {
+-                            ServerLoginPacketListenerImpl.LOGGER.warn("Failed to verify username but will let them in anyway!");
+-                            ServerLoginPacketListenerImpl.this.startClientVerification(ServerLoginPacketListenerImpl.this.createOfflineProfile(name));
+-                        } else {
+-                            ServerLoginPacketListenerImpl.this.disconnect(Component.translatable("multiplayer.disconnect.unverified_username"));
+-                            ServerLoginPacketListenerImpl.LOGGER.error("Username '{}' tried to join with an invalid session", name);
++        Runnable authTask = new Runnable() {
++            @Override
++            public void run() {
++                String name = Objects.requireNonNull(ServerLoginPacketListenerImpl.this.requestedUsername, "Player name not initialized");
++
++                try {
++                    ProfileResult result = ServerLoginPacketListenerImpl.this.server
++                        .services()
++                        .sessionService()
++                        .hasJoinedServer(name, digest, this.getAddress());
++                    if (result != null) {
++                        GameProfile profile = result.profile();
++                        if (!ServerLoginPacketListenerImpl.this.connection.isConnected()) {
++                            return;
+                         }
+-                    } catch (AuthenticationUnavailableException ignored) {
+-                        if (ServerLoginPacketListenerImpl.this.server.isSingleplayer()) {
+-                            ServerLoginPacketListenerImpl.LOGGER.warn("Authentication servers are down but will let them in anyway!");
+-                            ServerLoginPacketListenerImpl.this.startClientVerification(ServerLoginPacketListenerImpl.this.createOfflineProfile(name));
+-                        } else {
+-                            ServerLoginPacketListenerImpl.this.disconnect(
+-                                PaperAdventure.asVanilla(GlobalConfiguration.get().messages.kick.authenticationServersDown)
+-                            );
+-                            ServerLoginPacketListenerImpl.LOGGER.error("Couldn't verify username because servers are unavailable");
+-                        }
+-                    } catch (Exception ex) {
+-                        ServerLoginPacketListenerImpl.this.disconnect("Failed to verify username!");
+-                        ServerLoginPacketListenerImpl.LOGGER.warn("Exception verifying {}", name, ex);
++
++                        profile = ServerLoginPacketListenerImpl.this.callPlayerPreLoginEvents(profile);
++                        ServerLoginPacketListenerImpl.LOGGER.info("UUID of player {} is {}", profile.name(), profile.id());
++                        ServerLoginPacketListenerImpl.this.serverActivityMonitor.reportLoginActivity();
++                        ServerLoginPacketListenerImpl.this.startClientVerification(profile);
++                    } else if (ServerLoginPacketListenerImpl.this.server.isSingleplayer()) {
++                        ServerLoginPacketListenerImpl.LOGGER.warn("Failed to verify username but will let them in anyway!");
++                        ServerLoginPacketListenerImpl.this.startClientVerification(ServerLoginPacketListenerImpl.this.createOfflineProfile(name));
++                    } else {
++                        ServerLoginPacketListenerImpl.this.disconnect(Component.translatable("multiplayer.disconnect.unverified_username"));
++                        ServerLoginPacketListenerImpl.LOGGER.error("Username '{}' tried to join with an invalid session", name);
+                     }
++                } catch (AuthenticationUnavailableException ignored) {
++                    if (ServerLoginPacketListenerImpl.this.server.isSingleplayer()) {
++                        ServerLoginPacketListenerImpl.LOGGER.warn("Authentication servers are down but will let them in anyway!");
++                        ServerLoginPacketListenerImpl.this.startClientVerification(ServerLoginPacketListenerImpl.this.createOfflineProfile(name));
++                    } else {
++                        ServerLoginPacketListenerImpl.this.disconnect(
++                            PaperAdventure.asVanilla(GlobalConfiguration.get().messages.kick.authenticationServersDown)
++                        );
++                        ServerLoginPacketListenerImpl.LOGGER.error("Couldn't verify username because servers are unavailable");
++                    }
++                } catch (Exception ex) {
++                    ServerLoginPacketListenerImpl.this.disconnect("Failed to verify username!");
++                    ServerLoginPacketListenerImpl.LOGGER.warn("Exception verifying {}", name, ex);
+                 }
+-
+-                private @Nullable InetAddress getAddress() {
+-                    return ServerLoginPacketListenerImpl.this.server.getPreventProxyConnections()
+-                            && ServerLoginPacketListenerImpl.this.connection.getRemoteAddress() instanceof InetSocketAddress inetSocketAddress
+-                        ? inetSocketAddress.getAddress()
+-                        : null;
+-                }
+-            }
+-        );
++            }
++
++            private @Nullable InetAddress getAddress() {
++                return ServerLoginPacketListenerImpl.this.server.getPreventProxyConnections()
++                        && ServerLoginPacketListenerImpl.this.connection.getRemoteAddress() instanceof InetSocketAddress inetSocketAddress
++                    ? inetSocketAddress.getAddress()
++                    : null;
++            }
++        };
++        if (UlyxConfig.isPerformanceVirtualThreadsEnabled() && UlyxConfig.isPerformanceVirtualThreadsAuthenticatorScheduler()) {
++            UlyxVirtualThreadDispatcher.executeAuthenticator(authTask);
++        } else {
++            authenticatorPool.execute(authTask);
++        }
+     }
+ 
+@@ -406,5 +416,5 @@
+                     this.connection.address = new InetSocketAddress(VelocityProxy.readAddress(buf), port);
+                     this.authenticatedProfile = VelocityProxy.createProfile(buf);
+-                    authenticatorPool.execute(() -> {
++                    Runnable authTask = () -> {
+                         try {
+                             GameProfile gameprofile = this.callPlayerPreLoginEvents(this.authenticatedProfile);
+@@ -415,5 +425,10 @@
+                             this.server.server.getLogger().log(Level.WARNING, "Exception verifying " + this.authenticatedProfile.name(), ex);
+                         }
+-                    });
++                    };
++                    if (UlyxConfig.isPerformanceVirtualThreadsEnabled() && UlyxConfig.isPerformanceVirtualThreadsAuthenticatorScheduler()) {
++                        UlyxVirtualThreadDispatcher.executeAuthenticator(authTask);
++                    } else {
++                        authenticatorPool.execute(authTask);
++                    }
+                 }
+             }

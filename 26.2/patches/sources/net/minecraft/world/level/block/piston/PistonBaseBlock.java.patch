@@ -1,0 +1,179 @@
+--- a/net/minecraft/world/level/block/piston/PistonBaseBlock.java
++++ b/net/minecraft/world/level/block/piston/PistonBaseBlock.java
+@@ -52,4 +52,7 @@
+ import org.bukkit.event.block.BlockPistonRetractEvent;
+ import org.jspecify.annotations.Nullable;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
++import org.ulyxspigot.ulyxspigot.debug.UlyxDebug;
++import org.ulyxspigot.ulyxspigot.limiters.UlyxRedstoneLimiter;
+ 
+ public class PistonBaseBlock extends DirectionalBlock {
+@@ -153,6 +156,24 @@
+     protected boolean triggerEvent(BlockState state, Level level, BlockPos pos, int b0, int b1) {
+         Direction direction = (Direction)state.getValue(FACING);
++        if (UlyxDebug.pistonsEnabled()) {
++            UlyxDebug.piston(
++                level, pos, "trigger", "eventId=" + b0 + " param=" + b1 + " facing=" + direction + " sticky=" + this.isSticky + " state=" + state
++            );
++        }
++
++        if (b0 == 0 && !UlyxRedstoneLimiter.tryAcquirePiston(level)) {
++            if (UlyxDebug.pistonsEnabled()) {
++                UlyxDebug.piston(level, pos, "rejected-limiter", "eventId=" + b0 + " facing=" + direction);
++            }
++
++            return false;
++        }
++
+         Direction directionQueuedAs = Direction.from3DDataValue(b1 & 7);
+         if (!GlobalConfiguration.get().unsupportedSettings.allowPermanentBlockBreakExploits && direction != directionQueuedAs) {
++            if (UlyxDebug.pistonsEnabled()) {
++                UlyxDebug.piston(level, pos, "rejected-direction-mismatch", "eventId=" + b0 + " facing=" + direction + " queuedAs=" + directionQueuedAs);
++            }
++
+             return false;
+         }
+@@ -163,8 +184,16 @@
+             if (extend && (b0 == 1 || b0 == 2)) {
+                 level.setBlock(pos, extendedState, 2);
++                if (UlyxDebug.pistonsEnabled()) {
++                    UlyxDebug.piston(level, pos, "retract-rejected-still-powered", "eventId=" + b0 + " facing=" + direction);
++                }
++
+                 return false;
+             }
+ 
+             if (!extend && b0 == 0) {
++                if (UlyxDebug.pistonsEnabled()) {
++                    UlyxDebug.piston(level, pos, "extend-rejected-unpowered", "facing=" + direction);
++                }
++
+                 return false;
+             }
+@@ -178,6 +207,12 @@
+ 
+             level.setBlock(pos, extendedState, 67);
+-            level.playSound(null, pos, SoundEvents.PISTON_EXTEND, SoundSource.BLOCKS, 0.5F, random.nextFloat() * 0.25F + 0.6F);
++            if (!UlyxConfig.isSoundsDisablePistonSounds()) {
++                level.playSound(null, pos, SoundEvents.PISTON_EXTEND, SoundSource.BLOCKS, 0.5F, random.nextFloat() * 0.25F + 0.6F);
++            }
++
+             level.gameEvent(GameEvent.BLOCK_ACTIVATE, pos, Context.of(extendedState));
++            if (UlyxDebug.pistonsEnabled()) {
++                UlyxDebug.piston(level, pos, "extend-complete", "facing=" + direction + " state=" + level.getBlockState(pos));
++            }
+         } else if (b0 == 1 || b0 == 2) {
+             if (level.getBlockEntity(pos.relative(direction)) instanceof PistonMovingBlockEntity pistonMovingBlockEntity) {
+@@ -189,4 +224,8 @@
+             if (!this.isSticky
+                 && !new BlockPistonRetractEvent(CraftBlock.at(level, pos), Collections.emptyList(), CraftBlock.notchToBlockFace(direction)).callEvent()) {
++                if (UlyxDebug.pistonsEnabled()) {
++                    UlyxDebug.piston(level, pos, "retract-cancelled-bukkit-event", "facing=" + direction + " sticky=false");
++                }
++
+                 return false;
+             }
+@@ -223,4 +262,8 @@
+                             && !new BlockPistonRetractEvent(CraftBlock.at(level, pos), Collections.emptyList(), CraftBlock.notchToBlockFace(direction))
+                                 .callEvent()) {
++                            if (UlyxDebug.pistonsEnabled()) {
++                                UlyxDebug.piston(level, pos, "retract-cancelled-bukkit-event", "facing=" + direction + " sticky=true empty=true");
++                            }
++
+                             return false;
+                         }
+@@ -235,4 +278,8 @@
+                 if (!GlobalConfiguration.get().unsupportedSettings.allowPermanentBlockBreakExploits
+                     && level.getBlockState(headPos) != Blocks.PISTON_HEAD.defaultBlockState().setValue(FACING, direction)) {
++                    if (UlyxDebug.pistonsEnabled()) {
++                        UlyxDebug.piston(level, pos, "headless-protection-resync", "facing=" + direction + " headState=" + level.getBlockState(headPos));
++                    }
++
+                     ((ServerLevel)level).getChunkSource().blockChanged(headPos);
+                 } else {
+@@ -241,6 +288,12 @@
+             }
+ 
+-            level.playSound(null, pos, SoundEvents.PISTON_CONTRACT, SoundSource.BLOCKS, 0.5F, random.nextFloat() * 0.15F + 0.6F);
++            if (!UlyxConfig.isSoundsDisablePistonSounds()) {
++                level.playSound(null, pos, SoundEvents.PISTON_CONTRACT, SoundSource.BLOCKS, 0.5F, random.nextFloat() * 0.15F + 0.6F);
++            }
++
+             level.gameEvent(GameEvent.BLOCK_DEACTIVATE, pos, Context.of(movingPistonState));
++            if (UlyxDebug.pistonsEnabled()) {
++                UlyxDebug.piston(level, pos, "retract-complete", "eventId=" + b0 + " facing=" + direction + " state=" + level.getBlockState(pos));
++            }
+         }
+ 
+@@ -300,4 +353,13 @@
+         PistonStructureResolver resolver = new PistonStructureResolver(level, pistonPos, direction, extending);
+         if (!resolver.resolve()) {
++            if (UlyxDebug.pistonsEnabled()) {
++                UlyxDebug.piston(
++                    level,
++                    pistonPos,
++                    "move-rejected-structure",
++                    "extending=" + extending + " facing=" + direction + " frontState=" + level.getBlockState(pistonPos.relative(direction))
++                );
++            }
++
+             return false;
+         }
+@@ -317,4 +379,18 @@
+         Direction pushDirection = extending ? direction : direction.getOpposite();
+         int updateIndex = 0;
++        int ulyxMaxPistonPush = UlyxRedstoneLimiter.getEffectiveMaxPistonPush();
++        if (toPush.size() > ulyxMaxPistonPush) {
++            if (UlyxDebug.pistonsEnabled()) {
++                UlyxDebug.piston(
++                    level,
++                    pistonPos,
++                    "move-rejected-push-limit",
++                    "extending=" + extending + " facing=" + direction + " toPush=" + toPush.size() + " limit=" + ulyxMaxPistonPush
++                );
++            }
++
++            return false;
++        }
++
+         Block bukkitBlock = CraftBlock.at(level, pistonPos);
+         final List<BlockPos> moved = resolver.getToPush();
+@@ -343,4 +419,13 @@
+ 
+         if (!event.callEvent()) {
++            if (UlyxDebug.pistonsEnabled()) {
++                UlyxDebug.piston(
++                    level,
++                    pistonPos,
++                    "move-cancelled-bukkit-event",
++                    "extending=" + extending + " facing=" + direction + " moved=" + moved.size() + " broken=" + broken.size()
++                );
++            }
++
+             for (BlockPos brokenPos : broken) {
+                 level.sendBlockUpdated(brokenPos, Blocks.AIR.defaultBlockState(), level.getBlockState(brokenPos), 3);
+@@ -355,4 +440,10 @@
+             return false;
+         } else {
++            if (UlyxDebug.pistonsEnabled()) {
++                UlyxDebug.piston(
++                    level, pistonPos, "move-resolved", "extending=" + extending + " facing=" + direction + " moved=" + moved.size() + " broken=" + broken.size()
++                );
++            }
++
+             for (int i = toDestroy.size() - 1; i >= 0; i--) {
+                 BlockPos pos = toDestroy.get(i);
+@@ -369,6 +460,12 @@
+             }
+ 
++            boolean ulyxAllowTntDuplication = UlyxConfig.isBehaviorPistonsAllowTntDuplication()
++                && toPushShapes.stream().anyMatch(movedState -> movedState.is(Blocks.TNT));
++            if (ulyxAllowTntDuplication && UlyxDebug.pistonsEnabled()) {
++                UlyxDebug.piston(level, pistonPos, "tnt-duplication-move", "extending=" + extending + " facing=" + direction + " moved=" + toPush.size());
++            }
++
+             for (int i = toPush.size() - 1; i >= 0; i--) {
+-                boolean allowDesync = GlobalConfiguration.get().unsupportedSettings.allowPistonDuplication;
++                boolean allowDesync = GlobalConfiguration.get().unsupportedSettings.allowPistonDuplication || ulyxAllowTntDuplication;
+                 BlockPos oldPos = toPush.get(i);
+                 BlockPos pos = oldPos;

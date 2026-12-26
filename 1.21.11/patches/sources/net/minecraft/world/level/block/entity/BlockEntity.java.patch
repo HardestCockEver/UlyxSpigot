@@ -1,0 +1,17 @@
+--- a/net/minecraft/world/level/block/entity/BlockEntity.java
++++ b/net/minecraft/world/level/block/entity/BlockEntity.java
+@@ -47,4 +47,7 @@
+ public abstract class BlockEntity implements DebugValueSource {
+     static boolean ignoreBlockEntityUpdates;
++    private static final ThreadLocal<Boolean> ULYX_IGNORE_UPDATES = ThreadLocal.withInitial(() -> Boolean.FALSE);
++    public static void ulyx$setIgnoreUpdates(boolean ignore) { ULYX_IGNORE_UPDATES.set(ignore); }
++    public static boolean ulyx$isIgnoreUpdates() { return Boolean.TRUE.equals(ULYX_IGNORE_UPDATES.get()) || ignoreBlockEntityUpdates; }
+     private static final CraftPersistentDataTypeRegistry DATA_TYPE_REGISTRY = new CraftPersistentDataTypeRegistry();
+     public final CraftPersistentDataContainer persistentDataContainer;
+@@ -270,5 +273,5 @@
+     public void setChanged() {
+         if (this.level != null) {
+-            if (ignoreBlockEntityUpdates) {
++            if (ulyx$isIgnoreUpdates()) {
+                 return;
+             }

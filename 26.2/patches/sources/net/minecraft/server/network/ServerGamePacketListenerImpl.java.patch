@@ -1,0 +1,341 @@
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -20,4 +20,5 @@
+ import com.mojang.datafixers.util.Pair;
+ import com.mojang.logging.LogUtils;
++import gg.pufferfish.pufferfish.PufferfishConfig;
+ import io.papermc.paper.adventure.ChatProcessor;
+ import io.papermc.paper.adventure.PaperAdventure;
+@@ -83,4 +84,5 @@
+ import net.minecraft.core.Direction;
+ import net.minecraft.core.Registry;
++import net.minecraft.core.SectionPos;
+ import net.minecraft.core.Vec3i;
+ import net.minecraft.core.BlockPos.MutableBlockPos;
+@@ -350,4 +352,7 @@
+ import org.spigotmc.AsyncCatcher;
+ import org.spigotmc.SpigotConfig;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
++import org.ulyxspigot.ulyxspigot.async.UlyxAsyncInventoryUpdates;
++import org.ulyxspigot.ulyxspigot.virtual.UlyxVirtualThreadDispatcher;
+ 
+ public class ServerGamePacketListenerImpl
+@@ -414,4 +419,5 @@
+     private float lastXRot = Float.MAX_VALUE;
+     private boolean justTeleported = false;
++    private int ulyxLastSentSwingTick = Integer.MIN_VALUE;
+     private @Nullable RemoteChatSession chatSession;
+     private boolean hasLoggedExpiry = false;
+@@ -495,5 +501,5 @@
+         this.knownMovePacketCount = this.receivedMovePacketCount;
+         if (this.clientIsFloating && !this.player.isSleeping() && !this.player.isPassenger() && !this.player.isDeadOrDying()) {
+-            if (++this.aboveGroundTickCount > this.getMaximumFlyingTicks(this.player)) {
++            if (this.awaitingPositionFromClient == null && this.player.level().moonrise$getPlayerChunkLoader().isChunkSent(this.player, this.player.chunkPosition().x(), this.player.chunkPosition().z()) && ++this.aboveGroundTickCount > this.getMaximumFlyingTicks(this.player)) {
+                 this.disconnect(GlobalConfiguration.get().messages.kick.flyingPlayer, Cause.FLYING_PLAYER);
+                 return true;
+@@ -513,5 +519,5 @@
+             this.vehicleLastGoodZ = this.lastVehicle.getZ();
+             if (this.clientVehicleIsFloating && this.lastVehicle.getControllingPassenger() == this.player) {
+-                if (++this.aboveGroundVehicleTickCount > this.getMaximumFlyingTicks(this.lastVehicle)) {
++                if (this.awaitingPositionFromClient == null && this.player.level().moonrise$getPlayerChunkLoader().isChunkSent(this.player, this.lastVehicle.chunkPosition().x(), this.lastVehicle.chunkPosition().z()) && ++this.aboveGroundVehicleTickCount > this.getMaximumFlyingTicks(this.lastVehicle)) {
+                     this.disconnect(GlobalConfiguration.get().messages.kick.flyingVehicle, Cause.FLYING_VEHICLE);
+                     return true;
+@@ -705,5 +711,5 @@
+                 }
+ 
+-                if (movedDist - expectedDist > Math.max(100.0, Mth.square(SpigotConfig.movedTooQuicklyMultiplier * i * speed)) && !this.isSingleplayerOwner()) {
++                if (movedDist - expectedDist > Math.max(100.0, Mth.square(SpigotConfig.movedTooQuicklyMultiplier * (i * speed))) && !this.isSingleplayerOwner()) {
+                     LOGGER.warn(
+                         "{} (vehicle of {}) moved too quickly! {},{},{}",
+@@ -798,5 +804,9 @@
+                 }
+ 
+-                this.player.level().getChunkSource().move(this.player);
++                if (!UlyxConfig.isExperimentalReducePlayerChunkSourceUpdates()
++                    || this.player.getLastSectionPos().asLong() != SectionPos.asLong(this.player.blockPosition())) {
++                    this.player.level().getChunkSource().move(this.player);
++                }
++
+                 Vec3 clientDeltaMovement = new Vec3(vehicle.getX() - oldX, vehicle.getY() - oldY, vehicle.getZ() - oldZ);
+                 this.handlePlayerKnownMovement(clientDeltaMovement);
+@@ -864,5 +874,8 @@
+             this.player.hasChangedDimension();
+             this.awaitingPositionFromClient = null;
+-            this.player.level().getChunkSource().move(this.player);
++            if (!UlyxConfig.isExperimentalReducePlayerChunkSourceUpdates()
++                || this.player.getLastSectionPos().asLong() != SectionPos.asLong(this.player.blockPosition())) {
++                this.player.level().getChunkSource().move(this.player);
++            }
+         }
+     }
+@@ -911,5 +924,8 @@
+             int index;
+             if (packet.getCommand().length() <= 64 || (index = packet.getCommand().indexOf(32)) != -1 && index < 64) {
+-                TAB_COMPLETE_EXECUTOR.execute(() -> this.handleCustomCommandSuggestions0(packet));
++                (UlyxConfig.isPerformanceVirtualThreadsEnabled() && UlyxConfig.isPerformanceVirtualThreadsTabCompleting()
++                        ? UlyxVirtualThreadDispatcher.tabCompletingExecutor()
++                        : TAB_COMPLETE_EXECUTOR)
++                    .execute(() -> this.handleCustomCommandSuggestions0(packet));
+             } else {
+                 this.disconnectAsync(Component.translatable("disconnect.spam"), Cause.SPAM);
+@@ -1378,55 +1394,57 @@
+ 
+     public void handleEditBook(ServerboundEditBookPacket packet) {
+-        Disabled pageMax = GlobalConfiguration.get().itemValidation.bookSize.pageMax;
+-        if (!this.cserver.isPrimaryThread() && pageMax.enabled()) {
+-            List<String> pageList = packet.pages();
+-            long byteTotal = 0L;
+-            int maxBookPageSize = pageMax.intValue();
+-            double multiplier = Math.clamp(GlobalConfiguration.get().itemValidation.bookSize.totalMultiplier, 0.3, 1.0);
+-            long byteAllowed = maxBookPageSize;
+-
+-            for (String page : pageList) {
+-                int byteLength = page.getBytes(StandardCharsets.UTF_8).length;
+-                byteTotal += byteLength;
+-                int length = page.length();
+-                int multiByteCharacters = 0;
+-                if (byteLength != length) {
+-                    for (char c : page.toCharArray()) {
+-                        if (c > 127) {
+-                            multiByteCharacters++;
++        if (PufferfishConfig.isEnableBooks() || this.player.getBukkitEntity().hasPermission("pufferfish.usebooks")) {
++            Disabled pageMax = GlobalConfiguration.get().itemValidation.bookSize.pageMax;
++            if (!this.cserver.isPrimaryThread() && pageMax.enabled()) {
++                List<String> pageList = packet.pages();
++                long byteTotal = 0L;
++                int maxBookPageSize = pageMax.intValue();
++                double multiplier = Math.clamp(GlobalConfiguration.get().itemValidation.bookSize.totalMultiplier, 0.3, 1.0);
++                long byteAllowed = maxBookPageSize;
++
++                for (String page : pageList) {
++                    int byteLength = page.getBytes(StandardCharsets.UTF_8).length;
++                    byteTotal += byteLength;
++                    int length = page.length();
++                    int multiByteCharacters = 0;
++                    if (byteLength != length) {
++                        for (char c : page.toCharArray()) {
++                            if (c > 127) {
++                                multiByteCharacters++;
++                            }
+                         }
+                     }
+-                }
+-
+-                byteAllowed = (long)(byteAllowed + maxBookPageSize * Math.clamp(length / 255.0, 0.1, 1.0) * multiplier);
+-                if (multiByteCharacters > 1) {
+-                    byteAllowed -= multiByteCharacters;
+-                }
+-            }
+-
+-            if (byteTotal > byteAllowed) {
+-                LOGGER.warn(
+-                    "{} tried to send a book too large. Book size: {} - Allowed: {} - Pages: {}",
+-                    new Object[]{this.player.getScoreboardName(), byteTotal, byteAllowed, pageList.size()}
+-                );
+-                this.disconnectAsync(Component.literal("Book too large!"), Cause.ILLEGAL_ACTION);
+-                return;
+-            }
+-        }
+-
+-        if (this.lastBookTick + 20 > MinecraftServer.currentTick) {
+-            this.disconnectAsync(Component.literal("Book edited too quickly!"), Cause.ILLEGAL_ACTION);
+-        } else {
+-            this.lastBookTick = MinecraftServer.currentTick;
+-            int slot = packet.slot();
+-            if (Inventory.isHotbarSlot(slot) || slot == 40) {
+-                List<String> contents = Lists.newArrayList();
+-                Optional<String> title = packet.title();
+-                title.ifPresent(contents::add);
+-                contents.addAll(packet.pages());
+-                Consumer<List<FilteredText>> handler = title.isPresent()
+-                    ? filteredContents -> this.signBook(filteredContents.get(0), filteredContents.subList(1, filteredContents.size()), slot)
+-                    : filteredContents -> this.updateBookContents(filteredContents, slot);
+-                this.filterTextPacket(contents).thenAcceptAsync(handler, this.server);
++
++                    byteAllowed = (long)(byteAllowed + maxBookPageSize * Math.clamp(length / 255.0, 0.1, 1.0) * multiplier);
++                    if (multiByteCharacters > 1) {
++                        byteAllowed -= multiByteCharacters;
++                    }
++                }
++
++                if (byteTotal > byteAllowed) {
++                    LOGGER.warn(
++                        "{} tried to send a book too large. Book size: {} - Allowed: {} - Pages: {}",
++                        new Object[]{this.player.getScoreboardName(), byteTotal, byteAllowed, pageList.size()}
++                    );
++                    this.disconnectAsync(Component.literal("Book too large!"), Cause.ILLEGAL_ACTION);
++                    return;
++                }
++            }
++
++            if (this.lastBookTick + 20 > MinecraftServer.currentTick) {
++                this.disconnectAsync(Component.literal("Book edited too quickly!"), Cause.ILLEGAL_ACTION);
++            } else {
++                this.lastBookTick = MinecraftServer.currentTick;
++                int slot = packet.slot();
++                if (Inventory.isHotbarSlot(slot) || slot == 40) {
++                    List<String> contents = Lists.newArrayList();
++                    Optional<String> title = packet.title();
++                    title.ifPresent(contents::add);
++                    contents.addAll(packet.pages());
++                    Consumer<List<FilteredText>> handler = title.isPresent()
++                        ? filteredContents -> this.signBook(filteredContents.get(0), filteredContents.subList(1, filteredContents.size()), slot)
++                        : filteredContents -> this.updateBookContents(filteredContents, slot);
++                    this.filterTextPacket(contents).thenAcceptAsync(handler, this.server);
++                }
+             }
+         }
+@@ -1448,5 +1466,5 @@
+             ItemStack writtenBook = carried.transmuteCopy(Items.WRITTEN_BOOK);
+             writtenBook.remove(DataComponents.WRITABLE_BOOK_CONTENT);
+-            List<Filterable<Component>> pages = contents.stream().map(page -> this.filterableFromOutgoing(page).map(Component::literal)).toList();
++            List<Filterable<Component>> pages = contents.stream().map(page -> this.filterableFromOutgoing(page).<Component>map(Component::literal)).toList();
+             writtenBook.set(
+                 DataComponents.WRITTEN_BOOK_CONTENT, new WrittenBookContent(this.filterableFromOutgoing(title), this.player.getPlainTextName(), 0, pages, true)
+@@ -1529,5 +1547,9 @@
+                         if (this.player.isPassenger()) {
+                             this.player.absSnapTo(this.player.getX(), this.player.getY(), this.player.getZ(), targetYRot, targetXRot);
+-                            this.player.level().getChunkSource().move(this.player);
++                            if (!UlyxConfig.isExperimentalReducePlayerChunkSourceUpdates()
++                                || this.player.getLastSectionPos().asLong() != SectionPos.asLong(this.player.blockPosition())) {
++                                this.player.level().getChunkSource().move(this.player);
++                            }
++
+                             this.allowedPlayerTicks = 20;
+                         } else {
+@@ -1601,5 +1623,5 @@
+                                         float metersPerTick = isFallFlying ? 300.0F : 100.0F;
+                                         if (movedDist - expectedDist
+-                                            > Math.max(metersPerTick, Mth.square(SpigotConfig.movedTooQuicklyMultiplier * deltaPackets * speed))) {
++                                            > Math.max(metersPerTick, Mth.square(SpigotConfig.movedTooQuicklyMultiplier * (deltaPackets * speed)))) {
+                                             PlayerFailMoveEvent event = this.fireFailMove(
+                                                 FailReason.MOVED_TOO_QUICKLY, targetX, targetY, targetZ, targetYRot, targetXRot, true
+@@ -1922,5 +1944,5 @@
+             }
+ 
+-            this.justTeleported = true;
++            this.justTeleported = true; this.clientIsFloating = false; this.clientVehicleIsFloating = false; this.resetFlyingTicks();
+             this.awaitingTeleportTime = this.tickCount;
+             if (++this.awaitingTeleport == Integer.MAX_VALUE) {
+@@ -2294,5 +2316,5 @@
+     }
+ 
+-    private void removePlayerFromWorld(@Nullable Component quitMessage) {
++    private void removePlayerFromWorld(net.kyori.adventure.text.@Nullable Component quitMessage) {
+         this.chatMessageChain.close();
+         this.player.disconnect();
+@@ -2340,5 +2362,8 @@
+                 }
+             } else {
+-                LOGGER.warn("{} tried to set an invalid carried item", this.player.getPlainTextName());
++                if (!UlyxConfig.isFixesDisableInvalidItemWarn()) {
++                    LOGGER.warn("{} tried to set an invalid carried item", this.player.getPlainTextName());
++                }
++
+                 this.disconnect(Component.literal("Invalid hotbar selection (Hacking?)"), Cause.ILLEGAL_ACTION);
+             }
+@@ -2390,5 +2415,11 @@
+         String prefixedCommand = "/" + command;
+         if (SpigotConfig.logCommands) {
+-            LOGGER.info("{} issued server command: {}", this.player.getScoreboardName(), prefixedCommand);
++            if (UlyxConfig.isPerformanceVirtualThreadsEnabled() && UlyxConfig.isPerformanceVirtualThreadsCommandLogging()) {
++                UlyxVirtualThreadDispatcher.executeCommandLogging(
++                    () -> LOGGER.info("{} issued server command: {}", this.player.getScoreboardName(), prefixedCommand)
++                );
++            } else {
++                LOGGER.info("{} issued server command: {}", this.player.getScoreboardName(), prefixedCommand);
++            }
+         }
+ 
+@@ -2424,5 +2455,10 @@
+         String commandString = "/" + packet.command();
+         if (SpigotConfig.logCommands) {
+-            LOGGER.info("{} issued server command: {}", this.player.getScoreboardName(), commandString);
++            if (UlyxConfig.isPerformanceVirtualThreadsEnabled() && UlyxConfig.isPerformanceVirtualThreadsCommandLogging()) {
++                final String loggedCommand = commandString;
++                UlyxVirtualThreadDispatcher.executeCommandLogging(() -> LOGGER.info("{} issued server command: {}", this.player.getScoreboardName(), loggedCommand));
++            } else {
++                LOGGER.info("{} issued server command: {}", this.player.getScoreboardName(), commandString);
++            }
+         }
+ 
+@@ -2686,5 +2722,12 @@
+             this.cserver.getPluginManager().callEvent(event);
+             if (!event.isCancelled()) {
+-                this.player.swing(packet.getHand());
++                if (!UlyxConfig.isPerformancePacketReducerEnabled()
++                    || !UlyxConfig.isPerformancePacketReducerReduceHandSwingUpdates()
++                    || this.ulyxLastSentSwingTick != MinecraftServer.currentTick) {
++                    this.ulyxLastSentSwingTick = MinecraftServer.currentTick;
++                    this.player.swing(packet.getHand());
++                } else {
++                    this.player.resetAttackStrengthTicker();
++                }
+             }
+         }
+@@ -2784,5 +2827,5 @@
+                     }
+ 
+-                    if (trackedCount > 4096) {
++                    if (trackedCount > 4096 && !UlyxConfig.isFixesDisableUnacknowledgedChatKick()) {
+                         this.disconnectAsync(Component.translatable("multiplayer.disconnect.too_many_pending_chats"), Cause.TOO_MANY_PENDING_CHATS);
+                     }
+@@ -2832,5 +2875,11 @@
+                     AABB targetBounds = target.getBoundingBox();
+                     ItemStack mainHandItem = this.player.getMainHandItem();
+-                    if (this.player.isWithinAttackRange(mainHandItem, targetBounds, GlobalConfiguration.get().misc.clientInteractionLeniencyDistance.or(3.0))
++                    double ulyxInteractionRange = GlobalConfiguration.get().misc.clientInteractionLeniencyDistance.or(3.0);
++                    if (UlyxConfig.isCombatAlternativeHitRegistration()) {
++                        ulyxInteractionRange = Math.max(ulyxInteractionRange, 4.0);
++                        targetBounds = targetBounds.inflate(0.1);
++                    }
++
++                    if (this.player.isWithinAttackRange(mainHandItem, targetBounds, ulyxInteractionRange)
+                         && !mainHandItem.has(DataComponents.PIERCING_WEAPON)) {
+                         if (target instanceof ItemEntity
+@@ -2870,5 +2919,11 @@
+                 if (target != null && level.getWorldBorder().isWithinBounds(target.blockPosition())) {
+                     AABB targetBounds = target.getBoundingBox();
+-                    if (this.player.isWithinEntityInteractionRange(targetBounds, GlobalConfiguration.get().misc.clientInteractionLeniencyDistance.or(3.0))) {
++                    double ulyxInteractionRange = GlobalConfiguration.get().misc.clientInteractionLeniencyDistance.or(3.0);
++                    if (UlyxConfig.isCombatAlternativeHitRegistration()) {
++                        ulyxInteractionRange = Math.max(ulyxInteractionRange, 4.0);
++                        targetBounds = targetBounds.inflate(0.1);
++                    }
++
++                    if (this.player.isWithinEntityInteractionRange(targetBounds, ulyxInteractionRange)) {
+                         InteractionHand hand = packet.hand();
+                         Vec3 location = packet.location();
+@@ -3500,15 +3555,14 @@
+                     case DENY:
+                         if (packet.slotNum() >= 0) {
+-                            this.player
+-                                .connection
+-                                .send(
+-                                    new ClientboundContainerSetSlotPacket(
+-                                        this.player.inventoryMenu.containerId,
+-                                        this.player.inventoryMenu.incrementStateId(),
+-                                        packet.slotNum(),
+-                                        this.player.inventoryMenu.getSlot(packet.slotNum()).getItem()
+-                                    )
+-                                );
+-                            this.player.connection.send(new ClientboundSetCursorItemPacket(ItemStack.EMPTY.copy()));
++                            UlyxAsyncInventoryUpdates.send(
++                                this.player.connection,
++                                new ClientboundContainerSetSlotPacket(
++                                    this.player.inventoryMenu.containerId,
++                                    this.player.inventoryMenu.incrementStateId(),
++                                    packet.slotNum(),
++                                    this.player.inventoryMenu.getSlot(packet.slotNum()).getItem()
++                                )
++                            );
++                            UlyxAsyncInventoryUpdates.send(this.player.connection, new ClientboundSetCursorItemPacket(ItemStack.EMPTY.copy()));
+                         }
+ 
+@@ -3561,5 +3615,5 @@
+                         MCUtil.toPosition(pos),
+                         packet.isFrontText() ? Side.FRONT : Side.BACK,
+-                        lines.stream().map(line -> net.kyori.adventure.text.Component.text(line.raw())).toList()
++                        lines.stream().<net.kyori.adventure.text.Component>map(line -> net.kyori.adventure.text.Component.text(line.raw())).toList()
+                     )
+                     .callEvent()) {

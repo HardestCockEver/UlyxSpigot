@@ -1,0 +1,61 @@
+--- a/net/minecraft/network/protocol/game/ClientboundLevelChunkWithLightPacket.java
++++ b/net/minecraft/network/protocol/game/ClientboundLevelChunkWithLightPacket.java
+@@ -5,4 +5,5 @@
+ import java.util.BitSet;
+ import java.util.List;
++import java.util.Map;
+ import net.minecraft.network.RegistryFriendlyByteBuf;
+ import net.minecraft.network.codec.StreamCodec;
+@@ -10,6 +11,8 @@
+ import net.minecraft.network.protocol.PacketType;
+ import net.minecraft.world.level.ChunkPos;
++import net.minecraft.world.level.block.entity.BlockEntity;
+ import net.minecraft.world.level.block.state.BlockState;
+ import net.minecraft.world.level.chunk.LevelChunk;
++import net.minecraft.world.level.levelgen.Heightmap.Types;
+ import net.minecraft.world.level.lighting.LevelLightEngine;
+ import org.jspecify.annotations.Nullable;
+@@ -59,4 +62,43 @@
+     }
+ 
++    public ClientboundLevelChunkWithLightPacket(
++        LevelChunk levelChunk,
++        LevelLightEngine lightEngine,
++        @Nullable BitSet skyChangedLightSectionFilter,
++        @Nullable BitSet blockChangedLightSectionFilter,
++        boolean modifyBlocks,
++        BlockEntity[] blockEntities,
++        Map<Types, long[]> heightmaps
++    ) {
++        ChunkPos chunkPos = levelChunk.getPos();
++        this.x = chunkPos.x();
++        this.z = chunkPos.z();
++        ChunkPacketInfo<BlockState> chunkPacketInfo = modifyBlocks
++            ? levelChunk.getLevel().chunkPacketBlockController.getChunkPacketInfo(this, levelChunk)
++            : null;
++        this.chunkData = new ClientboundLevelChunkPacketData(levelChunk, chunkPacketInfo, blockEntities, heightmaps);
++        this.lightData = new ClientboundLightUpdatePacketData(chunkPos, lightEngine, skyChangedLightSectionFilter, blockChangedLightSectionFilter);
++        levelChunk.getLevel().chunkPacketBlockController.modifyBlocks(this, chunkPacketInfo);
++    }
++
++    public static ClientboundLevelChunkWithLightPacket withDeferredSections(LevelChunk levelChunk, LevelLightEngine lightEngine) {
++        // Paper's anti-xray owns the serialized buffer, palette metadata and readiness flag.
++        // Leave the complete Paper path intact whenever a controller can modify the chunk.
++        if (levelChunk.getLevel().chunkPacketBlockController != io.papermc.paper.antixray.ChunkPacketBlockController.NO_OPERATION_INSTANCE) {
++            return new ClientboundLevelChunkWithLightPacket(levelChunk, lightEngine, null, null, true);
++        }
++        return new ClientboundLevelChunkWithLightPacket(levelChunk, lightEngine);
++    }
++
++    private ClientboundLevelChunkWithLightPacket(LevelChunk levelChunk, LevelLightEngine lightEngine) {
++        ChunkPos chunkPos = levelChunk.getPos();
++        this.x = chunkPos.x();
++        this.z = chunkPos.z();
++        this.chunkData = new ClientboundLevelChunkPacketData(levelChunk, true);
++        this.lightData = new ClientboundLightUpdatePacketData(chunkPos, lightEngine, null, null);
++        // The normal Netty encoder writes section snapshots in packet order.
++        this.setReady(true);
++    }
++
+     private ClientboundLevelChunkWithLightPacket(RegistryFriendlyByteBuf input) {
+         this.x = input.readInt();

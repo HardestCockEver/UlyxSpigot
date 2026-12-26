@@ -54,7 +54,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 BENCH_DIR = Path(__file__).resolve().parent
 VERSION = (REPO_ROOT / "VERSION").read_text(encoding="utf-8").strip()
 DEFAULT_JAR = REPO_ROOT / f"UlyxSpigot-{VERSION}.jar"
-ULYX_TEMPLATE = REPO_ROOT / "paper-server/src/main/resources/configurations/ulyxspigot.yml"
+ULYX_TEMPLATE = REPO_ROOT / "1.21.11/src/main/resources/configurations/ulyxspigot.yml"
 
 TRANSIENT_HTTP_CODES = {429, 502, 503, 504}
 LEVEL_NAME_RE = re.compile(r"^(\s*level-name\s*=)(.*)$")
@@ -199,8 +199,8 @@ def allocate_free_port() -> int:
 
 def compile_bench_probe(work_dir: Path) -> Path:
     """Compile BenchProbePlugin.java against work/new-api.jar and smoke/libraries."""
-    api_jar = REPO_ROOT / "work/new-api.jar"
-    source_jar = REPO_ROOT / "work/source.jar"
+    api_jar = REPO_ROOT / "work/1.21.11/new-api.jar"
+    source_jar = REPO_ROOT / "work/1.21.11/source.jar"
     if not api_jar.is_file():
         raise RuntimeError(f"Missing {api_jar}; run python3 build.py first")
     classes_dir = work_dir / "probe_classes"
@@ -208,7 +208,7 @@ def compile_bench_probe(work_dir: Path) -> Path:
     cp_entries = [api_jar]
     if source_jar.is_file():
         cp_entries.append(source_jar)
-    cp_entries.extend(sorted((REPO_ROOT / "smoke/libraries").rglob("*.jar")))
+    cp_entries.extend(sorted((REPO_ROOT / "smoke/1.21.11/libraries").rglob("*.jar")))
     subprocess.run(
         [
             "javac",
@@ -1485,8 +1485,8 @@ def run_local_diagnostic_bug_audit(
     (folder / "ulyxspigot").mkdir(parents=True, exist_ok=True)
     shutil.copyfile(probe_jar, folder / "plugins/UlyxBenchProbe.jar")
     shutil.copyfile(jar_path, folder / "server.jar")
-    if (REPO_ROOT / "smoke/cache").is_dir():
-        shutil.copytree(REPO_ROOT / "smoke/cache", folder / "cache")
+    if (REPO_ROOT / "smoke/1.21.11/cache").is_dir():
+        shutil.copytree(REPO_ROOT / "smoke/1.21.11/cache", folder / "cache")
     (folder / "eula.txt").write_text("eula=true\n", encoding="utf-8")
     port = allocate_free_port()
     (folder / "server.properties").write_text(
@@ -1516,7 +1516,7 @@ def run_local_diagnostic_bug_audit(
                 {
                     "id": "BUG-ULYX-OBSERVER-LIMITER-BRICK",
                     "severity": "HIGH",
-                    "location": "paper-server/patches/sources/net/minecraft/world/level/block/ObserverBlock.java.patch",
+                    "location": "1.21.11/patches/sources/net/minecraft/world/level/block/ObserverBlock.java.patch",
                     "summary": "ObserverBlock turn-off tick blocked by UlyxRedstoneLimiter left observer permanently POWERED=true.",
                     "liveEvidence": repro_data,
                 }
@@ -1526,7 +1526,7 @@ def run_local_diagnostic_bug_audit(
                 {
                     "id": "BUG-ULYX-PISTON-LIMITER-DESYNC",
                     "severity": "HIGH",
-                    "location": "paper-server/patches/sources/net/minecraft/world/level/block/piston/PistonBaseBlock.java.patch",
+                    "location": "1.21.11/patches/sources/net/minecraft/world/level/block/piston/PistonBaseBlock.java.patch",
                     "summary": "PistonBaseBlock retract event blocked by UlyxRedstoneLimiter left sticky pistons stuck EXTENDED=true.",
                     "liveEvidence": repro_data,
                 }

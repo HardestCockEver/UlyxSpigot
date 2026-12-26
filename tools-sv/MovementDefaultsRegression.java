@@ -384,6 +384,7 @@ public final class MovementDefaultsRegression {
         fallbackLogger.setLevel(Level.INFO);
         fallbackLogger.addHandler(captureHandler);
 
+        int expectedConfigVersion = "1.21.11".equals(System.getProperty("ulyx.mcVersion", "1.21.11")) ? 12 : 13;
         try {
             // Case 1: Brand new spigot.yml -> both Double.MAX_VALUE, persisted on disk with markers true.
             File freshFile = tempDir.resolve("case1-fresh/spigot.yml").toFile();
@@ -397,7 +398,7 @@ public final class MovementDefaultsRegression {
             assertEquals(0L, migrationLogCount(logs), "Case 1 fresh file must not emit legacy migration logs");
 
             YamlConfiguration freshDisk = loadStrict(freshFile);
-            assertEquals(12, freshDisk.getInt("config-version"), "Case 1 config-version remains 12");
+            assertEquals(expectedConfigVersion, freshDisk.getInt("config-version"), "Case 1 config-version remains " + expectedConfigVersion);
             assertTrue(freshDisk.isSet(PATH_WRONGLY), "Case 1 moved-wrongly-threshold persisted");
             assertTrue(freshDisk.isSet(PATH_QUICKLY), "Case 1 moved-too-quickly-multiplier persisted");
             assertDoubleEquals(Double.MAX_VALUE, freshDisk.getDouble(PATH_WRONGLY), "Case 1 disk moved-wrongly-threshold");
@@ -409,7 +410,7 @@ public final class MovementDefaultsRegression {
             File legacyFile = tempDir.resolve("case2-legacy/spigot.yml").toFile();
             Files.createDirectories(legacyFile.getParentFile().toPath());
             YamlConfiguration legacySeed = new YamlConfiguration();
-            legacySeed.set("config-version", 12);
+            legacySeed.set("config-version", expectedConfigVersion);
             legacySeed.set(PATH_WRONGLY, 0.0625D);
             legacySeed.set(PATH_QUICKLY, 10.0D);
             legacySeed.save(legacyFile);
@@ -425,7 +426,7 @@ public final class MovementDefaultsRegression {
                 "Case 2 log must report old value 10.0 and key for moved-too-quickly-multiplier");
 
             YamlConfiguration legacyDisk = loadStrict(legacyFile);
-            assertEquals(12, legacyDisk.getInt("config-version"), "Case 2 config-version remains 12");
+            assertEquals(expectedConfigVersion, legacyDisk.getInt("config-version"), "Case 2 config-version remains " + expectedConfigVersion);
             assertDoubleEquals(Double.MAX_VALUE, legacyDisk.getDouble(PATH_WRONGLY), "Case 2 disk moved-wrongly-threshold");
             assertDoubleEquals(Double.MAX_VALUE, legacyDisk.getDouble(PATH_QUICKLY), "Case 2 disk moved-too-quickly-multiplier");
             assertTrue(legacyDisk.getBoolean(MARKER_WRONGLY, false), "Case 2 disk marker moved-wrongly-threshold");
@@ -439,7 +440,7 @@ public final class MovementDefaultsRegression {
             File customFile = tempDir.resolve("case3-custom/spigot.yml").toFile();
             Files.createDirectories(customFile.getParentFile().toPath());
             YamlConfiguration customSeed = new YamlConfiguration();
-            customSeed.set("config-version", 12);
+            customSeed.set("config-version", expectedConfigVersion);
             customSeed.set(PATH_WRONGLY, 0.5D);
             customSeed.set(PATH_QUICKLY, 25.0D);
             customSeed.save(customFile);
@@ -451,7 +452,7 @@ public final class MovementDefaultsRegression {
             assertEquals(0L, migrationLogCount(logs), "Case 3 custom values must not log migration");
 
             YamlConfiguration customDisk = loadStrict(customFile);
-            assertEquals(12, customDisk.getInt("config-version"), "Case 3 config-version remains 12");
+            assertEquals(expectedConfigVersion, customDisk.getInt("config-version"), "Case 3 config-version remains " + expectedConfigVersion);
             assertDoubleEquals(0.5D, customDisk.getDouble(PATH_WRONGLY), "Case 3 disk 0.5 preserved");
             assertDoubleEquals(25.0D, customDisk.getDouble(PATH_QUICKLY), "Case 3 disk 25.0 preserved");
             assertTrue(customDisk.getBoolean(MARKER_WRONGLY, false), "Case 3 disk marker moved-wrongly-threshold");
@@ -461,7 +462,7 @@ public final class MovementDefaultsRegression {
             File revertedFile = tempDir.resolve("case4-reverted/spigot.yml").toFile();
             Files.createDirectories(revertedFile.getParentFile().toPath());
             YamlConfiguration revertedSeed = new YamlConfiguration();
-            revertedSeed.set("config-version", 12);
+            revertedSeed.set("config-version", expectedConfigVersion);
             revertedSeed.set(PATH_WRONGLY, 0.0625D);
             revertedSeed.set(PATH_QUICKLY, 10.0D);
             revertedSeed.set(MARKER_WRONGLY, true);
@@ -476,7 +477,7 @@ public final class MovementDefaultsRegression {
                 assertEquals(0L, migrationLogCount(logs), "Case 4 pass " + pass + " must not migrate when marker is true");
 
                 YamlConfiguration revertedDisk = loadStrict(revertedFile);
-                assertEquals(12, revertedDisk.getInt("config-version"), "Case 4 pass " + pass + " config-version");
+                assertEquals(expectedConfigVersion, revertedDisk.getInt("config-version"), "Case 4 pass " + pass + " config-version");
                 assertDoubleEquals(0.0625D, revertedDisk.getDouble(PATH_WRONGLY), "Case 4 pass " + pass + " disk 0.0625");
                 assertDoubleEquals(10.0D, revertedDisk.getDouble(PATH_QUICKLY), "Case 4 pass " + pass + " disk 10.0");
                 assertTrue(revertedDisk.getBoolean(MARKER_WRONGLY, false), "Case 4 pass " + pass + " marker wrongly");

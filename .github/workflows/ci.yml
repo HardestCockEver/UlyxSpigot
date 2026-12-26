@@ -15,22 +15,30 @@ concurrency:
 
 jobs:
   build:
-    name: Build and test
+    name: Build and test (${{ matrix.mc }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mc: '1.21.11'
+            java: '21'
+          - mc: '26.2'
+            java: '25'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           persist-credentials: false
 
-      - name: Set up Java 21
+      - name: Set up Java ${{ matrix.java }}
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: ${{ matrix.java }}
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -44,29 +52,35 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends curl patch
 
-      - name: Build
+      - name: Build (${{ matrix.mc }})
         shell: bash
         run: |
           set -euo pipefail
-          python3 build.py
+          python3 build.py --mc "${{ matrix.mc }}"
 
       - name: Upload patch diagnostics on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: patch-diagnostics-${{ github.run_id }}
+          name: patch-diagnostics-${{ matrix.mc }}-${{ github.run_id }}
           path: |
-            work/**/*.rej
-            work/generated/net/minecraft/server/MinecraftServer.java
+            work/${{ matrix.mc }}/**/*.rej
+            work/${{ matrix.mc }}/generated/net/minecraft/server/MinecraftServer.java
           if-no-files-found: ignore
           overwrite: true
           retention-days: 7
 
-      - name: Test
+      - name: Test (${{ matrix.mc }})
         shell: bash
         run: |
           set -euo pipefail
-          python3 test.py
+          python3 test.py --mc "${{ matrix.mc }}"
+
+      - name: Check upstream Paper updates (${{ matrix.mc }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 update-paper.py --check --mc "${{ matrix.mc }}"
 
       - name: Package build info
         id: meta
@@ -78,13 +92,16 @@ jobs:
             echo "::error::VERSION must stay fixed at 0.1.0 (got '$version')"
             exit 1
           fi
-          jar="UlyxSpigot-${version}.jar"
+          mc="${{ matrix.mc }}"
+          jar="UlyxSpigot-${mc}-${version}.jar"
           test -s "$jar"
           sha256sum "$jar" > "${jar}.sha256"
           sha256sum -c "${jar}.sha256"
           short_sha="$(git rev-parse --short=12 HEAD)"
+          info="build-info-${mc}.txt"
           {
             echo "project=UlyxSpigot"
+            echo "mc_version=$mc"
             echo "version=$version"
             echo "commit=$GITHUB_SHA"
             echo "short_commit=$short_sha"
@@ -92,8 +109,8 @@ jobs:
             echo "run=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             sha256sum "$jar" | awk '{print "jar_sha256="$1}'
             echo "built_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          } > build-info.txt
-          for required_file in "$jar" "${jar}.sha256" build-info.txt; do
+          } > "$info"
+          for required_file in "$jar" "${jar}.sha256" "$info"; do
             if [ ! -s "$required_file" ]; then
               echo "::error::Required artifact file missing or empty: $required_file"
               exit 1
@@ -101,17 +118,18 @@ jobs:
           done
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "jar=$jar" >> "$GITHUB_OUTPUT"
+          echo "info=$info" >> "$GITHUB_OUTPUT"
           echo "short_sha=$short_sha" >> "$GITHUB_OUTPUT"
-          cat build-info.txt
+          cat "$info"
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: UlyxSpigot-${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.short_sha }}
+          name: UlyxSpigot-${{ matrix.mc }}-${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.short_sha }}
           path: |
             ${{ steps.meta.outputs.jar }}
             ${{ steps.meta.outputs.jar }}.sha256
-            build-info.txt
+            ${{ steps.meta.outputs.info }}
           if-no-files-found: error
           overwrite: true
           retention-days: 30

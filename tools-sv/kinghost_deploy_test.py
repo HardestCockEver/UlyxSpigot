@@ -503,7 +503,7 @@ def main(argv=None):
         return 0
 
     repo_root = Path(__file__).resolve().parents[1]
-    jar_path = Path(args.jar) if args.jar else repo_root / f"UlyxSpigot-{Path(repo_root / 'VERSION').read_text().strip()}.jar"
+    jar_path = Path(args.jar) if args.jar else repo_root / f"UlyxSpigot-1.21.11-{Path(repo_root / 'VERSION').read_text().strip()}.jar"
     if not jar_path.is_file() or not zipfile.is_zipfile(jar_path):
         parser.error(f"Built JAR not found or not a zip: {jar_path}")
     jar_data = jar_path.read_bytes()

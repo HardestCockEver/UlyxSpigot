@@ -45,7 +45,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends curl patch
 
       - name: Build UlyxSpigot
-        run: python3 build.py
+        run: python3 build.py --mc 1.21.11
 
       - name: Compile and run ChunkRegression + ChunkSnapshotBench
         shell: bash
@@ -57,10 +57,10 @@ jobs:
           CLASSES_DIR="$(mktemp -d /tmp/ulyx-chunk-bench-classes-XXXXXX)"
           echo "out_dir=$OUT_DIR" >> "$GITHUB_ENV"
 
-          CP="$REPO_ROOT/work/source.jar:$REPO_ROOT/work/new-api.jar:$REPO_ROOT/tools-sv/annotations.jar:$REPO_ROOT/tools-sv/checker.jar:$REPO_ROOT/tools-sv/bstats-base.jar"
+          CP="$REPO_ROOT/work/1.21.11/source.jar:$REPO_ROOT/work/1.21.11/new-api.jar:$REPO_ROOT/tools-sv/annotations.jar:$REPO_ROOT/tools-sv/checker.jar:$REPO_ROOT/tools-sv/bstats-base.jar"
           while IFS= read -r -d '' jar; do
             CP="$CP:$jar"
-          done < <(find "$REPO_ROOT/smoke/libraries" -name '*.jar' -print0 | sort -z)
+          done < <(find "$REPO_ROOT/smoke/1.21.11/libraries" -name '*.jar' -print0 | sort -z)
 
           javac -proc:none --add-modules jdk.incubator.vector -nowarn \
             -cp "$CP" -d "$CLASSES_DIR" \

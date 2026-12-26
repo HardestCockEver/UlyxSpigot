@@ -35,9 +35,8 @@ public final class UlyxAsyncWorldTicking {
    }
 
    public static void tickAndRecord(ServerLevel level, BooleanSupplier hasTimeLeft) {
-      // The caller sets shared state such as HopperBlockEntity.skipHopperEvents for this tick.
-      if (Thread.currentThread() != level.getServer().getRunningThread()) {
-         throw new IllegalStateException("Cannot tick a world outside its server thread");
+      if (!ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(level)) {
+         throw new IllegalStateException("Cannot tick world " + level.dimension().identifier() + " outside its owning thread");
       }
 
       Map<String, WorldTickHistory> history = timings;
@@ -46,15 +45,26 @@ public final class UlyxAsyncWorldTicking {
       if (history != null) {
          long end = System.nanoTime();
          String key = level.dimension().identifier().toString();
-         WorldTickHistory samples = history.get(key);
-         if (samples == null) {
+         WorldTickHistory samples = history.computeIfAbsent(key, ignored -> {
             // Retire inactive dimensions when new worlds appear, even without timing queries.
             history.values().removeIf(previous -> previous.isExpired(end));
-            samples = new WorldTickHistory();
-            history.put(key, samples);
-         }
+            return new WorldTickHistory();
+         });
          samples.add(end, end - start);
       }
+   }
+
+   public static double latestAvgMspt(String worldKey) {
+      Map<String, WorldTickHistory> history = timings;
+      if (history == null || worldKey == null) {
+         return -1.0;
+      }
+      WorldTickHistory samples = history.get(worldKey);
+      if (samples == null) {
+         return -1.0;
+      }
+      WorldMsptSnapshot snap = samples.snapshot(worldKey, System.nanoTime());
+      return snap == null ? -1.0 : snap.window5s().samples() > 0 ? snap.window5s().avgMspt() : snap.window1m().avgMspt();
    }
 
    public static List<UlyxAsyncWorldTicking.WorldMsptSnapshot> getWorldMsptSnapshots() {

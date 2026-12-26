@@ -6,7 +6,7 @@
 +import org.ulyxspigot.ulyxspigot.limiters.UlyxRedstoneLimiter;
  
  public interface NeighborUpdater {
-@@ -53,35 +54,39 @@
+@@ -53,35 +54,40 @@
          Level level, BlockState state, BlockPos pos, Block neighborBlock, @Nullable Orientation orientation, boolean movedByPiston, BlockPos sourcePos
      ) {
 -        try {
@@ -14,6 +14,27 @@
 -            level.getCraftServer().getPluginManager().callEvent(event);
 -            if (event.isCancelled()) {
 -                return;
+-            }
+-
+-            state.handleNeighborChanged(level, pos, neighborBlock, orientation, movedByPiston);
+-        } catch (StackOverflowError var10) {
+-            Level.lastPhysicsProblem = pos.immutable();
+-        } catch (Throwable var11) {
+-            CrashReport crashReport = CrashReport.forThrowable(var11, "Exception while updating neighbours");
+-            CrashReportCategory crashReportCategory = crashReport.addCategory("Block being updated");
+-            crashReportCategory.setDetail(
+-                "Source block type",
+-                () -> {
+-                    try {
+-                        return String.format(
+-                            Locale.ROOT,
+-                            "ID #%s (%s // %s)",
+-                            BuiltInRegistries.BLOCK.getKey(neighborBlock),
+-                            neighborBlock.getDescriptionId(),
+-                            neighborBlock.getClass().getCanonicalName()
+-                        );
+-                    } catch (Throwable var2x) {
+-                        return "ID #" + BuiltInRegistries.BLOCK.getKey(neighborBlock);
 +        if (UlyxRedstoneLimiter.tryAcquireRedstone(level, state, neighborBlock)) {
 +            try {
 +                if (BlockPhysicsEvent.getHandlerList().getRegisteredListeners().length != 0) {
@@ -21,12 +42,16 @@
 +                    level.getCraftServer().getPluginManager().callEvent(event);
 +                    if (event.isCancelled()) {
 +                        return;
-+                    }
-+                }
+                     }
+                 }
+-            );
+-            CrashReportCategory.populateBlockDetails(crashReportCategory, level, pos, state);
+-            throw new ReportedException(crashReport);
 +
 +                state.handleNeighborChanged(level, pos, neighborBlock, orientation, movedByPiston);
 +            } catch (StackOverflowError var10) {
-+                Level.lastPhysicsProblem = pos.immutable();
++                level.ulyx$lastPhysicsProblem = pos.immutable();
++                if (!org.ulyxspigot.ulyxspigot.async.UlyxParallelWorldTicker.isInParallelFanOut()) { Level.lastPhysicsProblem = level.ulyx$lastPhysicsProblem; }
 +            } catch (Throwable var11) {
 +                CrashReport crashReport = CrashReport.forThrowable(var11, "Exception while updating neighbours");
 +                CrashReportCategory crashReportCategory = crashReport.addCategory("Block being updated");
@@ -48,31 +73,6 @@
 +                );
 +                CrashReportCategory.populateBlockDetails(crashReportCategory, level, pos, state);
 +                throw new ReportedException(crashReport);
-             }
--
--            state.handleNeighborChanged(level, pos, neighborBlock, orientation, movedByPiston);
--        } catch (StackOverflowError var10) {
--            Level.lastPhysicsProblem = pos.immutable();
--        } catch (Throwable var11) {
--            CrashReport crashReport = CrashReport.forThrowable(var11, "Exception while updating neighbours");
--            CrashReportCategory crashReportCategory = crashReport.addCategory("Block being updated");
--            crashReportCategory.setDetail(
--                "Source block type",
--                () -> {
--                    try {
--                        return String.format(
--                            Locale.ROOT,
--                            "ID #%s (%s // %s)",
--                            BuiltInRegistries.BLOCK.getKey(neighborBlock),
--                            neighborBlock.getDescriptionId(),
--                            neighborBlock.getClass().getCanonicalName()
--                        );
--                    } catch (Throwable var2x) {
--                        return "ID #" + BuiltInRegistries.BLOCK.getKey(neighborBlock);
--                    }
--                }
--            );
--            CrashReportCategory.populateBlockDetails(crashReportCategory, level, pos, state);
--            throw new ReportedException(crashReport);
++            }
          }
      }

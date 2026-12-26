@@ -28,11 +28,11 @@ def child_env() -> dict[str, str]:
     return env
 
 
-def resolve_server_classpath(server_dir: Path | None = None) -> list[str]:
-    """Locate 1.21.11 server + library JARs from build tree or unpacked Paperclip workdir."""
-    work_source = REPO_ROOT / 'work' / 'source.jar'
-    work_api = REPO_ROOT / 'work' / 'new-api.jar'
-    smoke_libs = REPO_ROOT / 'smoke' / 'libraries'
+def resolve_server_classpath(server_dir: Path | None = None, mc: str = '1.21.11') -> list[str]:
+    """Locate server + library JARs from build tree or unpacked Paperclip workdir."""
+    work_source = REPO_ROOT / 'work' / mc / 'source.jar'
+    work_api = REPO_ROOT / 'work' / mc / 'new-api.jar'
+    smoke_libs = REPO_ROOT / 'smoke' / mc / 'libraries'
     if work_source.is_file() and smoke_libs.is_dir():
         entries = [str(work_source)]
         if work_api.is_file():
@@ -56,9 +56,9 @@ def resolve_server_classpath(server_dir: Path | None = None) -> list[str]:
     )
 
 
-def compile_probe_client(classes_dir: Path, server_dir: Path | None = None) -> str:
+def compile_probe_client(classes_dir: Path, server_dir: Path | None = None, mc: str = '1.21.11') -> str:
     classes_dir.mkdir(parents=True, exist_ok=True)
-    cp_entries = resolve_server_classpath(server_dir)
+    cp_entries = resolve_server_classpath(server_dir, mc=mc)
     cp_str = os.pathsep.join(cp_entries)
     if (classes_dir / 'BrandMovementProbeClient.class').is_file():
         return os.pathsep.join([str(classes_dir), cp_str])
@@ -93,9 +93,9 @@ def compile_probe_client(classes_dir: Path, server_dir: Path | None = None) -> s
     return os.pathsep.join([str(classes_dir), cp_str])
 
 
-def build_fail_move_plugin_jar(dst_jar: Path, server_dir: Path | None = None) -> Path:
+def build_fail_move_plugin_jar(dst_jar: Path, server_dir: Path | None = None, mc: str = '1.21.11') -> Path:
     """Compile FailMoveProbePlugin.java and package FailMoveProbe.jar for the S20 negative control."""
-    cp_entries = resolve_server_classpath(server_dir)
+    cp_entries = resolve_server_classpath(server_dir, mc=mc)
     cp_str = os.pathsep.join(cp_entries)
     plugin_src = PROBE_DIR / 'FailMoveProbePlugin.java'
     with tempfile.TemporaryDirectory(prefix='ulyx-failmove-plugin-') as tmp:
@@ -152,13 +152,14 @@ def main() -> None:
     parser.add_argument('--classes-dir', default=None)
     parser.add_argument('--interactive', action='store_true')
     parser.add_argument('--movement-only', action='store_true')
+    parser.add_argument('--mc', default='1.21.11')
     args = parser.parse_args()
 
     server_dir = Path(args.server_dir).resolve() if args.server_dir else None
     out_dir = Path(args.out).resolve()
 
     def run_with_classes(cls_dir: Path) -> int:
-        run_cp = compile_probe_client(cls_dir, server_dir=server_dir)
+        run_cp = compile_probe_client(cls_dir, server_dir=server_dir, mc=args.mc)
         cmd = [
             'java',
             '-Xmx384m',

@@ -50,16 +50,16 @@
 +            }
 +
 +            int currentTick = MinecraftServer.currentTick;
-+            if (loadedTick != currentTick) {
-+                loadedTick = currentTick;
-+                loadedThisTick = 0;
++            if (level.ulyx$projectileLoadedTick != currentTick) {
++                level.ulyx$projectileLoadedTick = currentTick;
++                level.ulyx$projectileLoadedThisTick = 0;
 +            }
-+            if (loadedThisTick >= PufferfishConfig.getMaxProjectileLoadsPerTick()) {
++            if (level.ulyx$projectileLoadedThisTick >= PufferfishConfig.getMaxProjectileLoadsPerTick()) {
 +                return;
 +            }
 +
 +            // A deferred move consumes neither budget.
-+            loadedThisTick++;
++            level.ulyx$projectileLoadedThisTick++;
 +            this.loadedLifetime++;
 +        }
 +

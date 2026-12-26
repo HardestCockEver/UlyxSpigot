@@ -29,7 +29,11 @@ import zipfile
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 EXPECTED_VERSION = (REPO_ROOT / 'VERSION').read_text(encoding='utf-8').strip()
-MC_1_21_11_PROTOCOL = 774
+MC_PROTOCOLS = {
+    '1.21.11': 774,
+    '26.2': 776,
+}
+TARGET_MC = '1.21.11'
 
 DONE_RE = re.compile(r'Done \(\d+(?:[.,]\d+)?s\)!')
 PAPER_CI_RE = re.compile(r'paper', re.IGNORECASE)
@@ -179,7 +183,7 @@ def query_status_ping(host: str, port: int, timeout: float = 15.0) -> str:
     last_err: Exception | None = None
     host_bytes = host.encode('utf-8')
     handshake_payload = (
-        pack_varint(MC_1_21_11_PROTOCOL)
+        pack_varint(MC_PROTOCOLS.get(TARGET_MC, 774))
         + pack_varint(len(host_bytes))
         + host_bytes
         + struct.pack('>H', port)
@@ -234,7 +238,7 @@ def resolve_brand_probe_hook() -> tuple[str, list[str], Path] | None:
     alt_mjs_entry = REPO_ROOT / 'tools-sv' / 'probe.mjs'
 
     if py_entry.is_file():
-        return ('python', [sys.executable, str(py_entry)], probe_dir)
+        return ('python', [sys.executable, str(py_entry), '--mc', TARGET_MC], probe_dir)
     if mjs_entry.is_file():
         return ('node', ['node', str(mjs_entry)], probe_dir)
     if alt_mjs_entry.is_file():
@@ -1053,7 +1057,7 @@ def run_scenario_d(abs_jar: Path, out_dir: Path, run_probe: bool) -> dict[str, o
             import run_probe as probe_mod  # type: ignore[import-not-found]
 
             fail_move_jar = probe_build_dir / 'FailMoveProbe.jar'
-            probe_mod.build_fail_move_plugin_jar(fail_move_jar, server_dir=tmp_path)
+            probe_mod.build_fail_move_plugin_jar(fail_move_jar, server_dir=tmp_path, mc=TARGET_MC)
             neg_ctrl_result = run_s20_negative_control(
                 abs_jar=abs_jar,
                 hook_cmd=hook_cmd,
@@ -1168,8 +1172,8 @@ def sanitize_tsv_cell(text: str) -> str:
 
 
 def resolve_asm_classpath(abs_jar: Path, scratch_dir: Path) -> str:
-    """Locate ASM JARs from smoke/libraries (after build.py) or extract from outer JAR."""
-    smoke_libs = REPO_ROOT / 'smoke' / 'libraries'
+    """Locate ASM JARs from smoke/<mc>/libraries (after build.py) or extract from outer JAR."""
+    smoke_libs = REPO_ROOT / 'smoke' / TARGET_MC / 'libraries'
     if smoke_libs.is_dir():
         asm_jars = sorted(str(p) for p in smoke_libs.rglob('asm*.jar'))
         if asm_jars:
@@ -1589,13 +1593,17 @@ def write_summary(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description='Collect UlyxSpigot bootstrap & runtime branding evidence.')
-    parser.add_argument('--jar', default=f'UlyxSpigot-{EXPECTED_VERSION}.jar', help='Path to built UlyxSpigot JAR')
+    parser.add_argument('--mc', default='1.21.11', help='Minecraft version folder (default: 1.21.11)')
+    parser.add_argument('--jar', default=None, help='Path to built UlyxSpigot JAR')
     parser.add_argument('--out', default='evidence', help='Directory to write evidence artifacts')
     parser.add_argument('--no-boot', action='store_true', help='Skip server startup scenarios C, D, and E')
     parser.add_argument('--no-probe', action='store_true', help='Skip optional tools-sv/brand_probe hook in Scenario D')
     args = parser.parse_args()
 
-    abs_jar = Path(args.jar).resolve()
+    global TARGET_MC
+    TARGET_MC = args.mc
+    jar_arg = args.jar if args.jar else f'UlyxSpigot-{args.mc}-{EXPECTED_VERSION}.jar'
+    abs_jar = Path(jar_arg).resolve()
     if not abs_jar.is_file():
         raise FileNotFoundError(f'Server JAR not found: {abs_jar}')
 

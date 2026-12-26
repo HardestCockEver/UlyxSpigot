@@ -454,28 +454,59 @@ public final class UlyxCommand extends Command {
    }
 
    private static void sendWorldMsptMessage(CommandSender sender) {
+      org.ulyxspigot.ulyxspigot.async.UlyxParallelWorldTicker.StatusSnapshot pwt =
+         org.ulyxspigot.ulyxspigot.async.UlyxParallelWorldTicker.statusSnapshot();
+      Component pwtBadge = pwt.enabled()
+         ? Component.text("ENABLED", NamedTextColor.GREEN, TextDecoration.BOLD)
+         : Component.text("DISABLED", NamedTextColor.RED, TextDecoration.BOLD);
+      sender.sendMessage(
+         Component.text()
+            .append(Component.text("[UlyxSpigot] ", NamedTextColor.GOLD))
+            .append(Component.text("Parallel World Ticking: ", NamedTextColor.YELLOW))
+            .append(pwtBadge)
+            .append(
+               Component.text(
+                  String.format(
+                     Locale.ROOT,
+                     " (pool=%d, parallelTicks=%d, seqTicks=%d, barrierOps=%d, lastBarrier=%.1fus)",
+                     pwt.activePoolSize(),
+                     pwt.parallelTicks(),
+                     pwt.sequentialFallbackTicks(),
+                     pwt.barrierOpsDrained(),
+                     pwt.lastBarrierMicros()
+                  ),
+                  NamedTextColor.GRAY
+               )
+            )
+            .build()
+      );
       if (UlyxConfig.isAsyncWorldTickingEnabled() && UlyxAsyncWorldTicking.isEnabled()) {
          List<WorldMsptSnapshot> snapshots = UlyxAsyncWorldTicking.getWorldMsptSnapshots();
          if (snapshots.isEmpty()) {
-            sender.sendMessage("[UlyxSpigot] No per-world MSPT data yet. Wait a few seconds and run again.");
+            sender.sendMessage(Component.text("[UlyxSpigot] No per-world MSPT data yet. Wait a few seconds and run again.", NamedTextColor.YELLOW));
          } else {
-            sender.sendMessage("[UlyxSpigot] Per-world MSPT (avg/min/max):");
+            sender.sendMessage(Component.text("[UlyxSpigot] Per-world MSPT (avg/min/max):", NamedTextColor.GOLD));
 
             for (WorldMsptSnapshot snapshot : snapshots) {
                sender.sendMessage(
-                  " - "
-                     + snapshot.worldKey()
-                     + " | 5s "
-                     + formatWindow(snapshot.window5s())
-                     + " | 10s "
-                     + formatWindow(snapshot.window10s())
-                     + " | 1m "
-                     + formatWindow(snapshot.window1m())
+                  Component.text(
+                     " - "
+                        + snapshot.worldKey()
+                        + " | 5s "
+                        + formatWindow(snapshot.window5s())
+                        + " | 10s "
+                        + formatWindow(snapshot.window10s())
+                        + " | 1m "
+                        + formatWindow(snapshot.window1m()),
+                     NamedTextColor.WHITE
+                  )
                );
             }
          }
       } else {
-         sender.sendMessage("[UlyxSpigot] Per-world MSPT collection is disabled. Enable performance.collect-world-mspt and run /ulyx reload.");
+         sender.sendMessage(
+            Component.text("[UlyxSpigot] Per-world MSPT collection is disabled. Enable performance.collect-world-mspt and run /ulyx reload.", NamedTextColor.YELLOW)
+         );
       }
    }
 

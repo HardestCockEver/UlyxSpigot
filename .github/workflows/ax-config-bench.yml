@@ -42,9 +42,9 @@ jobs:
         with:
           path: |
             tools-sv/*.jar
-            work/latest-clip.jar
-            smoke/cache
-          key: ax-bench-inputs-1.21.11-133-v1
+            work/1.21.11/latest-clip.jar
+            smoke/1.21.11/cache
+          key: ax-bench-inputs-1.21.11-133-v2
 
       - name: Pre-fetch Maven dependencies via mirror fallback with SHA-256 verification
         shell: bash
@@ -62,7 +62,7 @@ jobs:
               "https://repo1.maven.org/maven2/",
               "https://repo.maven.apache.org/maven2/",
           ]
-          for name, (artifact, expected) in materialize.DEPS.items():
+          for name, (artifact, expected) in materialize.SHARED_DEPS.items():
               target = Path("tools-sv") / name
               if target.is_file() and hashlib.sha256(target.read_bytes()).hexdigest() == expected:
                   continue
@@ -80,10 +80,10 @@ jobs:
           PYEOF
 
       - name: Build server and materialize base sources
-        run: python3 build.py
+        run: python3 build.py --mc 1.21.11
 
       - name: Run full regression test suite including AntiXrayConfigRegression
-        run: python3 test.py
+        run: python3 test.py --mc 1.21.11
 
       - name: Inspect Vineflower WorldConfiguration and 1.21.11 Worldgen Data
         shell: bash

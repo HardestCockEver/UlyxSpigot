@@ -42,20 +42,29 @@
 +    private long lastFullTargetProbe;
      private Direction facing;
      public List<HumanEntity> transaction = new ArrayList<>();
-@@ -87,4 +98,5 @@
+@@ -62,4 +73,8 @@
+     private static boolean skipPullModeEventFire;
+     private static boolean skipPushModeEventFire;
++    private static final ThreadLocal<Boolean> ULYX_SKIP_PULL = ThreadLocal.withInitial(() -> Boolean.FALSE);
++    private static final ThreadLocal<Boolean> ULYX_SKIP_PUSH = ThreadLocal.withInitial(() -> Boolean.FALSE);
++    static { for (int i = 0; i < CACHED_SLOTS.length; i++) { CACHED_SLOTS[i] = createFlatSlots(i); } }
++    private static boolean ulyxSkipEvents(Level level) { return level instanceof net.minecraft.server.level.ServerLevel sl ? sl.ulyx$skipHopperEvents : skipHopperEvents; }
+     private static final BiPredicate<ItemStack, Integer> STACK_SIZE_TEST = (itemStack, i) -> itemStack.getCount() >= itemStack.getMaxStackSize();
+     private static final BiPredicate<ItemStack, Integer> IS_EMPTY_TEST = (itemStack, i) -> itemStack.isEmpty();
+@@ -87,4 +102,5 @@
      public void setMaxStackSize(int size) {
          this.maxStack = size;
 +        this.wakeFromIdle();
      }
  
-@@ -96,4 +108,6 @@
+@@ -96,4 +112,6 @@
      protected void loadAdditional(ValueInput input) {
          super.loadAdditional(input);
 +        this.wakeFromIdle();
 +        this.fullTarget = null;
          this.items = NonNullList.withSize(this.getContainerSize(), ItemStack.EMPTY);
          if (!this.tryLoadLootTable(input)) {
-@@ -119,5 +133,9 @@
+@@ -119,5 +137,9 @@
      public ItemStack removeItem(int index, int count) {
          this.unpackLootTable(null);
 -        return ContainerHelper.removeItem(this.getItems(), index, count);
@@ -66,7 +75,7 @@
 +        return removed;
      }
  
-@@ -126,9 +144,20 @@
+@@ -126,9 +148,20 @@
          this.getItems().set(index, stack);
          stack.limitSize(this.getMaxStackSize(stack));
 +        this.wakeFromIdle();
@@ -87,7 +96,7 @@
 +        super.setChanged();
      }
  
-@@ -140,16 +169,152 @@
+@@ -140,16 +173,152 @@
          blockEntity.cooldownTime--;
          blockEntity.tickedGameTime = level.getGameTime();
 -        if (!blockEntity.isOnCooldown()) {
@@ -252,7 +261,8 @@
 +        List<ItemStack> hopperItems = this.items;
          boolean empty = true;
          boolean full = true;
-@@ -176,26 +341,19 @@
+@@ -175,28 +344,21 @@
+     }
  
 -    private static boolean tryMoveItems(Level level, BlockPos pos, BlockState state, HopperBlockEntity blockEntity, BooleanSupplier validator) {
 -        if (level.isClientSide()) {
@@ -277,6 +287,7 @@
 -            }
 -
 -            return false;
+-        }
 +    private static boolean tryMoveItems(Level level, BlockPos pos, BlockState state, HopperBlockEntity blockEntity, @Nullable ItemEntity pickup) {
 +        if (!level.isClientSide() && !blockEntity.isOnCooldown() && (Boolean)state.getValue(HopperBlock.ENABLED)) {
 +            blockEntity.unpackLootTable(null);
@@ -294,17 +305,67 @@
 +            }
 +        }
 +        return false;
--        }
      }
-@@ -393,9 +551,32 @@
+ 
+@@ -212,5 +374,5 @@
+ 
+     private static boolean hopperPush(Level level, Container destination, Direction direction, HopperBlockEntity hopper) {
+-        skipPushModeEventFire = skipHopperEvents;
++        ULYX_SKIP_PUSH.set(ulyxSkipEvents(level));
+         boolean foundItem = false;
+ 
+@@ -223,5 +385,5 @@
+                 int movedItemCount = Math.min(level.spigotConfig.hopperAmount, originalItemCount);
+                 item.setCount(movedItemCount);
+-                if (!skipPushModeEventFire) {
++                if (!Boolean.TRUE.equals(ULYX_SKIP_PUSH.get())) {
+                     movedItem = callPushMoveEvent(destination, item, hopper);
+                     if (movedItem == null) {
+@@ -262,5 +424,5 @@
+         container.setChanged();
+         origItemStack.setCount(movedItemCount);
+-        if (!skipPullModeEventFire) {
++        if (!Boolean.TRUE.equals(ULYX_SKIP_PULL.get())) {
+             movedItem = callPullMoveEvent(hopper, container, origItemStack);
+             if (movedItem == null) {
+@@ -279,7 +441,10 @@
+             }
+ 
+-            BlockEntity.ignoreBlockEntityUpdates = true;
+-            container.setItem(i, origItemStack);
+-            BlockEntity.ignoreBlockEntityUpdates = false;
++            BlockEntity.ulyx$setIgnoreUpdates(true);
++            try {
++                container.setItem(i, origItemStack);
++            } finally {
++                BlockEntity.ulyx$setIgnoreUpdates(false);
++            }
+             container.setChanged();
+             return true;
+@@ -301,5 +466,5 @@
+         boolean result = event.callEvent();
+         if (!event.calledGetItem && !event.calledSetItem) {
+-            skipPushModeEventFire = true;
++            ULYX_SKIP_PUSH.set(true);
+         }
+ 
+@@ -318,5 +483,5 @@
+         boolean result = event.callEvent();
+         if (!event.calledGetItem && !event.calledSetItem) {
+-            skipPullModeEventFire = true;
++            ULYX_SKIP_PULL.set(true);
+         }
+ 
+@@ -393,9 +558,32 @@
          Container attachedContainer = getAttachedContainer(level, pos, blockEntity);
          if (attachedContainer == null) {
-+            blockEntity.fullTarget = null;
-             return false;
+-            return false;
 -        } else {
 -            Direction opposite = blockEntity.facing.getOpposite();
 -            return isFullContainer(attachedContainer, opposite) ? false : hopperPush(level, attachedContainer, opposite, blockEntity);
 -        }
++            blockEntity.fullTarget = null;
++            return false;
 +        }
 +        int throttle = UlyxConfig.isHopperOptimizationEnabled() ? UlyxConfig.getThrottleFullTargetContainer() : 0;
 +        boolean trackFullTarget = throttle > 1 && HopperInventorySearchEvent.getHandlerList().getRegisteredListeners().length == 0;
@@ -333,14 +394,14 @@
 +            && first.container1 == second.container1 && first.container2 == second.container2);
      }
  
-@@ -414,4 +595,6 @@
+@@ -414,4 +602,6 @@
                      return ints1;
                  }
 +            } else if (containerSize == DOUBLE_CHEST_SLOTS.length && UlyxConfig.isHopperOptimizationEnabled()) {
 +                return DOUBLE_CHEST_SLOTS;
              } else {
                  return createFlatSlots(containerSize);
-@@ -431,7 +614,5 @@
+@@ -431,7 +621,5 @@
      }
  
 -    private static boolean isFullContainer(Container container, Direction direction) {
@@ -349,7 +410,14 @@
 +    private static boolean isFullContainer(Container container, int[] slots) {
          for (int i : slots) {
              ItemStack item = container.getItem(i);
-@@ -501,9 +682,10 @@
+@@ -450,5 +638,5 @@
+         if (sourceContainer != null) {
+             Direction direction = Direction.DOWN;
+-            skipPullModeEventFire = skipHopperEvents;
++            ULYX_SKIP_PULL.set(ulyxSkipEvents(level));
+ 
+             for (int i : getSlots(sourceContainer, direction)) {
+@@ -501,9 +689,10 @@
  
      public static ItemStack addItem(@Nullable Container source, Container destination, ItemStack stack, @Nullable Direction direction) {
 +        boolean optimize = UlyxConfig.isHopperOptimizationEnabled();
@@ -361,14 +429,14 @@
 +                stack = tryMoveInItem(source, destination, stack, slotsForFace[i], direction, optimize);
              }
          } else {
-@@ -511,5 +693,5 @@
+@@ -511,5 +700,5 @@
  
              for (int i = 0; i < containerSize && !stack.isEmpty(); i++) {
 -                stack = tryMoveInItem(source, destination, stack, i, direction);
 +                stack = tryMoveInItem(source, destination, stack, i, direction, optimize);
              }
          }
-@@ -528,9 +710,10 @@
+@@ -528,9 +717,10 @@
      }
  
 -    private static ItemStack tryMoveInItem(@Nullable Container source, Container destination, ItemStack stack, int slot, @Nullable Direction direction) {
@@ -381,7 +449,7 @@
 +            boolean isEmpty = (!optimize || (destination instanceof HopperBlockEntity && item.isEmpty())) && destination.isEmpty();
              if (item.isEmpty()) {
                  ItemStack leftover = ItemStack.EMPTY;
-@@ -646,6 +829,8 @@
+@@ -646,6 +836,8 @@
  
      private static @Nullable Container getEntityContainer(Level level, double x, double y, double z) {
 +        // Entity lookup accepts interfaces as class filters, even though its generic signature requires an Entity subtype.
@@ -391,13 +459,13 @@
 +            (Class)Container.class, new AABB(x - 0.5, y - 0.5, z - 0.5, x + 0.5, y + 0.5, z + 0.5), EntitySelector.CONTAINER_ENTITY_SELECTOR
          );
          return !entities.isEmpty() ? (Container)entities.get(level.random.nextInt(entities.size())) : null;
-@@ -690,4 +875,5 @@
+@@ -690,4 +882,5 @@
      protected void setItems(NonNullList<ItemStack> items) {
          this.items = items;
 +        this.wakeFromIdle();
      }
  
-@@ -696,5 +882,6 @@
+@@ -696,5 +889,6 @@
              && !itemEntity.getItem().isEmpty()
              && entity.getBoundingBox().move(-pos.getX(), -pos.getY(), -pos.getZ()).intersects(blockEntity.getSuckAabb())) {
 -            tryMoveItems(level, pos, state, blockEntity, () -> addItem(blockEntity, itemEntity));

@@ -36,15 +36,15 @@ def pick_free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def build_probe_artifacts(target: Path) -> Path:
+def build_probe_artifacts(target: Path, mc: str) -> Path:
     plugin_classes = target / "plugin_classes"
     bot_classes = target / "bot_classes"
     plugin_classes.mkdir(parents=True, exist_ok=True)
     bot_classes.mkdir(parents=True, exist_ok=True)
 
-    lib_jars = sorted((ROOT / "smoke/libraries").rglob("*.jar"))
-    api_cp = os.pathsep.join(map(str, [ROOT / "work/new-api.jar", *lib_jars]))
-    server_cp = os.pathsep.join(map(str, [ROOT / "work/source.jar", ROOT / "work/new-api.jar", *lib_jars]))
+    lib_jars = sorted((ROOT / "smoke" / mc / "libraries").rglob("*.jar"))
+    api_cp = os.pathsep.join(map(str, [ROOT / "work" / mc / "new-api.jar", *lib_jars]))
+    server_cp = os.pathsep.join(map(str, [ROOT / "work" / mc / "source.jar", ROOT / "work" / mc / "new-api.jar", *lib_jars]))
 
     plugin_sources = sorted(
         p for p in MODULE.glob("*.java")
@@ -89,20 +89,21 @@ def build_probe_artifacts(target: Path) -> Path:
     return bot_classes
 
 
-def run_disposable_probe(report_path: Path | None, log_path: Path | None, engine_mode: int = 1) -> None:
-    if not SERVER_JAR.is_file():
-        raise FileNotFoundError(f"Built server JAR not found: {SERVER_JAR} (run build.py first)")
+def run_disposable_probe(report_path: Path | None, log_path: Path | None, engine_mode: int = 1, mc: str = "1.21.11") -> None:
+    server_jar = ROOT / f"UlyxSpigot-{mc}-{VERSION}.jar"
+    if not server_jar.is_file():
+        raise FileNotFoundError(f"Built server JAR not found: {server_jar} (run build.py --mc {mc} first)")
 
-    with tempfile.TemporaryDirectory(prefix="ulyx-antixray-probe-") as tmp:
+    with tempfile.TemporaryDirectory(prefix=f"ulyx-antixray-probe-{mc}-") as tmp:
         base = Path(tmp)
-        bot_classes = build_probe_artifacts(base)
+        bot_classes = build_probe_artifacts(base, mc)
 
         server_dir = base / "server"
         (server_dir / "plugins").mkdir(parents=True)
         (server_dir / "config").mkdir(parents=True)
         shutil.copyfile(base / "antixray-probe.jar", server_dir / "plugins/antixray-probe.jar")
-        shutil.copyfile(SERVER_JAR, server_dir / "server.jar")
-        shutil.copytree(ROOT / "smoke/cache", server_dir / "cache")
+        shutil.copyfile(server_jar, server_dir / "server.jar")
+        shutil.copytree(ROOT / "smoke" / mc / "cache", server_dir / "cache")
 
         # Accepted EULA and Paper world config exist strictly inside this disposable temp folder
         (server_dir / "eula.txt").write_text("eula=true\n", encoding="utf-8")
@@ -195,8 +196,8 @@ def run_disposable_probe(report_path: Path | None, log_path: Path | None, engine
             port = bound_port[-1]
             print(f"Disposable UlyxSpigot server ready on 127.0.0.1:{port} (anti-xray.enabled=true, engine-mode={engine_mode})", flush=True)
 
-            lib_jars = sorted((ROOT / "smoke/libraries").rglob("*.jar"))
-            bot_cp = os.pathsep.join(map(str, [bot_classes, ROOT / "work/source.jar", ROOT / "work/new-api.jar", *lib_jars]))
+            lib_jars = sorted((ROOT / "smoke" / mc / "libraries").rglob("*.jar"))
+            bot_cp = os.pathsep.join(map(str, [bot_classes, ROOT / "work" / mc / "source.jar", ROOT / "work" / mc / "new-api.jar", *lib_jars]))
             bot_report = base / "bot-report.json"
             bot_cmd = [
                 "java",
@@ -247,8 +248,9 @@ def main() -> int:
     parser.add_argument("--report", type=Path, help="Optional JSON report output path")
     parser.add_argument("--log", type=Path, help="Optional combined server + bot log output path")
     parser.add_argument("--engine-mode", type=int, default=1, choices=[1, 2, 3])
+    parser.add_argument("--mc", default="1.21.11", help="Minecraft version folder (default: 1.21.11)")
     args = parser.parse_args()
-    run_disposable_probe(args.report, args.log, args.engine_mode)
+    run_disposable_probe(args.report, args.log, args.engine_mode, args.mc)
     return 0
 
 

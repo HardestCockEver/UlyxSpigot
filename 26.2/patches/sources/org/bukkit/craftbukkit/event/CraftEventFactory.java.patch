@@ -1,0 +1,163 @@
+--- a/org/bukkit/craftbukkit/event/CraftEventFactory.java
++++ b/org/bukkit/craftbukkit/event/CraftEventFactory.java
+@@ -77,4 +77,5 @@
+ import net.minecraft.world.damagesource.DamageTypes;
+ import net.minecraft.world.effect.MobEffectInstance;
++import net.minecraft.world.effect.MobEffects;
+ import net.minecraft.world.entity.AreaEffectCloud;
+ import net.minecraft.world.entity.ExperienceOrb;
+@@ -340,7 +341,11 @@
+ import org.jetbrains.annotations.NotNull;
+ import org.jetbrains.annotations.Nullable;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class CraftEventFactory {
+     public static BlockPos sourceBlockOverride = null;
++    public static final ThreadLocal<BlockPos> ULYX_SOURCE_BLOCK_OVERRIDE = new ThreadLocal<>();
++    private static final ThreadLocal<BlockLockCheckEvent> ULYX_LAST_BLOCK_LOCK_EVENT = new ThreadLocal<>();
++    public static @Nullable BlockPos ulyx$getSourceBlockOverride() { BlockPos tl = ULYX_SOURCE_BLOCK_OVERRIDE.get(); return tl != null ? tl : (org.ulyxspigot.ulyxspigot.async.UlyxParallelWorldTicker.isInParallelFanOut() ? null : sourceBlockOverride); }
+     private static final java.util.function.Function<org.bukkit.inventory.ItemStack, net.minecraft.world.entity.Entity.DefaultDrop> FROM_FUNCTION = stack -> stack
+             == null
+@@ -1065,5 +1070,5 @@
+         snapshot.setBlock(state);
+         BlockSpreadEvent event = new BlockSpreadEvent(
+-            snapshot.getBlock(), CraftBlock.at(level, sourceBlockOverride != null ? sourceBlockOverride : source), snapshot
++            snapshot.getBlock(), CraftBlock.at(level, ulyx$getSourceBlockOverride() != null ? ulyx$getSourceBlockOverride() : source), snapshot
+         );
+         if (!event.callEvent()) {
+@@ -1078,4 +1083,35 @@
+         EntityDeathEvent event = callEntityDeathEvent(level, victim, damageSource, new ArrayList<>(0), false);
+         return !event.isCancelled();
++    }
++
++    private static void applyUlyxRaidBehaviorConfig(
++        net.minecraft.world.entity.LivingEntity victim, DamageSource damageSource, List<net.minecraft.world.entity.Entity.DefaultDrop> drops
++    ) {
++        if (victim instanceof Raider raider) {
++            boolean oldRaidBehavior = UlyxConfig.isAlternativeFarmsRaidsOldBehavior();
++            boolean allowOminousBottleDrops = !oldRaidBehavior && UlyxConfig.isAlternativeFarmsRaidsDropOminousBottles();
++            if (!allowOminousBottleDrops) {
++                drops.removeIf(defaultDrop -> {
++                    if (defaultDrop == null) {
++                        return false;
++                    } else {
++                        org.bukkit.inventory.ItemStack stack = defaultDrop.stack();
++                        return stack != null && stack.getType() == Material.OMINOUS_BOTTLE;
++                    }
++                });
++            }
++
++            if (oldRaidBehavior && raider.isPatrolLeader() && !raider.hasActiveRaid()) {
++                if (damageSource.getEntity() instanceof ServerPlayer killer) {
++                    MobEffectInstance existing = killer.getEffect(MobEffects.BAD_OMEN);
++                    int amplifier = Math.min(4, existing == null ? 0 : existing.getAmplifier() + 1);
++                    killer.addEffect(
++                        new MobEffectInstance(MobEffects.BAD_OMEN, 120000, amplifier, false, false, true),
++                        raider,
++                        org.bukkit.event.entity.EntityPotionEffectEvent.Cause.UNKNOWN
++                    );
++                }
++            }
++        }
+     }
+ 
+@@ -1087,4 +1123,5 @@
+         boolean delayedDrops
+     ) {
++        applyUlyxRaidBehaviorConfig(victim, damageSource, drops);
+         CraftLivingEntity entity = (CraftLivingEntity)victim.getBukkitEntity();
+         CraftDamageSource bukkitDamageSource = new CraftDamageSource(damageSource);
+@@ -1092,5 +1129,5 @@
+             entity,
+             bukkitDamageSource,
+-            new TransformingRandomAccessList(drops, net.minecraft.world.entity.Entity.DefaultDrop::stack, FROM_FUNCTION),
++            new TransformingRandomAccessList<>(drops, net.minecraft.world.entity.Entity.DefaultDrop::stack, FROM_FUNCTION),
+             victim.getExpReward(level, damageSource.getEntity())
+         );
+@@ -1137,5 +1174,5 @@
+             entity,
+             bukkitDamageSource,
+-            new TransformingRandomAccessList(drops, net.minecraft.world.entity.Entity.DefaultDrop::stack, FROM_FUNCTION),
++            new TransformingRandomAccessList<>(drops, net.minecraft.world.entity.Entity.DefaultDrop::stack, FROM_FUNCTION),
+             victim.getExpReward(victim.level(), damageSource.getEntity()),
+             0,
+@@ -1543,5 +1580,5 @@
+         BlockPos pos,
+         net.minecraft.world.level.block.state.BlockState newState,
+-        @Nullable Entity entity,
++        net.minecraft.world.entity.@Nullable Entity entity,
+         org.bukkit.event.block.CauldronLevelChangeEvent.ChangeReason reason
+     ) {
+@@ -1631,5 +1668,5 @@
+     }
+ 
+-    public static TargetReason getForgotTargetReason(Mob body, @Nullable LivingEntity previousTarget, boolean wasInvalid) {
++    public static TargetReason getForgotTargetReason(Mob body, net.minecraft.world.entity.@Nullable LivingEntity previousTarget, boolean wasInvalid) {
+         if (previousTarget != null && !previousTarget.isAlive()) {
+             return TargetReason.TARGET_DIED;
+@@ -1664,5 +1701,5 @@
+     }
+ 
+-    public static Pair<@Nullable Component, @Nullable AbstractContainerMenu> callInventoryOpenEventWithTitle(
++    public static Pair<net.kyori.adventure.text.@Nullable Component, @Nullable AbstractContainerMenu> callInventoryOpenEventWithTitle(
+         ServerPlayer player, AbstractContainerMenu container
+     ) {
+@@ -1670,5 +1707,5 @@
+     }
+ 
+-    public static Pair<@Nullable Component, @Nullable AbstractContainerMenu> callInventoryOpenEventWithTitle(
++    public static Pair<net.kyori.adventure.text.@Nullable Component, @Nullable AbstractContainerMenu> callInventoryOpenEventWithTitle(
+         ServerPlayer player, AbstractContainerMenu container, boolean cancelled
+     ) {
+@@ -2025,5 +2062,7 @@
+                     event = new PlayerStatisticIncrementEvent(player, stat, current, newValue);
+                 } else if (stat.getType() == org.bukkit.Statistic.Type.ENTITY) {
+-                    EntityType entityType = CraftStatistic.getEntityTypeFromStatistic(statistic);
++                    @SuppressWarnings("unchecked")
++                    Stat<net.minecraft.world.entity.EntityType<?>> entityStatistic = (Stat<net.minecraft.world.entity.EntityType<?>>)statistic;
++                    EntityType entityType = CraftStatistic.getEntityTypeFromStatistic(entityStatistic);
+                     event = new PlayerStatisticIncrementEvent(player, stat, current, newValue, entityType);
+                 } else {
+@@ -2215,7 +2254,7 @@
+         @Nullable MobEffectInstance oldEffect,
+         @Nullable MobEffectInstance newEffect,
+-        @Nullable Entity source,
++        net.minecraft.world.entity.@Nullable Entity source,
+         org.bukkit.event.entity.EntityPotionEffectEvent.Cause cause,
+-        @Nullable Action knownAction,
++        org.bukkit.event.entity.EntityPotionEffectEvent.@Nullable Action knownAction,
+         boolean willOverride
+     ) {
+@@ -2241,5 +2280,5 @@
+ 
+     public static boolean handleBlockFormEvent(
+-        Level level, BlockPos pos, net.minecraft.world.level.block.state.BlockState state, @UpdateFlags int flags, @Nullable Entity entity
++        Level level, BlockPos pos, net.minecraft.world.level.block.state.BlockState state, @UpdateFlags int flags, net.minecraft.world.entity.@Nullable Entity entity
+     ) {
+         return handleBlockFormEvent(level, pos, state, flags, entity, false);
+@@ -2251,5 +2290,5 @@
+         net.minecraft.world.level.block.state.BlockState state,
+         @UpdateFlags int flags,
+-        @Nullable Entity entity,
++        net.minecraft.world.entity.@Nullable Entity entity,
+         boolean checkSetResult
+     ) {
+@@ -2687,5 +2726,5 @@
+             if (event.getResult() == Result.DENY
+                 || !code.canUnlock(player, event.isUsingCustomKeyItemStack() ? CraftItemStack.asNMSCopy(event.getKeyItem()) : player.getMainHandItem())) {
+-                LAST_BLOCK_LOCK_CHECK_EVENT = event;
++                ULYX_LAST_BLOCK_LOCK_EVENT.set(event);
+                 return false;
+             }
+@@ -2696,7 +2735,8 @@
+ 
+     public static boolean sendChestLockedNotifications(Vec3 pos) {
+-        if (LAST_BLOCK_LOCK_CHECK_EVENT != null) {
+-            BlockLockCheckEvent event = LAST_BLOCK_LOCK_CHECK_EVENT;
+-            LAST_BLOCK_LOCK_CHECK_EVENT = null;
++        BlockLockCheckEvent ulyxLockEvent = ULYX_LAST_BLOCK_LOCK_EVENT.get();
++        if (ulyxLockEvent != null) {
++            BlockLockCheckEvent event = ulyxLockEvent;
++            ULYX_LAST_BLOCK_LOCK_EVENT.remove();
+             if (event.getLockedMessage() != null) {
+                 event.getPlayer().sendActionBar(event.getLockedMessage());

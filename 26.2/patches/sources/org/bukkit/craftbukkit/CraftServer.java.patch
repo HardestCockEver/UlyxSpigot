@@ -1,0 +1,158 @@
+--- a/org/bukkit/craftbukkit/CraftServer.java
++++ b/org/bukkit/craftbukkit/CraftServer.java
+@@ -19,4 +19,5 @@
+ import com.mojang.brigadier.exceptions.CommandSyntaxException;
+ import com.mojang.serialization.JsonOps;
++import gg.pufferfish.pufferfish.PufferfishConfig;
+ import io.papermc.paper.FeatureHooks;
+ import io.papermc.paper.ServerBuildInfo;
+@@ -327,4 +328,5 @@
+ import org.spigotmc.SpigotConfig;
+ import org.spigotmc.WatchdogThread;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ import org.yaml.snakeyaml.LoaderOptions;
+ import org.yaml.snakeyaml.Yaml;
+@@ -474,4 +476,6 @@
+         this.serverLinks = new CraftServerLinks(console);
+         Bukkit.setServer(this);
++        UlyxConfig.ensureLoaded();
++        PufferfishConfig.ensureLoaded();
+         this.commandMap = new CraftCommandMap(this);
+         this.pluginManager = new SimplePluginManager(this, this.commandMap);
+@@ -598,5 +602,6 @@
+ 
+     private List<File> extraPluginJars() {
+-        List<File> jars = this.console.options.valuesOf("add-plugin");
++        @SuppressWarnings("unchecked")
++        List<File> jars = (List<File>)this.console.options.valuesOf("add-plugin");
+         List<File> list = new ArrayList<>();
+ 
+@@ -919,4 +924,13 @@
+         CommandSourceStack sourceStack = VanillaCommandWrapper.getListener(rawSender);
+         String command = StringUtils.normalizeSpace(commandLine.trim());
++        if (UlyxConfig.isFixesLockOpSystem()) {
++            String lower = command.toLowerCase(Locale.ROOT);
++            if (lower.equals("op") || lower.startsWith("op ") || lower.equals("minecraft:op") || lower.startsWith("minecraft:op ")) {
++                rawSender.sendMessage("[UlyxSpigot] fixes.lockOpSystem is enabled; adding new operators is blocked.");
++                Bukkit.getLogger().warning("[UlyxSpigot] Blocked command: " + command + " (lockOpSystem enabled)");
++                return true;
++            }
++        }
++
+         Commands commands = this.getHandle().getServer().getCommands();
+         CommandDispatcher<CommandSourceStack> dispatcher = commands.getDispatcher();
+@@ -1321,4 +1335,5 @@
+ 
+     public boolean unloadWorld(World world, boolean save) {
++        ca.spottedleaf.moonrise.common.util.TickThread.ensureGlobalCoordinatorThread("World unload");
+         if (world == null) {
+             return false;
+@@ -1338,9 +1353,12 @@
+         }
+ 
++        handle.ulyx$markUnloading(true);
+         WorldUnloadEvent event = new WorldUnloadEvent(handle.getWorld());
+         if (!event.callEvent()) {
++            handle.ulyx$markUnloading(false);
+             return false;
+         }
+ 
++        handle.ulyx$barrierOutbox().clear();
+         try {
+             if (save) {
+@@ -1427,5 +1445,8 @@
+ 
+     public boolean addRecipe(Recipe recipe, boolean resendRecipes) {
+-        if (!(recipe instanceof CraftRecipe toAdd)) {
++        CraftRecipe toAdd;
++        if (recipe instanceof CraftRecipe craftRecipe) {
++            toAdd = craftRecipe;
++        } else {
+             if (recipe instanceof ShapedRecipe) {
+                 toAdd = CraftShapedRecipe.fromBukkitRecipe((ShapedRecipe)recipe);
+@@ -2424,4 +2445,5 @@
+     }
+ 
++    @SuppressWarnings("unchecked")
+     public <T extends Keyed> Tag<T> getTag(String registry, NamespacedKey tag, Class<T> clazz) {
+         Preconditions.checkArgument(registry != null, "registry cannot be null");
+@@ -2434,5 +2456,5 @@
+                 TagKey<Block> blockTagKey = TagKey.create(Registries.BLOCK, key);
+                 if (BuiltInRegistries.BLOCK.get(blockTagKey).isPresent()) {
+-                    return new CraftBlockTag(BuiltInRegistries.BLOCK, blockTagKey);
++                    return (Tag<T>)new CraftBlockTag(BuiltInRegistries.BLOCK, blockTagKey);
+                 }
+                 break;
+@@ -2441,5 +2463,5 @@
+                 TagKey<Item> itemTagKey = TagKey.create(Registries.ITEM, key);
+                 if (BuiltInRegistries.ITEM.get(itemTagKey).isPresent()) {
+-                    return new CraftItemTag(BuiltInRegistries.ITEM, itemTagKey);
++                    return (Tag<T>)new CraftItemTag(BuiltInRegistries.ITEM, itemTagKey);
+                 }
+                 break;
+@@ -2448,5 +2470,5 @@
+                 TagKey<Fluid> fluidTagKey = TagKey.create(Registries.FLUID, key);
+                 if (BuiltInRegistries.FLUID.get(fluidTagKey).isPresent()) {
+-                    return new CraftFluidTag(BuiltInRegistries.FLUID, fluidTagKey);
++                    return (Tag<T>)new CraftFluidTag(BuiltInRegistries.FLUID, fluidTagKey);
+                 }
+                 break;
+@@ -2455,5 +2477,5 @@
+                 TagKey<EntityType<?>> entityTagKey = TagKey.create(Registries.ENTITY_TYPE, key);
+                 if (BuiltInRegistries.ENTITY_TYPE.get(entityTagKey).isPresent()) {
+-                    return new CraftEntityTag(BuiltInRegistries.ENTITY_TYPE, entityTagKey);
++                    return (Tag<T>)new CraftEntityTag(BuiltInRegistries.ENTITY_TYPE, entityTagKey);
+                 }
+                 break;
+@@ -2463,5 +2485,5 @@
+                 Registry<DamageType> damageRegistry = CraftRegistry.getMinecraftRegistry(Registries.DAMAGE_TYPE);
+                 if (damageRegistry.get(damageTagKey).isPresent()) {
+-                    return new CraftDamageTag(damageRegistry, damageTagKey);
++                    return (Tag<T>)new CraftDamageTag(damageRegistry, damageTagKey);
+                 }
+                 break;
+@@ -2470,5 +2492,5 @@
+                 TagKey<GameEvent> gameEventTagKey = TagKey.create(Registries.GAME_EVENT, key);
+                 if (BuiltInRegistries.GAME_EVENT.get(gameEventTagKey).isPresent()) {
+-                    return new CraftGameEventTag(BuiltInRegistries.GAME_EVENT, gameEventTagKey);
++                    return (Tag<T>)new CraftGameEventTag(BuiltInRegistries.GAME_EVENT, gameEventTagKey);
+                 }
+                 break;
+@@ -2480,4 +2502,5 @@
+     }
+ 
++    @SuppressWarnings("unchecked")
+     public <T extends Keyed> Iterable<Tag<T>> getTags(String registry, Class<T> clazz) {
+         Preconditions.checkArgument(registry != null, "registry cannot be null");
+@@ -2487,25 +2510,25 @@
+                 Preconditions.checkArgument(clazz == Material.class, "Block namespace (%s) must have material type", clazz.getName());
+                 Registry<Block> blockTags = BuiltInRegistries.BLOCK;
+-                return blockTags.getTags().map(pair -> new CraftBlockTag(blockTags, pair.key())).collect(ImmutableList.toImmutableList());
++                return blockTags.getTags().map(pair -> (Tag<T>)new CraftBlockTag(blockTags, pair.key())).collect(ImmutableList.toImmutableList());
+             case "items":
+                 Preconditions.checkArgument(clazz == Material.class, "Item namespace (%s) must have material type", clazz.getName());
+                 Registry<Item> itemTags = BuiltInRegistries.ITEM;
+-                return itemTags.getTags().map(pair -> new CraftItemTag(itemTags, pair.key())).collect(ImmutableList.toImmutableList());
++                return itemTags.getTags().map(pair -> (Tag<T>)new CraftItemTag(itemTags, pair.key())).collect(ImmutableList.toImmutableList());
+             case "fluids":
+                 Preconditions.checkArgument(clazz == org.bukkit.Fluid.class, "Fluid namespace (%s) must have fluid type", clazz.getName());
+                 Registry<Fluid> fluidTags = BuiltInRegistries.FLUID;
+-                return fluidTags.getTags().map(pair -> new CraftFluidTag(fluidTags, pair.key())).collect(ImmutableList.toImmutableList());
++                return fluidTags.getTags().map(pair -> (Tag<T>)new CraftFluidTag(fluidTags, pair.key())).collect(ImmutableList.toImmutableList());
+             case "entity_types":
+                 Preconditions.checkArgument(clazz == org.bukkit.entity.EntityType.class, "Entity type namespace (%s) must have entity type", clazz.getName());
+                 Registry<EntityType<?>> entityTags = BuiltInRegistries.ENTITY_TYPE;
+-                return entityTags.getTags().map(pair -> new CraftEntityTag(entityTags, pair.key())).collect(ImmutableList.toImmutableList());
++                return entityTags.getTags().map(pair -> (Tag<T>)new CraftEntityTag(entityTags, pair.key())).collect(ImmutableList.toImmutableList());
+             case "damage_types":
+                 Preconditions.checkArgument(clazz == org.bukkit.damage.DamageType.class, "Damage type namespace (%s) must have damage type", clazz.getName());
+                 Registry<DamageType> damageTags = CraftRegistry.getMinecraftRegistry(Registries.DAMAGE_TYPE);
+-                return damageTags.getTags().map(pair -> new CraftDamageTag(damageTags, pair.key())).collect(ImmutableList.toImmutableList());
++                return damageTags.getTags().map(pair -> (Tag<T>)new CraftDamageTag(damageTags, pair.key())).collect(ImmutableList.toImmutableList());
+             case "game_events":
+                 Preconditions.checkArgument(clazz == org.bukkit.GameEvent.class);
+                 Registry<GameEvent> gameEvents = BuiltInRegistries.GAME_EVENT;
+-                return gameEvents.getTags().map(pair -> new CraftGameEventTag(gameEvents, pair.key())).collect(ImmutableList.toImmutableList());
++                return gameEvents.getTags().map(pair -> (Tag<T>)new CraftGameEventTag(gameEvents, pair.key())).collect(ImmutableList.toImmutableList());
+             default:
+                 throw new IllegalArgumentException();

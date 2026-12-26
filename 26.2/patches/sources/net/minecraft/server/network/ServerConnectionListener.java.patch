@@ -1,0 +1,14 @@
+--- a/net/minecraft/server/network/ServerConnectionListener.java
++++ b/net/minecraft/server/network/ServerConnectionListener.java
+@@ -53,4 +53,5 @@
+ import org.slf4j.Logger;
+ import org.spigotmc.SpigotConfig;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class ServerConnectionListener {
+@@ -148,4 +149,5 @@
+                                 .group(eventLoopGroupHolder.eventLoopGroup())
+                                 .localAddress(address))
++                            .option(ChannelOption.TCP_FASTOPEN, UlyxConfig.isNetworkTcpFastOpen() ? 3 : 0)
+                             .option(ChannelOption.AUTO_READ, false))
+                         .bind()

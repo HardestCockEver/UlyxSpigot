@@ -1316,7 +1316,7 @@ public final class ChunkSnapshotBench {
             // 1. Populate disposable /tmp server directory (eula=true confined strictly to /tmp)
             Files.writeString(liveDir.resolve("eula.txt"), "eula=true\n", StandardCharsets.UTF_8);
             Files.copy(serverJar, liveDir.resolve("server.jar"));
-            copyDirectory(repoRoot.resolve("smoke/cache"), liveDir.resolve("cache"));
+            copyDirectory(repoRoot.resolve("smoke/1.21.11/cache"), liveDir.resolve("cache"));
 
             String serverProps = String.join("\n",
                 "server-ip=127.0.0.1",
@@ -1340,7 +1340,7 @@ public final class ChunkSnapshotBench {
 
             Path ulyxDir = Files.createDirectories(liveDir.resolve("ulyxspigot"));
             String shippedUlyx = Files.readString(
-                repoRoot.resolve("paper-server/src/main/resources/configurations/ulyxspigot.yml"),
+                repoRoot.resolve("1.21.11/src/main/resources/configurations/ulyxspigot.yml"),
                 StandardCharsets.UTF_8
             );
             Files.writeString(ulyxDir.resolve("ulyxspigot.yml"), shippedUlyx, StandardCharsets.UTF_8);
@@ -1821,9 +1821,9 @@ public final class ChunkSnapshotBench {
         Files.writeString(javaFile, PROBE_PLUGIN_SOURCE, StandardCharsets.UTF_8);
 
         List<String> cpEntries = new ArrayList<>();
-        cpEntries.add(repoRoot.resolve("work/source.jar").toString());
-        cpEntries.add(repoRoot.resolve("work/new-api.jar").toString());
-        try (Stream<Path> walk = Files.walk(repoRoot.resolve("smoke/libraries"))) {
+        cpEntries.add(repoRoot.resolve("work/1.21.11/source.jar").toString());
+        cpEntries.add(repoRoot.resolve("work/1.21.11/new-api.jar").toString());
+        try (Stream<Path> walk = Files.walk(repoRoot.resolve("smoke/1.21.11/libraries"))) {
             walk.filter(p -> p.toString().endsWith(".jar"))
                 .sorted()
                 .forEach(p -> cpEntries.add(p.toString()));

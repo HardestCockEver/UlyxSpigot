@@ -6,13 +6,26 @@
 +import net.minecraft.world.effect.MobEffects;
  import net.minecraft.world.entity.AreaEffectCloud;
  import net.minecraft.world.entity.ExperienceOrb;
-@@ -334,4 +335,5 @@
+@@ -334,7 +335,11 @@
  import org.jetbrains.annotations.NotNull;
  import org.jetbrains.annotations.Nullable;
 +import org.ulyxspigot.ulyxspigot.UlyxConfig;
  
  public class CraftEventFactory {
-@@ -1085,4 +1087,35 @@
+     public static BlockPos sourceBlockOverride = null;
++    public static final ThreadLocal<BlockPos> ULYX_SOURCE_BLOCK_OVERRIDE = new ThreadLocal<>();
++    private static final ThreadLocal<BlockLockCheckEvent> ULYX_LAST_BLOCK_LOCK_EVENT = new ThreadLocal<>();
++    public static @Nullable BlockPos ulyx$getSourceBlockOverride() { BlockPos tl = ULYX_SOURCE_BLOCK_OVERRIDE.get(); return tl != null ? tl : (org.ulyxspigot.ulyxspigot.async.UlyxParallelWorldTicker.isInParallelFanOut() ? null : sourceBlockOverride); }
+     private static final java.util.function.Function<org.bukkit.inventory.ItemStack, net.minecraft.world.entity.Entity.DefaultDrop> FROM_FUNCTION = stack -> stack
+             == null
+@@ -1064,5 +1069,5 @@
+             snapshot.setData(state);
+             BlockSpreadEvent event = new BlockSpreadEvent(
+-                snapshot.getBlock(), CraftBlock.at(world, sourceBlockOverride != null ? sourceBlockOverride : source), snapshot
++                snapshot.getBlock(), CraftBlock.at(world, ulyx$getSourceBlockOverride() != null ? ulyx$getSourceBlockOverride() : source), snapshot
+             );
+             if (!event.callEvent()) {
+@@ -1085,4 +1090,35 @@
      }
  
 +    private static void applyUlyxRaidBehaviorConfig(
@@ -48,41 +61,41 @@
 +
      public static EntityDeathEvent callEntityDeathEvent(
          net.minecraft.world.entity.LivingEntity victim,
-@@ -1091,4 +1124,5 @@
+@@ -1091,4 +1127,5 @@
          Runnable lootCheck
      ) {
 +        applyUlyxRaidBehaviorConfig(victim, damageSource, drops);
          CraftLivingEntity entity = (CraftLivingEntity)victim.getBukkitEntity();
          CraftDamageSource bukkitDamageSource = new CraftDamageSource(damageSource);
-@@ -1097,5 +1131,5 @@
+@@ -1097,5 +1134,5 @@
              entity,
              bukkitDamageSource,
 -            new TransformingRandomAccessList(drops, net.minecraft.world.entity.Entity.DefaultDrop::stack, FROM_FUNCTION),
 +            new TransformingRandomAccessList<>(drops, net.minecraft.world.entity.Entity.DefaultDrop::stack, FROM_FUNCTION),
              victim.getExpReward(world.getHandle(), damageSource.getEntity())
          );
-@@ -1135,5 +1169,5 @@
+@@ -1135,5 +1172,5 @@
              entity,
              bukkitDamageSource,
 -            new TransformingRandomAccessList(drops, net.minecraft.world.entity.Entity.DefaultDrop::stack, FROM_FUNCTION),
 +            new TransformingRandomAccessList<>(drops, net.minecraft.world.entity.Entity.DefaultDrop::stack, FROM_FUNCTION),
              victim.getExpReward(victim.level(), damageSource.getEntity()),
              0,
-@@ -1653,5 +1687,5 @@
+@@ -1653,5 +1690,5 @@
      }
  
 -    public static Pair<@Nullable Component, @Nullable AbstractContainerMenu> callInventoryOpenEventWithTitle(
 +    public static Pair<net.kyori.adventure.text.@Nullable Component, @Nullable AbstractContainerMenu> callInventoryOpenEventWithTitle(
          ServerPlayer player, AbstractContainerMenu container
      ) {
-@@ -1659,5 +1693,5 @@
+@@ -1659,5 +1696,5 @@
      }
  
 -    public static Pair<@Nullable Component, @Nullable AbstractContainerMenu> callInventoryOpenEventWithTitle(
 +    public static Pair<net.kyori.adventure.text.@Nullable Component, @Nullable AbstractContainerMenu> callInventoryOpenEventWithTitle(
          ServerPlayer player, AbstractContainerMenu container, boolean cancelled
      ) {
-@@ -2017,5 +2051,7 @@
+@@ -2017,5 +2054,7 @@
                          event = new PlayerStatisticIncrementEvent(player, stat, current, newValue);
                      } else if (stat.getType() == org.bukkit.Statistic.Type.ENTITY) {
 -                        EntityType entityType = CraftStatistic.getEntityTypeFromStatistic(statistic);
@@ -91,17 +104,36 @@
 +                        EntityType entityType = CraftStatistic.getEntityTypeFromStatistic(entityStatistic);
                          event = new PlayerStatisticIncrementEvent(player, stat, current, newValue, entityType);
                      } else {
-@@ -2232,5 +2268,5 @@
+@@ -2232,5 +2271,5 @@
  
      public static boolean handleBlockFormEvent(
 -        Level world, BlockPos pos, net.minecraft.world.level.block.state.BlockState state, @UpdateFlags int flags, @Nullable Entity entity
 +        Level world, BlockPos pos, net.minecraft.world.level.block.state.BlockState state, @UpdateFlags int flags, net.minecraft.world.entity.@Nullable Entity entity
      ) {
          return handleBlockFormEvent(world, pos, state, flags, entity, false);
-@@ -2242,5 +2278,5 @@
+@@ -2242,5 +2281,5 @@
          net.minecraft.world.level.block.state.BlockState state,
          @UpdateFlags int flags,
 -        @Nullable Entity entity,
 +        net.minecraft.world.entity.@Nullable Entity entity,
          boolean checkSetResult
      ) {
+@@ -2682,5 +2721,5 @@
+             if (event.getResult() == Result.DENY
+                 || !code.canUnlock(player, event.isUsingCustomKeyItemStack() ? CraftItemStack.asNMSCopy(event.getKeyItem()) : player.getMainHandItem())) {
+-                LAST_BLOCK_LOCK_CHECK_EVENT = event;
++                ULYX_LAST_BLOCK_LOCK_EVENT.set(event);
+                 return false;
+             }
+@@ -2691,7 +2730,8 @@
+ 
+     public static boolean sendChestLockedNotifications(Vec3 pos) {
+-        if (LAST_BLOCK_LOCK_CHECK_EVENT != null) {
+-            BlockLockCheckEvent event = LAST_BLOCK_LOCK_CHECK_EVENT;
+-            LAST_BLOCK_LOCK_CHECK_EVENT = null;
++        BlockLockCheckEvent ulyxLockEvent = ULYX_LAST_BLOCK_LOCK_EVENT.get();
++        if (ulyxLockEvent != null) {
++            BlockLockCheckEvent event = ulyxLockEvent;
++            ULYX_LAST_BLOCK_LOCK_EVENT.remove();
+             if (event.getLockedMessage() != null) {
+                 event.getPlayer().sendActionBar(event.getLockedMessage());

@@ -1,0 +1,21 @@
+--- a/net/minecraft/world/level/material/LavaFluid.java
++++ b/net/minecraft/world/level/material/LavaFluid.java
+@@ -31,4 +31,5 @@
+ import org.bukkit.craftbukkit.event.CraftEventFactory;
+ import org.jspecify.annotations.Nullable;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public abstract class LavaFluid extends FlowingFluid {
+@@ -91,4 +92,5 @@
+                     if (blockState.isAir()) {
+                         if (this.hasFlammableNeighbours(level, testPos)
++                            && !UlyxConfig.isBehaviorDisableLavaCatchesBlocksOnFire()
+                             && (level.getBlockState(testPos).is(Blocks.FIRE) || !CraftEventFactory.callBlockIgniteEvent(level, testPos, pos).isCancelled())) {
+                             level.setBlockAndUpdate(testPos, BaseFireBlock.getState(level, testPos));
+@@ -106,5 +108,5 @@
+                     }
+ 
+-                    if (level.isEmptyBlock(testPos.above()) && this.isFlammable(level, testPos)) {
++                    if (level.isEmptyBlock(testPos.above()) && this.isFlammable(level, testPos) && !UlyxConfig.isBehaviorDisableLavaCatchesBlocksOnFire()) {
+                         BlockPos up = testPos.above();
+                         if (level.getBlockState(up).is(Blocks.FIRE) || !CraftEventFactory.callBlockIgniteEvent(level, up, pos).isCancelled()) {

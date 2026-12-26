@@ -14,15 +14,19 @@ concurrency:
 
 jobs:
   build:
-    name: Build and test
+    name: Build and test (${{ matrix.mc }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
       contents: read
-    outputs:
-      version: ${{ steps.meta.outputs.version }}
-      jar: ${{ steps.meta.outputs.jar }}
-      short_sha: ${{ steps.meta.outputs.short_sha }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - mc: '1.21.11'
+            java: '21'
+          - mc: '26.2'
+            java: '25'
     steps:
       - name: Require main branch
         if: ${{ github.ref != 'refs/heads/main' }}
@@ -37,11 +41,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Java 21
+      - name: Set up Java ${{ matrix.java }}
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: ${{ matrix.java }}
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -55,19 +59,19 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends curl patch
 
-      - name: Build
+      - name: Build (${{ matrix.mc }})
         shell: bash
         run: |
           set -euo pipefail
-          python3 build.py
+          python3 build.py --mc "${{ matrix.mc }}"
 
-      - name: Test
+      - name: Test (${{ matrix.mc }})
         shell: bash
         run: |
           set -euo pipefail
-          python3 test.py
+          python3 test.py --mc "${{ matrix.mc }}"
 
-      - name: Package build info
+      - name: Package version bundle
         id: meta
         shell: bash
         run: |
@@ -77,18 +81,21 @@ jobs:
             echo "::error::VERSION must stay fixed at 0.1.0 (got '$version')"
             exit 1
           fi
-          jar="UlyxSpigot-${version}.jar"
-          test -s "$jar"
-          sha256sum "$jar" > "${jar}.sha256"
-          sha256sum -c "${jar}.sha256"
           head_sha="$(git rev-parse HEAD)"
           if [ "$head_sha" != "$GITHUB_SHA" ]; then
             echo "::error::Checked-out HEAD ($head_sha) does not match GITHUB_SHA ($GITHUB_SHA)"
             exit 1
           fi
+          mc="${{ matrix.mc }}"
+          jar="UlyxSpigot-${mc}-${version}.jar"
+          test -s "$jar"
+          sha256sum "$jar" > "${jar}.sha256"
+          sha256sum -c "${jar}.sha256"
           short_sha="$(git rev-parse --short=12 HEAD)"
+          info="build-info-${mc}.txt"
           {
             echo "project=UlyxSpigot"
+            echo "mc_version=$mc"
             echo "version=$version"
             echo "commit=$GITHUB_SHA"
             echo "short_commit=$short_sha"
@@ -96,40 +103,19 @@ jobs:
             echo "run=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             sha256sum "$jar" | awk '{print "jar_sha256="$1}'
             echo "built_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          } > build-info.txt
-          {
-            echo "UlyxSpigot ${version} build ${short_sha}."
-            echo
-            echo "Commit: ${GITHUB_SHA}"
-            echo "The version label stays fixed at ${version}; identify this build by the commit above."
-            echo
-            echo "SHA-256:"
-            cat "${jar}.sha256"
-            echo
-            echo "Changes in this commit:"
-            git log -1 --pretty=format:'%s%n%b'
-            echo
-          } > release-notes.md
-          for required_file in "$jar" "${jar}.sha256" build-info.txt release-notes.md; do
-            if [ ! -s "$required_file" ]; then
-              echo "::error::Required release file missing or empty: $required_file"
-              exit 1
-            fi
-          done
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          } > "$info"
           echo "jar=$jar" >> "$GITHUB_OUTPUT"
-          echo "short_sha=$short_sha" >> "$GITHUB_OUTPUT"
-          cat build-info.txt
+          echo "info=$info" >> "$GITHUB_OUTPUT"
+          cat "$info"
 
-      - name: Upload verified release bundle
+      - name: Upload verified version bundle
         uses: actions/upload-artifact@v4
         with:
-          name: release-bundle-${{ github.run_id }}
+          name: release-bundle-${{ matrix.mc }}-${{ github.run_id }}
           path: |
             ${{ steps.meta.outputs.jar }}
             ${{ steps.meta.outputs.jar }}.sha256
-            build-info.txt
-            release-notes.md
+            ${{ steps.meta.outputs.info }}
           if-no-files-found: error
           overwrite: true
           retention-days: 5
@@ -143,17 +129,24 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Download verified release bundle
+      - name: Checkout metadata
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Download 1.21.11 bundle
         uses: actions/download-artifact@v4
         with:
-          name: release-bundle-${{ github.run_id }}
+          name: release-bundle-1.21.11-${{ github.run_id }}
+
+      - name: Download 26.2 bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: release-bundle-26.2-${{ github.run_id }}
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_VERSION: ${{ needs.build.outputs.version }}
-          RELEASE_JAR: ${{ needs.build.outputs.jar }}
-          RELEASE_SHORT_SHA: ${{ needs.build.outputs.short_sha }}
         shell: bash
         run: |
           set -euo pipefail
@@ -161,26 +154,67 @@ jobs:
             echo "::error::Release workflow must run from refs/heads/main (got '${GITHUB_REF:-}')"
             exit 1
           fi
-          if [ "$RELEASE_VERSION" != "0.1.0" ] || [ "$RELEASE_JAR" != "UlyxSpigot-0.1.0.jar" ]; then
-            echo "::error::Invalid release metadata: version='$RELEASE_VERSION', jar='$RELEASE_JAR'"
+          version="$(tr -d '\r\n' < VERSION)"
+          if [ "$version" != "0.1.0" ]; then
+            echo "::error::VERSION must stay fixed at 0.1.0 (got '$version')"
             exit 1
           fi
-          if [[ ! "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || [[ "${GITHUB_SHA}" != "${RELEASE_SHORT_SHA}"* ]]; then
-            echo "::error::Commit mismatch between GITHUB_SHA ('${GITHUB_SHA:-}') and short_sha ('$RELEASE_SHORT_SHA')"
+          short_sha="$(git rev-parse --short=12 HEAD)"
+          if [[ ! "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || [[ "${GITHUB_SHA}" != "${short_sha}"* ]]; then
+            echo "::error::Commit mismatch between GITHUB_SHA ('${GITHUB_SHA:-}') and short_sha ('$short_sha')"
             exit 1
           fi
-          tag="ulyxspigot-${RELEASE_VERSION}-${RELEASE_SHORT_SHA}"
+          tag="ulyxspigot-${version}-${short_sha}"
           if [ "$tag" = "universespigot-1.21.11-hmm" ] || [[ ! "$tag" =~ ^ulyxspigot-0\.1\.0-[0-9a-f]{12,40}$ ]]; then
             echo "::error::Refusing invalid or protected release tag '$tag'"
             exit 1
           fi
-          for required_file in "$RELEASE_JAR" "${RELEASE_JAR}.sha256" build-info.txt release-notes.md; do
+
+          jar_121="UlyxSpigot-1.21.11-${version}.jar"
+          jar_262="UlyxSpigot-26.2-${version}.jar"
+          sha256sum -c "${jar_121}.sha256"
+          sha256sum -c "${jar_262}.sha256"
+
+          {
+            echo "project=UlyxSpigot"
+            echo "version=$version"
+            echo "commit=$GITHUB_SHA"
+            echo "short_commit=$short_sha"
+            echo "ref=$GITHUB_REF"
+            echo "run=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "built_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "--- 1.21.11 ---"
+            cat build-info-1.21.11.txt
+            echo "--- 26.2 ---"
+            cat build-info-26.2.txt
+          } > build-info.txt
+
+          {
+            echo "UlyxSpigot ${version} build ${short_sha} (Minecraft 1.21.11 & 26.2)."
+            echo
+            echo "Commit: ${GITHUB_SHA}"
+            echo "The version label stays fixed at ${version}; identify this build by the commit above."
+            echo
+            echo "Assets:"
+            echo "- \`${jar_121}\` (Paper 1.21.11, JDK 21)"
+            echo "- \`${jar_262}\` (Paper 26.2, JDK 25)"
+            echo
+            echo "SHA-256:"
+            cat "${jar_121}.sha256"
+            cat "${jar_262}.sha256"
+            echo
+            echo "Changes in this commit:"
+            git log -1 --pretty=format:'%s%n%b'
+            echo
+          } > release-notes.md
+
+          assets=("$jar_121" "${jar_121}.sha256" "$jar_262" "${jar_262}.sha256" "build-info.txt")
+          for required_file in "${assets[@]}" release-notes.md; do
             if [ ! -s "$required_file" ]; then
               echo "::error::Missing or empty release file: $required_file"
               exit 1
             fi
           done
-          sha256sum -c "${RELEASE_JAR}.sha256"
 
           api_err="$(mktemp)"
           trap 'rm -f "$api_err"' EXIT
@@ -193,10 +227,10 @@ jobs:
           if [ "$api_rc" -eq 0 ] && [ "$http_code" = "200" ]; then
             missing_file="$(mktemp)"
             trap 'rm -f "$api_err" "$missing_file"' EXIT
-            API_RESPONSE="$api_out" python3 - "$RELEASE_JAR" "${RELEASE_JAR}.sha256" "build-info.txt" "$missing_file" <<'PY'
+            API_RESPONSE="$api_out" python3 - "${assets[@]}" "$missing_file" <<'PY'
           import json, os, sys
-          required = sys.argv[1:4]
-          out_path = sys.argv[4]
+          required = sys.argv[1:-1]
+          out_path = sys.argv[-1]
           raw = os.environ["API_RESPONSE"]
           sep = "\r\n\r\n" if "\r\n\r\n" in raw else "\n\n"
           body = raw.split(sep, 1)[1] if sep in raw else raw
@@ -213,15 +247,15 @@ jobs:
           PY
             mapfile -t missing < "$missing_file"
             if [ "${#missing[@]}" -eq 0 ]; then
-              echo "Release $tag already exists (HTTP 200) with all 3 verified assets; not overwriting it."
+              echo "Release $tag already exists (HTTP 200) with all 5 verified assets; not overwriting it."
               exit 0
             fi
             echo "Release $tag exists (HTTP 200) but is missing ${#missing[@]} asset(s): ${missing[*]}; uploading missing asset(s) without clobber..."
             gh release upload "$tag" "${missing[@]}" --repo "$GITHUB_REPOSITORY"
             verify_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${tag}")"
-            VERIFY_JSON="$verify_json" python3 - "$RELEASE_JAR" "${RELEASE_JAR}.sha256" "build-info.txt" <<'PY'
+            VERIFY_JSON="$verify_json" python3 - "${assets[@]}" <<'PY'
           import json, os, sys
-          required = sys.argv[1:4]
+          required = sys.argv[1:]
           data = json.loads(os.environ["VERIFY_JSON"])
           assets = {a.get("name"): int(a.get("size") or 0) for a in (data.get("assets") or []) if isinstance(a, dict)}
           bad = [name for name in required if assets.get(name, 0) <= 0]
@@ -229,7 +263,7 @@ jobs:
               print(f"::error::Post-upload verification failed for asset(s): {', '.join(bad)}", file=sys.stderr)
               sys.exit(1)
           PY
-            echo "Successfully uploaded missing asset(s) for $tag and verified all 3 assets have size > 0."
+            echo "Successfully uploaded missing asset(s) for $tag and verified all 5 assets have size > 0."
             exit 0
           fi
           if [ "$http_code" != "404" ]; then
@@ -238,8 +272,8 @@ jobs:
             exit 1
           fi
 
-          title="UlyxSpigot ${RELEASE_VERSION} (${RELEASE_SHORT_SHA})"
-          gh release create "$tag" "$RELEASE_JAR" "${RELEASE_JAR}.sha256" build-info.txt \
+          title="UlyxSpigot ${version} (${short_sha})"
+          gh release create "$tag" "${assets[@]}" \
             --repo "$GITHUB_REPOSITORY" \
             --title "$title" \
             --notes-file release-notes.md \

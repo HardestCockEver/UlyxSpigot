@@ -39,10 +39,10 @@ jobs:
           python3 -m pip install --quiet pyyaml
 
       - name: Build UlyxSpigot
-        run: python3 build.py
+        run: python3 build.py --mc 1.21.11
 
       - name: Run unit regressions (including HopperRegression)
-        run: python3 test.py
+        run: python3 test.py --mc 1.21.11
 
       - name: Run 4-combination hopper matrix benchmark and test_transfers.py
         shell: bash

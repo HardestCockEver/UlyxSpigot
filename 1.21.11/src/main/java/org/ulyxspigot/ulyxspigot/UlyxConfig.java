@@ -112,6 +112,49 @@ public final class UlyxConfig {
    private static boolean experimentalCompactPalettes = false;
    private static String experimentalNettyTransportType = "EPOLL";
    private static boolean experimentalPrestartVirtualThreads = false;
+   private static volatile boolean parallelWorldTickingEnabled = false;
+   private static volatile int parallelWorldTickingThreads = 0;
+   private static volatile int parallelWorldTickingMinActiveWorlds = 2;
+   private static volatile double parallelWorldTickingMinAverageMspt = 0.0;
+   private static volatile Set<String> parallelWorldTickingPinnedWorlds = Set.of();
+
+   public static boolean isParallelWorldTickingEnabled() {
+      ensureLoaded();
+      return parallelWorldTickingEnabled;
+   }
+
+   public static int getParallelWorldTickingThreads() {
+      ensureLoaded();
+      return parallelWorldTickingThreads;
+   }
+
+   public static int getParallelWorldTickingMinActiveWorlds() {
+      ensureLoaded();
+      return parallelWorldTickingMinActiveWorlds;
+   }
+
+   public static double getParallelWorldTickingMinAverageMspt() {
+      ensureLoaded();
+      return parallelWorldTickingMinAverageMspt;
+   }
+
+   public static Set<String> getParallelWorldTickingPinnedWorlds() {
+      ensureLoaded();
+      return parallelWorldTickingPinnedWorlds;
+   }
+
+   private static Set<String> normalizePinnedWorlds(List<String> entries) {
+      if (entries == null || entries.isEmpty()) {
+         return Set.of();
+      }
+      Set<String> normalized = new java.util.LinkedHashSet<>();
+      for (String entry : entries) {
+         if (entry != null && !entry.isBlank()) {
+            normalized.add(entry.trim().toLowerCase(Locale.ROOT));
+         }
+      }
+      return normalized.isEmpty() ? Set.of() : Set.copyOf(normalized);
+   }
    private static boolean developerRecalculateChunksOutOfBounds = false;
    private static boolean developerAllowInvalidEnchantLevels = false;
    private static boolean developerDisableAsyncCatcher = false;
@@ -488,6 +531,14 @@ public final class UlyxConfig {
          blockedOptions.add("developer.disableSessionLockFile");
       }
 
+      if (preview.getBoolean("experimental.parallel-world-ticking.enabled", false) != parallelWorldTickingEnabled) {
+         blockedOptions.add("experimental.parallel-world-ticking.enabled");
+      }
+
+      if (preview.getInt("experimental.parallel-world-ticking.threads", 0) != parallelWorldTickingThreads) {
+         blockedOptions.add("experimental.parallel-world-ticking.threads");
+      }
+
 
 
       return blockedOptions;
@@ -583,6 +634,13 @@ public final class UlyxConfig {
       experimentalCompactPalettes = getBoolean("experimental.compactPalettes", experimentalCompactPalettes);
       experimentalNettyTransportType = getString("experimental.netty-transport-type", experimentalNettyTransportType);
       experimentalPrestartVirtualThreads = getBoolean("experimental.prestartVirtualThreads", experimentalPrestartVirtualThreads);
+      parallelWorldTickingEnabled = getBoolean("experimental.parallel-world-ticking.enabled", false);
+      parallelWorldTickingThreads = Math.clamp(getInt("experimental.parallel-world-ticking.threads", 0), 0, 16);
+      parallelWorldTickingMinActiveWorlds = Math.max(2, getInt("experimental.parallel-world-ticking.min-active-worlds", 2));
+      parallelWorldTickingMinAverageMspt = Math.clamp(getDouble("experimental.parallel-world-ticking.min-average-mspt", 0.0), 0.0, 50.0);
+      parallelWorldTickingPinnedWorlds = normalizePinnedWorlds(
+         getStringList("experimental.parallel-world-ticking.pinned-coordinator-worlds", List.of())
+      );
       developerRecalculateChunksOutOfBounds = getBoolean("developer.recalculateChunksOutOfBounds", developerRecalculateChunksOutOfBounds);
       developerAllowInvalidEnchantLevels = getBoolean("developer.allowInvalidEnchantLevels", developerAllowInvalidEnchantLevels);
       developerDisableAsyncCatcher = getBoolean("developer.disableAsyncCatcher", developerDisableAsyncCatcher);

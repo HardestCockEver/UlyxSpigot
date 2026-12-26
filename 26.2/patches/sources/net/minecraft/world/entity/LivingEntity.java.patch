@@ -1,0 +1,329 @@
+--- a/net/minecraft/world/entity/LivingEntity.java
++++ b/net/minecraft/world/entity/LivingEntity.java
+@@ -15,4 +15,5 @@
+ import io.papermc.paper.event.entity.EntityAttemptSpinAttackEvent;
+ import io.papermc.paper.event.entity.EntityEquipmentChangedEvent;
++import gg.pufferfish.pufferfish.PufferfishConfig;
+ import io.papermc.paper.event.entity.EntityKnockbackEvent;
+ import io.papermc.paper.event.entity.EntityMoveEvent;
+@@ -55,4 +56,5 @@
+ import net.minecraft.core.particles.ParticleOptions;
+ import net.minecraft.core.particles.ParticleTypes;
++import net.minecraft.core.registries.BuiltInRegistries;
+ import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
+ import net.minecraft.network.protocol.game.ClientboundAnimatePacket;
+@@ -196,4 +198,5 @@
+ import org.slf4j.Logger;
+ import org.spigotmc.SpigotConfig;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public abstract class LivingEntity extends Entity implements Attackable, WaypointTransmitter {
+@@ -278,4 +281,5 @@
+     private final Map<Holder<MobEffect>, MobEffectInstance> activeEffects = Maps.newHashMap();
+     private final Map<EquipmentSlot, ItemStack> lastEquipmentItems = Util.makeEnumMap(EquipmentSlot.class, slot -> ItemStack.EMPTY);
++    private boolean equipmentUpdatePending = true;
+     public boolean swinging;
+     private boolean discardFriction = false;
+@@ -459,9 +463,9 @@
+                 double scale = Math.min(0.2F + power / 15.0, 2.5);
+                 int particles = (int)(150.0 * scale);
+-                if (this instanceof ServerPlayer) {
++                if (!UlyxConfig.isParticlesDisableFallParticles() && this instanceof ServerPlayer) {
+                     level.sendParticlesSource(
+                         (ServerPlayer)this, new BlockParticleOption(ParticleTypes.BLOCK, onState), false, false, x, y, z, particles, 0.0, 0.0, 0.0, 0.15F
+                     );
+-                } else {
++                } else if (!UlyxConfig.isParticlesDisableFallParticles()) {
+                     level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, onState), x, y, z, particles, 0.0, 0.0, 0.0, 0.15F);
+                 }
+@@ -503,7 +507,7 @@
+         if (this.isAlive() && this.level() instanceof ServerLevel level) {
+             boolean isPlayer = this instanceof Player;
+-            if (this.isInWall()) {
++            if (!UlyxConfig.isBehaviorDisableEntitySuffocationCheck() && this.shouldCheckForSuffocation() && this.isInWall()) {
+                 this.hurtServer(level, this.damageSources().inWall(), 1.0F);
+-            } else if (isPlayer && !level.getWorldBorder().isWithinBounds(this.getBoundingBox())) {
++            } else if (!UlyxConfig.isBehaviorDisableEntityWorldBorderDamageCheck() && isPlayer && !level.getWorldBorder().isWithinBounds(this.getBoundingBox())) {
+                 double dist = level.getWorldBorder().getDistanceToBorder(this) + level.getWorldBorder().getSafeZone();
+                 if (dist < 0.0) {
+@@ -584,4 +588,19 @@
+     }
+ 
++    public boolean couldPossiblyBeHurt(float amount) {
++        return !(this.invulnerableTime > this.invulnerableDuration / 2.0F) || !(amount <= this.lastHurt);
++    }
++
++    public boolean shouldCheckForSuffocation() {
++        boolean optimized = PufferfishConfig.isEnableSuffocationOptimization();
++        int interval = UlyxConfig.getPerformanceTickingEntityTicksBetweenSuffocation();
++        if (interval <= 1 || !(this instanceof Mob)) {
++            return !optimized || this.tickCount % 10 == 0 && this.couldPossiblyBeHurt(1.0F);
++        }
++
++        // Use one phase: intersecting staggered ticks with tickCount % 10 can starve some mobs.
++        return this.isMobTickDue(optimized ? Math.max(10, interval) : interval) && (!optimized || this.couldPossiblyBeHurt(1.0F));
++    }
++
+     protected boolean shouldTakeDrowningDamage() {
+         return this.getAirSupply() <= -20;
+@@ -651,5 +670,8 @@
+         this.deathTime++;
+         if (this.deathTime >= 20 && !this.level().isClientSide() && !this.isRemoved()) {
+-            this.level().broadcastEntityEvent(this, (byte)60);
++            if (!UlyxConfig.isParticlesDisableDeathParticles()) {
++                this.level().broadcastEntityEvent(this, (byte)60);
++            }
++
+             this.remove(Entity.RemovalReason.KILLED, Cause.DEATH);
+         }
+@@ -769,4 +791,5 @@
+ 
+     public void onEquipItem(EquipmentSlot slot, ItemStack oldStack, ItemStack stack, boolean silent) {
++        this.equipmentUpdatePending = true;
+         if (!this.level().isClientSide() && !this.isSpectator() && !ItemStack.isSameItemSameComponents(oldStack, stack) && !this.firstTick) {
+             Equippable equippable = (Equippable)stack.get(DataComponents.EQUIPPABLE);
+@@ -969,4 +992,5 @@
+         this.lastHurtByMobTimestamp = this.tickCount - input.getIntOr("ticks_since_last_hurt_by_mob", 0);
+         this.equipment.setAll((EntityEquipment)input.read("equipment", EntityEquipment.CODEC).orElseGet(EntityEquipment::new));
++        this.equipmentUpdatePending = true;
+         this.locatorBarIcon = (Icon)input.read("locator_bar_icon", Icon.CODEC).orElseGet(Icon::new);
+         this.currentImpulseContextResetGraceTime = input.getIntOr("current_impulse_context_reset_grace_time", 0);
+@@ -1467,5 +1491,5 @@
+         float originalDamage = damage;
+         ItemStack itemInUse = this.getUseItem();
+-        float damageBlocked = this.applyItemBlocking(level, source, damage, true);
++        float damageBlocked = UlyxConfig.isCombatDisableShieldEffectiveness() ? 0.0F : this.applyItemBlocking(level, source, damage, true);
+         boolean blocked = damageBlocked > 0.0F;
+         if (Float.isNaN(damage) || Float.isInfinite(damage)) {
+@@ -1651,4 +1675,8 @@
+         }
+ 
++        if (this.isLegacySwordBlocking()) {
++            return true;
++        }
++
+         ItemStack blockingWith = this.getItemBlockingWith();
+         if (blockingWith == null) {
+@@ -1662,5 +1690,28 @@
+     }
+ 
++    private boolean isLegacySwordBlocking() {
++        if (!UlyxConfig.isCombatImitateSwordBlocking()) {
++            return false;
++        }
++
++        ItemStack stack = ItemStack.EMPTY;
++        if (this.isUsingItem()) {
++            stack = this.getUseItem();
++        } else if (this instanceof Player player && player.isShiftKeyDown()) {
++            stack = this.getMainHandItem();
++        }
++
++        if (stack.isEmpty()) {
++            return false;
++        }
++
++        return BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath().endsWith("_sword");
++    }
++
+     public float resolveBlockedDamage(DamageSource source, float damage) {
++        if (this.isLegacySwordBlocking()) {
++            return damage * 0.5F;
++        }
++
+         Vec3 sourcePosition = source.getSourcePosition();
+         double angle;
+@@ -1674,19 +1725,26 @@
+         }
+ 
+-        BlocksAttacks blocksAttacks = (BlocksAttacks)this.getItemBlockingWith().get(DataComponents.BLOCKS_ATTACKS);
+-        return blocksAttacks.resolveBlockedDamage(source, damage, angle);
++        ItemStack blockingWith = this.getItemBlockingWith();
++        if (blockingWith == null) {
++            return 0.0F;
++        }
++
++        BlocksAttacks blocksAttacks = (BlocksAttacks)blockingWith.get(DataComponents.BLOCKS_ATTACKS);
++        return blocksAttacks == null ? 0.0F : blocksAttacks.resolveBlockedDamage(source, damage, angle);
+     }
+ 
+     public void blockingItemEffects(ServerLevel level, DamageSource source, float damage, float damageBlocked) {
+-        ItemStack blockingWith = this.getItemBlockingWith();
+-        if (blockingWith != null) {
+-            BlocksAttacks blocksAttacks = (BlocksAttacks)blockingWith.get(DataComponents.BLOCKS_ATTACKS);
+-            if (blocksAttacks != null) {
+-                blocksAttacks.hurtBlockingItem(this.level(), blockingWith, this, this.getUsedItemHand(), damageBlocked);
+-                if (damageBlocked > 0.0F
+-                    && !source.is(DamageTypeTags.IS_PROJECTILE)
+-                    && source.getDirectEntity() instanceof LivingEntity livingEntity
+-                    && livingEntity.distanceToSqr(this) <= Mth.square(200.0)) {
+-                    this.blockUsingItem(level, livingEntity, source, damage);
++        if (!this.isLegacySwordBlocking()) {
++            ItemStack blockingWith = this.getItemBlockingWith();
++            if (blockingWith != null) {
++                BlocksAttacks blocksAttacks = (BlocksAttacks)blockingWith.get(DataComponents.BLOCKS_ATTACKS);
++                if (blocksAttacks != null) {
++                    blocksAttacks.hurtBlockingItem(this.level(), blockingWith, this, this.getUsedItemHand(), damageBlocked);
++                    if (damageBlocked > 0.0F
++                        && !source.is(DamageTypeTags.IS_PROJECTILE)
++                        && source.getDirectEntity() instanceof LivingEntity livingEntity
++                        && livingEntity.distanceToSqr(this) <= Mth.square(200.0)) {
++                        this.blockUsingItem(level, livingEntity, source, damage);
++                    }
+                 }
+             }
+@@ -1712,8 +1770,8 @@
+         Entity sourceEntity = source.getEntity();
+         if (sourceEntity instanceof Player playerSource) {
+-            this.setLastHurtByPlayer(playerSource, 100);
++            this.setLastHurtByPlayer(playerSource, UlyxConfig.ticksBeforeKillerReset);
+         } else if (sourceEntity instanceof Wolf wolf && wolf.isTame()) {
+             if (wolf.getOwnerReference() != null) {
+-                this.setLastHurtByPlayer(wolf.getOwnerReference().getUUID(), 100);
++                this.setLastHurtByPlayer(wolf.getOwnerReference().getUUID(), UlyxConfig.ticksBeforeKillerReset);
+             } else {
+                 this.lastHurtByPlayer = null;
+@@ -2064,5 +2122,16 @@
+         io.papermc.paper.event.entity.EntityKnockbackEvent.Cause eventCause
+     ) {
+-        power *= 1.0 - this.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE);
++        double knockbackResistance = this.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE);
++        if (UlyxConfig.isCombatDisableNetheriteKnockbackResistance()
++            && (
++                this.getItemBySlot(EquipmentSlot.HEAD).is(Items.NETHERITE_HELMET)
++                    || this.getItemBySlot(EquipmentSlot.CHEST).is(Items.NETHERITE_CHESTPLATE)
++                    || this.getItemBySlot(EquipmentSlot.LEGS).is(Items.NETHERITE_LEGGINGS)
++                    || this.getItemBySlot(EquipmentSlot.FEET).is(Items.NETHERITE_BOOTS)
++            )) {
++            knockbackResistance = 0.0;
++        }
++
++        power *= 1.0 - knockbackResistance;
+         Vec3 deltaMovement = this.getDeltaMovement();
+ 
+@@ -2403,10 +2472,26 @@
+         float hardHatModifier = ((Double)hardHat.apply((double)damage)).floatValue();
+         damage += hardHatModifier;
+-        com.google.common.base.Function<Double, Double> blocking = mod -> !this.canBlockAttack(damagesource, mod.floatValue())
+-            ? 0.0
+-            : (double)(-this.resolveBlockedDamage(damagesource, mod.floatValue()));
++        com.google.common.base.Function<Double, Double> blocking = mod -> {
++            if (UlyxConfig.isCombatDisableShieldEffectiveness()) {
++                return 0.0;
++            } else {
++                return !this.canBlockAttack(damagesource, mod.floatValue())
++                    ? 0.0
++                    : (double)(-this.resolveBlockedDamage(damagesource, mod.floatValue()));
++            }
++        };
+         float blockingModifier = ((Double)blocking.apply((double)damage)).floatValue();
+         damage += blockingModifier;
+-        com.google.common.base.Function<Double, Double> armor = mod -> -(mod - this.getDamageAfterArmorAbsorb(damagesource, mod.floatValue()));
++        com.google.common.base.Function<Double, Double> armor = mod -> {
++            if (damagesource.is(DamageTypeTags.BYPASSES_ARMOR)) {
++                return -0.0;
++            } else if (UlyxConfig.isCombatRevertArmorProtection()) {
++                float armorValue = Math.max(0.0F, Math.min(20.0F, (float)this.getArmorValue()));
++                float remaining = mod.floatValue() * (1.0F - armorValue * 0.04F);
++                return -(mod - Math.max(remaining, 0.0F));
++            } else {
++                return -(mod - this.getDamageAfterArmorAbsorb(damagesource, mod.floatValue()));
++            }
++        };
+         float armorModifier = ((Double)armor.apply((double)damage)).floatValue();
+         damage += armorModifier;
+@@ -2425,5 +2510,13 @@
+         float resistanceModifier = ((Double)resistance.apply((double)damage)).floatValue();
+         damage += resistanceModifier;
+-        com.google.common.base.Function<Double, Double> magic = mod -> -(mod - this.getDamageAfterMagicAbsorb(damagesource, mod.floatValue()));
++        com.google.common.base.Function<Double, Double> magic = mod -> {
++            float afterMagic = this.getDamageAfterMagicAbsorb(damagesource, mod.floatValue());
++            if (UlyxConfig.isCombatLegacyBlastProtection() && damagesource.is(DamageTypeTags.IS_EXPLOSION)) {
++                float floor = mod.floatValue() * 0.2F;
++                return -(mod - Math.max(afterMagic, floor));
++            } else {
++                return -(mod - afterMagic);
++            }
++        };
+         float magicModifier = ((Double)magic.apply((double)damage)).floatValue();
+         damage += magicModifier;
+@@ -3390,5 +3483,7 @@
+             }
+ 
+-            this.detectEquipmentUpdates();
++            if (this.equipmentUpdatePending || this.isMobTickDue(UlyxConfig.getPerformanceTickingEntityTicksBetweenEquipmentUpdate())) {
++                this.detectEquipmentUpdates();
++            }
+             if (this.tickCount % 20 == 0) {
+                 this.getCombatTracker().recheckStatus();
+@@ -3511,5 +3606,11 @@
+     }
+ 
++    private boolean isMobTickDue(int interval) {
++        return interval <= 1 || !(this instanceof Mob) || ((long)this.tickCount + this.getId()) % interval == 0;
++    }
++
+     public void detectEquipmentUpdates() {
++        // Clear before callbacks so equipment changes made by listeners stay pending.
++        this.equipmentUpdatePending = false;
+         Map<EquipmentSlot, ItemStack> changedItems = this.collectEquipmentChanges(this.lastEquipmentItems);
+         if (changedItems != null) {
+@@ -3760,5 +3861,7 @@
+         }
+ 
+-        this.pushEntities();
++        if (this.isMobTickDue(UlyxConfig.getPerformanceTickingEntityTicksBetweenCollisions())) {
++            this.pushEntities();
++        }
+         profiler.pop();
+         if (((ServerLevel)this.level()).hasEntityMoveEvent
+@@ -3775,5 +3878,8 @@
+         }
+ 
+-        if (this.level() instanceof ServerLevel serverLevel && this.isSensitiveToWater() && this.isInWaterOrRain()) {
++        if (this.level() instanceof ServerLevel serverLevel
++            && !(UlyxConfig.disableMobWaterSensitivity && this instanceof Mob)
++            && (this.isSensitiveToWater() || UlyxConfig.isWaterSensitiveEntity(BuiltInRegistries.ENTITY_TYPE.getKey(this.getType()).getPath()))
++            && this.isInWaterOrRain()) {
+             this.hurtServer(serverLevel, this.damageSources().drown(), 1.0F);
+         }
+@@ -3836,5 +3942,5 @@
+ 
+     protected void pushEntities() {
+-        if (this.isPushable()) {
++        if (!UlyxConfig.isBehaviorDisableEntityCollisions() && this.isPushable()) {
+             Team team = this.getTeam();
+             if (team == null || team.getCollisionRule() != CollisionRule.NEVER) {
+@@ -3979,7 +4085,29 @@
+         Vec3 from = new Vec3(this.getX(), this.getEyeY(), this.getZ());
+         Vec3 to = new Vec3(target.getX(), eyeHeight, target.getZ());
+-        return !(to.distanceToSqr(from) > Mth.square(128.0))
+-            && this.level().clip(new ClipContext(from, to, blockCollidingContext, fluidCollidingContext, this)).getType()
+-                == net.minecraft.world.phys.HitResult.Type.MISS;
++        double distanceSquared = to.distanceToSqr(from);
++        if (distanceSquared > Mth.square(128.0)) {
++            return false;
++        }
++        if (distanceSquared <= 16.0
++            && blockCollidingContext == Block.COLLIDER
++            && fluidCollidingContext == net.minecraft.world.level.ClipContext.Fluid.NONE
++            && this instanceof Mob
++            && !this.isMobTickDue(UlyxConfig.getPerformanceTickingEntityTicksBetweenLineOfSightUpdate())
++            && this.hasClearAirBetween(from, to)) {
++            return true;
++        }
++        return this.level().clip(new ClipContext(from, to, blockCollidingContext, fluidCollidingContext, this)).getType()
++            == net.minecraft.world.phys.HitResult.Type.MISS;
++    }
++
++    // For short rays, checking a small live air volume avoids constructing a collision context
++    // and tracing shapes. Include the 1e-7 endpoint extensions used by Level.fastClip.
++    private boolean hasClearAirBetween(Vec3 from, Vec3 to) {
++        double margin = 1.0E-5;
++        int minX = Mth.floor(Math.min(from.x, to.x) - margin), maxX = Mth.floor(Math.max(from.x, to.x) + margin);
++        int minY = Mth.floor(Math.min(from.y, to.y) - margin), maxY = Mth.floor(Math.max(from.y, to.y) + margin);
++        int minZ = Mth.floor(Math.min(from.z, to.z) - margin), maxZ = Mth.floor(Math.max(from.z, to.z) + margin);
++        return (maxX - minX + 1) * (maxY - minY + 1) * (maxZ - minZ + 1) <= 12
++            && this.isClearVolume(minX, minY, minZ, maxX, maxY, maxZ, true);
+     }
+ 

@@ -1,0 +1,50 @@
+--- a/net/minecraft/world/entity/projectile/FishingHook.java
++++ b/net/minecraft/world/entity/projectile/FishingHook.java
+@@ -31,4 +31,5 @@
+ import net.minecraft.world.entity.ExperienceOrb;
+ import net.minecraft.world.entity.InterpolationHandler;
++import net.minecraft.world.entity.LivingEntity;
+ import net.minecraft.world.entity.MoverType;
+ import net.minecraft.world.entity.item.ItemEntity;
+@@ -60,4 +61,5 @@
+ import org.jspecify.annotations.Nullable;
+ import org.slf4j.Logger;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class FishingHook extends Projectile {
+@@ -305,5 +307,21 @@
+         super.onHitEntity(hitResult);
+         if (!this.level().isClientSide()) {
+-            this.setHookedEntity(hitResult.getEntity());
++            Entity target = hitResult.getEntity();
++            this.setHookedEntity(target);
++            if (UlyxConfig.isCombatFishingHooksDoKnockback() && target instanceof LivingEntity livingEntity) {
++                Player owner = this.getPlayerOwner();
++                if (owner != null && (!(target instanceof Player player) || player.canHarmPlayer(owner))) {
++                    livingEntity.knockback(
++                        0.35,
++                        owner.getX() - target.getX(),
++                        owner.getZ() - target.getZ(),
++                        this.damageSources().thrown(this, owner),
++                        0.0F,
++                        owner,
++                        io.papermc.paper.event.entity.EntityKnockbackEvent.Cause.ENTITY_ATTACK
++                    );
++                    livingEntity.hurtMarked = true;
++                }
++            }
+         }
+     }
+@@ -517,7 +535,10 @@
+ 
+                 if (this.hookedIn != null) {
+-                    this.pullEntity(this.hookedIn);
++                    if (UlyxConfig.isCombatFishingHooksPullEntities()) {
++                        this.pullEntity(this.hookedIn);
++                        this.level().broadcastEntityEvent(this, (byte)31);
++                    }
++
+                     CriteriaTriggers.FISHING_ROD_HOOKED.trigger((ServerPlayer)owner, rod, this, Collections.emptyList());
+-                    this.level().broadcastEntityEvent(this, (byte)31);
+                     dmg = this.hookedIn instanceof ItemEntity ? 3 : 5;
+                 }

@@ -12,3 +12,19 @@
 +        useSnapshot = useSnapshot && !UlyxConfig.isPerformanceDisableBlockSnapshotCreation();
          CraftBlock craftBlock = (CraftBlock)block;
          CraftWorld world = (CraftWorld)block.getWorld();
+@@ -88,6 +90,6 @@
+         BlockState state = craftBlock.getNMS();
+         BlockEntity blockEntity = craftBlock.getHandle().getBlockEntity(pos);
+-        boolean prev = CraftBlockEntityState.DISABLE_SNAPSHOT;
+-        CraftBlockEntityState.DISABLE_SNAPSHOT = !useSnapshot;
++        boolean prev = Boolean.TRUE.equals(CraftBlockEntityState.ULYX_DISABLE_SNAPSHOT.get());
++        CraftBlockEntityState.ULYX_DISABLE_SNAPSHOT.set(!useSnapshot);
+ 
+         CraftBlockState var9;
+@@ -97,5 +99,5 @@
+             var9 = blockState;
+         } finally {
+-            CraftBlockEntityState.DISABLE_SNAPSHOT = prev;
++            CraftBlockEntityState.ULYX_DISABLE_SNAPSHOT.set(prev);
+         }
+ 

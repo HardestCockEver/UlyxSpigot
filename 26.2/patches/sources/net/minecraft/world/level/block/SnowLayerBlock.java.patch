@@ -1,0 +1,15 @@
+--- a/net/minecraft/world/level/block/SnowLayerBlock.java
++++ b/net/minecraft/world/level/block/SnowLayerBlock.java
+@@ -23,4 +23,5 @@
+ import org.bukkit.craftbukkit.event.CraftEventFactory;
+ import org.jspecify.annotations.Nullable;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class SnowLayerBlock extends Block {
+@@ -94,5 +95,5 @@
+ 
+     protected void randomTick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
+-        if (level.getBrightness(LightLayer.BLOCK, pos) > 11) {
++        if (!UlyxConfig.isDisableSnowLightChecks() && level.getBrightness(LightLayer.BLOCK, pos) > 11) {
+             if (CraftEventFactory.callBlockFadeEvent(level, pos, Blocks.AIR.defaultBlockState()).isCancelled()) {
+                 return;

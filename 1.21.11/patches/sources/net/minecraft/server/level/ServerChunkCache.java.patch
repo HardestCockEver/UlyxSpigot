@@ -24,12 +24,16 @@
 +
          ReferenceList<LevelChunk> entityTickingChunks = world.moonrise$getEntityTickingChunks();
          LevelChunk[] raw = (LevelChunk[])entityTickingChunks.getRawDataUnchecked();
-@@ -173,4 +182,4 @@
+@@ -172,7 +181,7 @@
+ 
          for (int i = 0; i < size; i++) {
 -            world.tickChunk(raw[i], randomTickSpeed);
 +            world.tickChunk(raw[i], randomTickSpeed, precipitation, randomTicks);
              if ((i & 7) == 0) {
-                 this.level.getServer().moonrise$executeMidTickTasks();
+-                this.level.getServer().moonrise$executeMidTickTasks();
++                this.level.ulyx$executeWorldMidTickTasks();
+             }
+         }
 @@ -203,5 +212,22 @@
          }
  
@@ -54,6 +58,13 @@
 +        };
          this.ticketStorage = (TicketStorage)this.dataStorage.computeIfAbsent(TicketStorage.TYPE);
          this.chunkMap = new ChunkMap(
+@@ -306,5 +332,5 @@
+ 
+     public CompletableFuture<ChunkResult<ChunkAccess>> getChunkFuture(int x, int z, ChunkStatus chunkStatus, boolean requireChunk) {
+-        boolean flag = Thread.currentThread() == this.mainThread;
++        boolean flag = Thread.currentThread() == this.level.ulyx$getOwningThread();
+         CompletableFuture<ChunkResult<ChunkAccess>> chunkFutureMainThread;
+         if (flag) {
 @@ -374,5 +400,10 @@
  
      public void save(boolean flush) {
@@ -90,3 +101,10 @@
 +                this.level,
                  naturalSpawnChunkCount,
                  this.level.getAllEntities(),
+@@ -708,5 +745,5 @@
+ 
+         protected Thread getRunningThread() {
+-            return ServerChunkCache.this.mainThread;
++            return ServerChunkCache.this.level.ulyx$getOwningThread();
+         }
+ 

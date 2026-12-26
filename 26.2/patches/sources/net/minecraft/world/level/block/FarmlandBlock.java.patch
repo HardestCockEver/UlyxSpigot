@@ -1,0 +1,19 @@
+--- a/net/minecraft/world/level/block/FarmlandBlock.java
++++ b/net/minecraft/world/level/block/FarmlandBlock.java
+@@ -37,4 +37,5 @@
+ import org.bukkit.event.entity.EntityInteractEvent;
+ import org.jspecify.annotations.Nullable;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class FarmlandBlock extends Block {
+@@ -97,5 +98,9 @@
+     protected void randomTick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
+         int moisture = (Integer)state.getValue(MOISTURE);
+-        if (moisture <= 0
++        if (UlyxConfig.isPerformanceAlwaysMoistFarmland()) {
++            if (moisture < 7) {
++                CraftEventFactory.handleMoistureChangeEvent(level, pos, (BlockState)state.setValue(MOISTURE, 7), 2);
++            }
++        } else if (moisture <= 0
+             || level.paperConfig().tickRates.wetFarmland == 1
+             || level.paperConfig().tickRates.wetFarmland >= 1

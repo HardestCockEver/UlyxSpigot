@@ -40,23 +40,23 @@ jobs:
           sudo apt-get install -y --no-install-recommends curl patch
 
       - name: Build UlyxSpigot
-        run: python3 build.py
+        run: python3 build.py --mc 1.21.11
 
       - name: Run regression suite (including AntiXrayEquivalenceRegression)
-        run: python3 test.py
+        run: python3 test.py --mc 1.21.11
 
       - name: Run AntiXrayBench ABBA benchmark (Paper baseline vs Optimized)
         shell: bash
         run: |
           mkdir -p /tmp/antixray-artifacts /tmp/antixray-bench-classes /tmp/antixray-bench-workdir
           repo_root="$(pwd)"
-          cp_libs="$(find "$repo_root/smoke/libraries" -name '*.jar' | paste -sd: -)"
-          full_cp="$repo_root/work/source.jar:$repo_root/work/new-api.jar:$repo_root/tools-sv/annotations.jar:$repo_root/tools-sv/checker.jar:$repo_root/tools-sv/bstats-base.jar:${cp_libs}"
+          cp_libs="$(find "$repo_root/smoke/1.21.11/libraries" -name '*.jar' | paste -sd: -)"
+          full_cp="$repo_root/work/1.21.11/source.jar:$repo_root/work/1.21.11/new-api.jar:$repo_root/tools-sv/annotations.jar:$repo_root/tools-sv/checker.jar:$repo_root/tools-sv/bstats-base.jar:${cp_libs}"
           javac -proc:none -nowarn --add-modules jdk.incubator.vector -cp "$full_cp" -d /tmp/antixray-bench-classes tools-sv/AntiXrayBench.java
           (
             cd /tmp/antixray-bench-workdir
             java -Xms512m -Xmx1024m -XX:+UseParallelGC --add-modules jdk.incubator.vector \
-              -Dantixray.baselineJar="$repo_root/work/latest.jar" \
+              -Dantixray.baselineJar="$repo_root/work/1.21.11/latest.jar" \
               -cp "/tmp/antixray-bench-classes:${full_cp}" \
               io.papermc.paper.antixray.AntiXrayBench \
               --json /tmp/antixray-artifacts/antixray-bench.json
@@ -67,6 +67,7 @@ jobs:
         run: |
           mkdir -p /tmp/antixray-artifacts
           python3 tools-sv/antixray_probe/run_probe.py \
+            --mc 1.21.11 \
             --report /tmp/antixray-artifacts/antixray-probe.json \
             --log /tmp/antixray-artifacts/antixray-probe.log
 

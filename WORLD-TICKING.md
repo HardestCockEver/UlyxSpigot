@@ -1,28 +1,54 @@
-# Tick nhiều world trong UlyxSpigot 1.21.11
+# Parallel World Ticking trong UlyxSpigot (`1.21.11` & `26.2`)
 
-`MinecraftServer.tickChildren` chạy `ServerLevel.tick` tuần tự trên server thread. `performance.collect-world-mspt` chỉ bật đo thời gian của từng world; `/ulyx mspt world` đọc các cửa sổ 5 giây, 10 giây và 1 phút. Cả hai chế độ đều dọn `explosionDensityCache` ngay sau tick của từng world, trước khi chuẩn bị world kế tiếp. `asynchronous.world-ticking.enabled` và `.threads` là cấu hình cũ đã bị bỏ qua.
+Cập nhật 27/12/2026. UlyxSpigot đã hoàn tất triển khai **Parallel World Ticking** tùy chọn (mặc định `enabled: false`) trên cả **`1.21.11`** (Paper `#133`, JDK `21`) và **`26.2`** (Paper `#135`, JDK `25`) theo mô hình **Dynamic Per-Tick World Lease + Coordinator End-of-Tick Barrier**.
 
-## Những chỗ đang giữ tick trên server thread
+`performance.collect-world-mspt` tiếp tục chỉ bật thu thập số đo thời gian cho `/ulyx mspt world` (không kích hoạt song song hóa). Khóa cũ `asynchronous.world-ticking.{enabled, threads}` vẫn chỉ giữ tương thích/bỏ qua; cấu hình mới nằm tại `experimental.parallel-world-ticking.*`.
 
-| Điểm kiểm tra trong Ulyx/Paper | Phụ thuộc cần xử lý |
+## Cấu hình
+
+```yaml
+experimental:
+  parallel-world-ticking:
+    enabled: false              # Mặc định tắt để an toàn với plugin giả định single-thread
+    threads: 0                  # 0 = tự động (tối đa min(eligibleWorlds - 1, cpus - 1))
+    min-active-worlds: 2        # Chỉ fan-out khi có ít nhất N world đủ điều kiện
+    min-average-mspt: 0.0       # Ngưỡng MSPT trung bình để kích hoạt song song
+    pinned-coordinator-worlds: [] # Danh sách tên world bắt buộc chạy trên coordinator thread
+```
+
+Thay đổi `enabled` hoặc `threads` yêu cầu restart server (`getReloadBlockedOptionsFromFile()`). Xem trạng thái thời gian thực qua `/ulyx mspt world` (sử dụng Adventure Component).
+
+## Cách giải quyết từng điểm nghẽn đã kiểm kê
+
+| Điểm nghẽn cũ | Cách xử lý trong UlyxSpigot |
 | --- | --- |
-| `MinecraftServer.tickChildren` → `HopperBlockEntity.skipHopperEvents` | Cờ `static` được ghi theo cấu hình của từng world và listener `InventoryMoveItemEvent`. Hai world có cấu hình khác nhau có thể ghi đè cờ khi world kia đang xử lý hopper. Đổi sang `volatile` không giải quyết được vì giá trị cần thuộc về từng world. |
-| `ServerLevel.tick` → `ActivationRange.activateEntities` | `ActivationRange.maxBB` và các `ActivationType.boundingBox` là vùng tìm kiếm tạm dùng chung. Hai world có thể lấy bounding box của player/world kia. Phải chuyển dữ liệu tạm thành biến cục bộ hoặc dữ liệu riêng của world trước khi thử chạy đồng thời. |
-| `ServerChunkCache.tick` → chunk tickets, `RegionizedPlayerChunkLoader`, mob spawn, unload và tracker | `ServerChunkCache.mainThreadProcessor` gắn với thread sở hữu hiện tại. Đường random chunk tick còn gọi `MinecraftServer.moonrise$executeMidTickTasks`; `tickMidTickTasks` duyệt **mọi** world để `pollTask` và cập nhật mốc thời gian dùng chung. Nếu main thread chờ worker trong khi worker chờ chunk task do main thread xử lý, tick có thể treo. `experimental.reduceChunkMidTickTaskExecution` chỉ giảm số lượt poll trên đường `pollTaskInternal`; nó không đổi quyền sở hữu của chunk task. |
-| `ServerLevel.tick` → `TimeSkipEvent`, thời tiết, block/fluid tick và entity tick | Listener Bukkit đồng bộ có thể hủy hoặc sửa kết quả ngay trong tick. `PaperEventManager.callEvent` kiểm tra `isPrimaryThread` trước khi gọi listener, và plugin có thể gọi sang world khác ngay từ callback này. Đẩy event xuống cuối tick làm đổi hành vi; cho worker qua kiểm tra không làm plugin an toàn khi chạy đồng thời. |
-| `Entity.handlePortal` → `teleportCrossDimension`; `ServerLevel.tickTime`; `ServerLevel.getScoreboard` | Portal có thể chuyển entity/passenger và đặt ticket tại world đích; timer chạy callback với `MinecraftServer`; scoreboard được lấy từ server. Ranh giới world không cô lập các đường này. World không có player vẫn có thể có ticket, block tick hoặc thực thể tới từ world khác. |
-| `MinecraftServer.tickChildren`, `CraftServer.unloadWorld`, save/reload/shutdown | Hiện có thứ tự giữa scheduler, process queue, tick các level, connection và player tick. Unload/save có event, đóng chunk/region storage và bỏ world khỏi các bảng tra cứu. Tác vụ trễ từ lần load cũ không được áp dụng vào world mới trùng dimension key. |
+| `HopperBlockEntity.skipHopperEvents` (`static`) | Chuyển sang cờ theo từng world `ServerLevel.ulyx$skipHopperEvents`; cô lập `CACHED_SLOTS`, `ULYX_SKIP_PULL`, `ULYX_SKIP_PUSH` (`ThreadLocal`). |
+| `BlockEntity.ignoreBlockEntityUpdates` (`static`) | Chuyển sang trạng thái `ThreadLocal` an toàn song song (`ulyx$setIgnoreUpdates`). |
+| `ActivationRange.maxBB` & `ActivationType.boundingBox` | Cô lập scratch state theo thread/world để tránh hai world ghi đè bounding box của nhau. |
+| `CraftBlockEntityState.DISABLE_SNAPSHOT`, `CraftEventFactory` | Cô lập `sourceBlockOverride` và `LAST_BLOCK_LOCK_CHECK_EVENT` sang `ThreadLocal` có fallback an toàn khi ngoài fan-out. |
+| `ChunkTaskScheduler` & `midTickTasks` xuyên world | Thêm `ServerLevel.ulyx$executeWorldMidTickTasks()` chỉ poll task của chính world đang sở hữu; cô lập hàng đợi trong `ChunkTaskScheduler`. |
+| `RandomSequences` | `synchronized` trên toàn bộ 6 phương thức tra cứu/ghi công khai (`get`, `forAllSequences`, `setSeedDefaults`, `clear`, 2 overload `reset`) và 10 phương thức của `DirtyMarkingRandomSource`. |
+| `ServerLevel.currentlyTickingEntity` & `Level.lastPhysicsProblem` | Theo dõi an toàn theo từng world (`ulyx$lastPhysicsProblem` `volatile`, guard trong `tickNonPassenger`/`tickPassenger` và `NeighborUpdater`). |
+| `TickThread.isTickThreadFor(...)` | Dynamic Per-Tick World Lease: `ServerLevel.ulyx$acquireLease(owner)` / `ulyx$releaseLease(coordinator)`. Worker (`UlyxWorldTickThread`) chỉ pass `isTickThreadFor(world)` đối với đúng world đang giữ lease; `this.server == null` fallback về `isTickThread()` cho test standalone. |
+| `Entity.handlePortal`, `unloadWorld`, scoreboard, map data | Khi `UlyxParallelWorldTicker.isInParallelFanOut()`, chuyển đổi liên world (portal transfer, `scheduledEvents`, `unload` viewer, scoreboard/map cleanup) được đẩy vào `CrossWorldBarrierQueue.WorldOutbox` gắn `loadGeneration` và thực thi tuần tự theo thứ tự xác định ở barrier cuối tick trên coordinator thread. Unload world lập tức xóa outbox và tăng/đánh dấu `ulyx$markUnloading(true)` để loại bỏ tác vụ thế hệ cũ. |
+| `CraftServer.unloadWorld` | Bảo vệ bằng `TickThread.ensureGlobalCoordinatorThread(...)`: từ chối mọi thread ngoài coordinator (kể cả `UlyxWorldTickThread` và `RogueThread` khi `server == null`) hoặc khi đang trong fan-out. |
+| Worker crash / `managedBlock` treo | Khi worker ném lỗi, `UlyxParallelWorldTicker` gọi `MinecraftServer.setFatalException(fatal)` (và `server.moonrise$setChunkSystemCrash(fatal)` trên `26.2`), `managedBlock` kiểm tra điều kiện thoát tức thì; `shutdown(...)` hoàn toàn idempotent. |
 
-## Kiểm tra UniverseSpigot cục bộ
+## Kết quả kiểm thử sống 4 world (`tools-sv/integration/test_multiworld_parallel.py`)
 
-Đối chiếu bytecode bằng `javap -c -p` trên `../UniverseSpigot-1.21.11-hmm.jar`. `MinecraftServer.tickChildren` chuyển vòng tick cho `IWorldTicker`. Nhánh `AsyncWorldTicker.tick` dùng `Semaphore` giới hạn số tác vụ đang chạy, `submit` vào `ServerLevel.tickExecutor`, rồi đợi `Future.get()` sau vòng lặp. Worker `WorldThread` kế thừa `TickThread`, gắn `tickingLevel` và gọi trực tiếp `ServerLevel.tick`. Universe thêm kiểm tra `TickThread.isTickThreadForInternal(Level)`, nhưng `CraftServer.isPrimaryThread()` vẫn gọi `TickThread.isTickThread()`, nên world worker đi qua kiểm tra Bukkit này.
+Kiểm thử sống tạo 4 world (`world`, `world_nether`, `world_the_end`, và world tùy biến) với chính sách hopper đối lập (`skipHopperEvents` bật/tắt xen kẽ), sự kiện hủy item move, dịch chuyển liên world qua barrier, chặn `unloadWorld` trong pha fan-out, và kiểm tra bảo toàn item qua restart (`-XX:ActiveProcessorCount=4`, `-Xmx1024m`):
 
-Semaphore chỉ giới hạn số worker. `AsyncWorldTicker` vẫn ghi `HopperBlockEntity.skipHopperEvents` chung trước mỗi submit và gọi `explosionDensityCache.clear()` ngay sau submit, trước khi đợi tick xong. `tickMidTickTasks` vẫn duyệt `levelsArray`; riêng `removeLevel` gọi `tickExecutor.shutdown()` và cập nhật danh sách world, không đợi executor kết thúc trong phương thức đó. Đây là thứ tự quan sát được trong JAR; chưa chạy server để đo hiệu năng hoặc xác nhận lỗi trong tải thực tế.
+| Phiên bản | Chế độ | `parallelTicks` | `seqTicks` | `workerEvents` | `barrierOps` | `lastBarrierUs` | `avgTickMs` | `owCancel` | `owSrc/Dst` | `netherCobble` | `endIron` | `syncBlocked` | `asyncTp` | Restart |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: | ---: | ---: | :---: | :---: | :---: |
+| `1.21.11` | `parallel_off` | `0` | `88` | `0` | `0` | `0.0` | `60.78` | `9` | `16/0` | `32` | `16` | `false` | `true` | `PASS` |
+| `1.21.11` | `parallel_on` | `88` | `0` | `16` | `352` | `32.4` | `73.50` | `8` | `16/0` | `32` | `16` | `true` | `true` | `PASS` |
+| `26.2` | `parallel_off` | `0` | `88` | `0` | `0` | `0.0` | `69.00` | `7` | `16/0` | `32` | `16` | `false` | `true` | `PASS` |
+| `26.2` | `parallel_on` | `88` | `0` | `18` | `352` | `8.3` | `55.69` | `9` | `16/0` | `32` | `16` | `true` | `true` | `PASS` |
 
-## Kế hoạch triển khai và điều kiện nghiệm thu
+*(Ghi chú: 4 world nhỏ trên máy Windows với tải hopper nhẹ dao động theo GC/lập lịch OS; `avgTickMs` trên `26.2` giảm `69.00 → 55.69 ms`, trong khi trên `1.21.11` pha `parallel_on` cao hơn do chi phí đồng bộ với tải nhỏ. Cần benchmark thực tế với nhiều player và chunk nặng trước khi bật trên server production.)*
 
-1. **Lấy mẫu trước khi tách việc.** Dùng `/ulyx mspt world` để xác định world tốn thời gian và profiler để khoanh đúng pha. So sánh một world nặng, nhiều world cùng nặng và workload có plugin; giữ số player, simulation distance và mức tải chunk giống nhau. Đo p50/p95/p99 của tick server, thời gian pha cần tách, CPU, cấp phát và GC; so sánh cả chi phí khi bật MSPT.
-2. **Chỉ đưa tính toán thuần đã được đo là đắt lên worker.** Chụp DTO/buffer độc lập trên server thread; worker chỉ đọc dữ liệu riêng và trả về kết quả đề xuất. Không chuyển `ServerLevel`, `LevelChunk`, `Entity`, `BlockEntity`, `World` Bukkit, iterator live, hoặc callback có thể gọi ngược vào chúng. Công việc nhỏ như tổng hợp vài cửa sổ MSPT chạy theo lệnh không đáng thêm pool vào đường tick. Nếu profiler chỉ ra phép tính nặng có đầu vào tách được, tính cả giá chụp/copy, submit, validate và áp dụng trước khi quyết định giữ thay đổi.
-3. **Áp dụng kết quả tại điểm đồng bộ có kiểm tra phiên bản.** Gắn world instance/thế hệ load, tick hoặc revision và khóa đối tượng liên quan; trên server thread kiểm tra mọi tiền điều kiện trước khi gọi event và ghi dữ liệu. Giới hạn queue và tuổi snapshot. Bỏ kết quả nếu tính toán thất bại, trễ hoặc world đã unload/reload; chỉ dùng đường tuần tự tại điểm áp dụng bình thường nếu world hiện tại vẫn cần tác vụ đó. Không chờ worker có thể chờ ngược server thread. Khi reload/shutdown, ngừng nhận việc và vô hiệu hóa kết quả của thế hệ cũ trước khi đóng dữ liệu world.
-4. **Nếu cần song song cả tick live thì phải đổi mô hình sở hữu.** Trước hết chuyển scratch state và hopper policy về đúng nơi sở hữu; tách hàng đợi tick/chunk work khỏi cơ chế poll xuyên world; định nghĩa thứ tự bàn giao portal/passenger/ticket và xử lý scoreboard, timer, scheduler, packet, save/unload. Sau đó phải thiết kế rõ cách listener đồng bộ có thể truy cập nhiều world và vẫn giữ cancel/order, trước khi cân nhắc chuyển quyền sở hữu live sang worker. Với contract Bukkit hiện tại và yêu cầu giữ mọi world write trên server thread, bước này chưa đủ điều kiện triển khai.
-5. **Kiểm chứng hành vi trước khi giữ tối ưu.** Kiểm tra multiworld với hai hopper policy và listener sửa/hủy item move; portal và teleport plugin theo cả hai chiều kèm passenger; spawn, block/fluid tick và chunk load/unload dưới tải; reload/unload/load lại cùng key, autosave và shutdown. So sánh thứ tự event và trạng thái cuối với đường tuần tự khi bật/tắt MSPT; xác nhận reload giữ lịch sử khi vẫn bật và xóa lịch sử khi tắt. Giữ tối ưu chỉ khi p95/p99 MSPT cải thiện lặp lại với nhiều world mà không thoái hóa đáng kể ở một world và không có khác biệt hành vi hay lỗi thread ownership.
+## Cảnh báo tương thích plugin Bukkit (vì sao giữ `enabled: false` mặc định)
+
+- Plugin lắng nghe sự kiện đồng bộ (`BlockPhysicsEvent`, `InventoryMoveItemEvent`, `EntityMoveEvent`, v.v.) có thể được gọi từ `UlyxWorldTickThread` của world đang giữ lease.
+- Nếu plugin đó **đọc/ghi trực tiếp sang một world khác** hoặc thay đổi trạng thái `static`/singleton không thread-safe ngay bên trong listener, việc chạy song song có thể gây race condition hoặc kích hoạt `TickThread.ensureTickThread` / `ensureGlobalCoordinatorThread`.
+- Chỉ nên bật `experimental.parallel-world-ticking.enabled: true` khi đã kiểm thử đầy đủ toàn bộ bộ plugin trên môi trường staging có nhiều world nặng.

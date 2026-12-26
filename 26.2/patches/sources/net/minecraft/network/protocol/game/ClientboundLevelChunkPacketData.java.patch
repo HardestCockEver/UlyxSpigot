@@ -1,0 +1,169 @@
+--- a/net/minecraft/network/protocol/game/ClientboundLevelChunkPacketData.java
++++ b/net/minecraft/network/protocol/game/ClientboundLevelChunkPacketData.java
+@@ -38,5 +38,6 @@
+     private static final int TWO_MEGABYTES = 2097152;
+     private final Map<Types, long[]> heightmaps;
+-    private final byte[] buffer;
++    private volatile byte[] buffer;
++    private @Nullable LevelChunkSection[] sectionSnapshots;
+     private final List<ClientboundLevelChunkPacketData.BlockEntityInfo> blockEntitiesData;
+     private final List<Packet<?>> extraPackets = new ArrayList<>();
+@@ -54,20 +55,52 @@
+ 
+     public ClientboundLevelChunkPacketData(LevelChunk levelChunk, ChunkPacketInfo<BlockState> chunkPacketInfo) {
+-        this.heightmaps = levelChunk.getHeightmaps()
++        this(levelChunk, chunkPacketInfo, levelChunk.getBlockEntities().values(), copyHeightmaps(levelChunk), false);
++    }
++
++    public ClientboundLevelChunkPacketData(
++        LevelChunk levelChunk, ChunkPacketInfo<BlockState> chunkPacketInfo, BlockEntity[] blockEntities, Map<Types, long[]> heightmaps
++    ) {
++        this(levelChunk, chunkPacketInfo, java.util.Arrays.asList(blockEntities), heightmaps, false);
++    }
++
++    ClientboundLevelChunkPacketData(LevelChunk levelChunk, boolean deferSections) {
++        this(levelChunk, null, levelChunk.getBlockEntities().values(), copyHeightmaps(levelChunk), deferSections);
++    }
++
++    private static Map<Types, long[]> copyHeightmaps(LevelChunk levelChunk) {
++        return levelChunk.getHeightmaps()
+             .stream()
+             .filter(entryx -> ((Types)entryx.getKey()).sendToClient())
+             .collect(Collectors.toMap(Entry::getKey, entryx -> (long[])((Heightmap)entryx.getValue()).getRawData().clone()));
+-        this.buffer = new byte[calculateChunkSize(levelChunk)];
+-        if (chunkPacketInfo != null) {
+-            chunkPacketInfo.setBuffer(this.buffer);
+-        }
+-
+-        extractChunkData(new FriendlyByteBuf(this.getWriteBuffer()), levelChunk, chunkPacketInfo);
++    }
++
++    private ClientboundLevelChunkPacketData(
++        LevelChunk levelChunk,
++        @Nullable ChunkPacketInfo<BlockState> chunkPacketInfo,
++        Iterable<BlockEntity> blockEntities,
++        Map<Types, long[]> heightmaps,
++        boolean deferSections
++    ) {
++        this.heightmaps = heightmaps;
++        LevelChunkSection[] sections = levelChunk.getSections();
++        if (deferSections) {
++            // Own the section copies exclusively until their network serialization.
++            this.sectionSnapshots = new LevelChunkSection[sections.length];
++            for (int i = 0; i < sections.length; ++i) {
++                this.sectionSnapshots[i] = sections[i].copy();
++            }
++        } else {
++            this.buffer = serializeSections(sections, chunkPacketInfo);
++        }
+         this.blockEntitiesData = Lists.newArrayList();
+         int totalTileEntities = 0;
+-
+-        for (Entry<BlockPos, BlockEntity> entry : levelChunk.getBlockEntities().entrySet()) {
++        boolean shieldBlockEntities = org.ulyxspigot.ulyxspigot.antixray.BlockEntityShield.shouldShieldChunk(levelChunk, chunkPacketInfo);
++
++        for (BlockEntity blockEntity : blockEntities) {
++            if (shieldBlockEntities && org.ulyxspigot.ulyxspigot.antixray.BlockEntityShield.shouldHide(levelChunk, blockEntity)) {
++                continue;
++            }
+             if (++totalTileEntities > BLOCK_ENTITY_LIMIT) {
+-                Packet<ClientGamePacketListener> packet = entry.getValue().getUpdatePacket();
++                Packet<ClientGamePacketListener> packet = blockEntity.getUpdatePacket();
+                 if (packet != null) {
+                     this.extraPackets.add(packet);
+@@ -76,5 +109,5 @@
+             }
+ 
+-            this.blockEntitiesData.add(ClientboundLevelChunkPacketData.BlockEntityInfo.create(entry.getValue()));
++            this.blockEntitiesData.add(ClientboundLevelChunkPacketData.BlockEntityInfo.create(blockEntity, deferSections));
+         }
+     }
+@@ -95,23 +128,37 @@
+     public void write(RegistryFriendlyByteBuf output) {
+         HEIGHTMAPS_STREAM_CODEC.encode(output, this.heightmaps);
+-        output.writeVarInt(this.buffer.length);
+-        output.writeBytes(this.buffer);
++        byte[] sections = this.sectionBytes();
++        output.writeVarInt(sections.length);
++        output.writeBytes(sections);
+         ClientboundLevelChunkPacketData.BlockEntityInfo.LIST_STREAM_CODEC.encode(output, this.blockEntitiesData);
+     }
+ 
+-    private static int calculateChunkSize(LevelChunk chunk) {
++    private byte[] sectionBytes() {
++        byte[] bytes = this.buffer;
++        return bytes != null ? bytes : this.encodeSectionSnapshots();
++    }
++
++    private synchronized byte[] encodeSectionSnapshots() {
++        if (this.buffer == null) {
++            byte[] bytes = serializeSections(java.util.Objects.requireNonNull(this.sectionSnapshots), null);
++            this.sectionSnapshots = null;
++            this.buffer = bytes;
++        }
++        return this.buffer;
++    }
++
++    private static byte[] serializeSections(LevelChunkSection[] sections, @Nullable ChunkPacketInfo<BlockState> chunkPacketInfo) {
+         int total = 0;
+-
+-        for (LevelChunkSection section : chunk.getSections()) {
++        for (LevelChunkSection section : sections) {
+             total += section.getSerializedSize();
+         }
+-
+-        return total;
+-    }
+-
+-    private ByteBuf getWriteBuffer() {
+-        ByteBuf buffer = Unpooled.wrappedBuffer(this.buffer);
+-        buffer.writerIndex(0);
+-        return buffer;
++        byte[] bytes = new byte[total];
++        if (chunkPacketInfo != null) {
++            chunkPacketInfo.setBuffer(bytes);
++        }
++        FriendlyByteBuf output = new FriendlyByteBuf(Unpooled.wrappedBuffer(bytes));
++        output.writerIndex(0);
++        extractChunkData(output, sections, chunkPacketInfo);
++        return bytes;
+     }
+ 
+@@ -123,7 +170,11 @@
+ 
+     public static void extractChunkData(FriendlyByteBuf buffer, LevelChunk chunk, ChunkPacketInfo<BlockState> chunkPacketInfo) {
++        extractChunkData(buffer, chunk.getSections(), chunkPacketInfo);
++    }
++
++    private static void extractChunkData(FriendlyByteBuf buffer, LevelChunkSection[] sections, @Nullable ChunkPacketInfo<BlockState> chunkPacketInfo) {
+         int chunkSectionIndex = 0;
+ 
+-        for (LevelChunkSection section : chunk.getSections()) {
++        for (LevelChunkSection section : sections) {
+             section.write(buffer, chunkPacketInfo, chunkSectionIndex);
+             chunkSectionIndex++;
+@@ -153,5 +204,5 @@
+ 
+     public FriendlyByteBuf getReadBuffer() {
+-        return new FriendlyByteBuf(Unpooled.wrappedBuffer(this.buffer));
++        return new FriendlyByteBuf(Unpooled.wrappedBuffer(this.sectionBytes()));
+     }
+ 
+@@ -193,10 +244,15 @@
+         }
+ 
+-        private static ClientboundLevelChunkPacketData.BlockEntityInfo create(BlockEntity blockEntity) {
++        static ClientboundLevelChunkPacketData.BlockEntityInfo create(BlockEntity blockEntity) {
++            return create(blockEntity, false);
++        }
++
++        static ClientboundLevelChunkPacketData.BlockEntityInfo create(BlockEntity blockEntity, boolean copyTag) {
+             CompoundTag tag = blockEntity.getUpdateTag(blockEntity.getLevel().registryAccess());
+             BlockPos pos = blockEntity.getBlockPos();
+             int xz = SectionPos.sectionRelative(pos.getX()) << 4 | SectionPos.sectionRelative(pos.getZ());
+             blockEntity.sanitizeSentNbt(tag);
+-            return new ClientboundLevelChunkPacketData.BlockEntityInfo(xz, pos.getY(), blockEntity.getType(), tag.isEmpty() ? null : tag);
++            CompoundTag sentTag = tag.isEmpty() ? null : (copyTag ? tag.copy() : tag);
++            return new ClientboundLevelChunkPacketData.BlockEntityInfo(xz, pos.getY(), blockEntity.getType(), sentTag);
+         }
+     }

@@ -2,8 +2,10 @@ ca/spottedleaf/dataconverter/minecraft/versions/V1955
 ca/spottedleaf/dataconverter/minecraft/versions/V2527
 ca/spottedleaf/dataconverter/minecraft/versions/V4658
 ca/spottedleaf/moonrise/common/misc/SingleUserAreaMap
+ca/spottedleaf/moonrise/common/util/TickThread
 ca/spottedleaf/moonrise/paper/PaperHooks
 ca/spottedleaf/moonrise/patches/chunk_system/player/RegionizedPlayerChunkLoader
+ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkTaskScheduler
 com/destroystokyo/paper/console/PaperConsole
 com/mojang/authlib/yggdrasil/YggdrasilGameProfileRepository
 io/papermc/paper/adventure/ChatProcessor
@@ -37,6 +39,7 @@ net/minecraft/server/players/PlayerList
 net/minecraft/server/players/SleepStatus
 net/minecraft/stats/ServerStatsCounter
 net/minecraft/world/RandomizableContainer
+net/minecraft/world/RandomSequences
 net/minecraft/world/entity/Entity
 net/minecraft/world/entity/LivingEntity
 net/minecraft/world/entity/Mob
@@ -91,6 +94,7 @@ net/minecraft/world/level/block/SpreadingSnowyDirtBlock
 net/minecraft/world/level/block/SugarCaneBlock
 net/minecraft/world/level/block/TripWireBlock
 net/minecraft/world/level/block/entity/AbstractFurnaceBlockEntity
+net/minecraft/world/level/block/entity/BlockEntity
 net/minecraft/world/level/block/entity/HopperBlockEntity
 net/minecraft/world/level/block/piston/PistonBaseBlock
 net/minecraft/world/level/block/piston/PistonMovingBlockEntity

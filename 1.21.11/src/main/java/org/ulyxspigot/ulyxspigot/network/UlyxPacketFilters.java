@@ -38,7 +38,8 @@ public final class UlyxPacketFilters {
 
    public static @Nullable Packet<?> filter(ServerGamePacketListenerImpl listener, Packet<?> packet) {
       if ((packet instanceof ClientboundLevelParticlesPacket || packet instanceof ClientboundBundlePacket)
-         && UlyxConfig.isParticlesDisableSpawnerParticles() && Bukkit.isPrimaryThread()) {
+         && UlyxConfig.isParticlesDisableSpawnerParticles()
+         && ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(listener.player.level())) {
          ServerLevel level = listener.player.level();
          return filter(packet, pos -> {
             BlockState state = level.getBlockStateIfLoaded(pos);

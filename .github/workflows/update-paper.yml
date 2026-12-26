@@ -1,0 +1,110 @@
+name: Update Paper
+
+on:
+  workflow_dispatch:
+    inputs:
+      mc_version:
+        description: Target Minecraft version folder (all, 1.21.11, or 26.2)
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - '1.21.11'
+          - '26.2'
+      mode:
+        description: Check upstream Fill v3 only (check) or apply & push a branch (apply_to_branch)
+        required: true
+        default: check
+        type: choice
+        options:
+          - check
+          - apply_to_branch
+      allow_non_stable:
+        description: Include non-STABLE (BETA/ALPHA) Paper builds
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-paper-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check-or-update:
+    name: Check/apply PaperMC Fill v3 updates
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends curl patch
+
+      - name: Check upstream Paper builds
+        id: check
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(--check --mc "${{ inputs.mc_version }}" --json /tmp/paper-check.json)
+          if [ "${{ inputs.allow_non_stable }}" = "true" ]; then
+            args+=(--allow-non-stable)
+          fi
+          python3 update-paper.py "${args[@]}"
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          rows = json.load(open("/tmp/paper-check.json", encoding="utf-8"))
+          print("## PaperMC Fill v3 Status\n")
+          print("| MC | Status | Pinned Build | Latest Build | Channel | JAR |")
+          print("| :--- | :--- | :---: | :---: | :---: | :--- |")
+          for r in rows:
+              print(f"| `{r['mc_version']}` | **{r['status']}** | `#{r['current_build']}` | `#{r['latest_build']}` | `{r['latest_channel']}` | `{r['latest_jar']}` |")
+          PY
+
+      - name: Apply upstream Paper updates to branch
+        if: ${{ inputs.mode == 'apply_to_branch' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(--apply --mc "${{ inputs.mc_version }}" --verify-build --json /tmp/paper-apply.json)
+          if [ "${{ inputs.allow_non_stable }}" = "true" ]; then
+            args+=(--allow-non-stable)
+          fi
+          python3 update-paper.py "${args[@]}"
+          if [ -n "$(git status --porcelain)" ]; then
+            branch="paper-update/${{ inputs.mc_version }}-${GITHUB_RUN_ID}"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git checkout -b "$branch"
+            git add '*/version.json'
+            git commit -m "chore(paper): update ${{ inputs.mc_version }} upstream Paper build"
+            git push origin "$branch"
+            echo "Pushed verified Paper update branch: $branch" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "All selected versions are already up to date." >> "$GITHUB_STEP_SUMMARY"
+          fi

@@ -1,0 +1,138 @@
+--- a/net/minecraft/server/dedicated/DedicatedServer.java
++++ b/net/minecraft/server/dedicated/DedicatedServer.java
+@@ -1,6 +1,4 @@
+ package net.minecraft.server.dedicated;
+ 
+-import ca.spottedleaf.moonrise.common.util.JsonUtil;
+-import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkTaskScheduler;
+ import com.destroystokyo.paper.VersionHistoryManager;
+ import com.destroystokyo.paper.Metrics.PaperMetrics;
+@@ -34,11 +32,8 @@
+ import java.util.Queue;
+ import java.util.concurrent.ConcurrentLinkedQueue;
+-import java.util.concurrent.atomic.AtomicInteger;
+ import java.util.function.BooleanSupplier;
+ import java.util.logging.Handler;
+ import java.util.stream.Stream;
+ import joptsimple.OptionSet;
+-import net.kyori.adventure.text.Component;
+-import net.kyori.adventure.text.format.NamedTextColor;
+ import net.minecraft.DefaultUncaughtExceptionHandler;
+ import net.minecraft.SharedConstants;
+@@ -102,4 +97,5 @@
+ import org.spigotmc.SpigotConfig;
+ import org.spigotmc.WatchdogThread;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class DedicatedServer extends MinecraftServer implements ServerInterface {
+@@ -118,5 +114,4 @@
+     private final Map<String, String> codeOfConductTexts;
+     private final @Nullable ManagementServer jsonRpcServer;
+-    private static final AtomicInteger ASYNC_DEBUG_CHUNKS_COUNT = new AtomicInteger();
+ 
+     public DedicatedServer(
+@@ -518,28 +513,5 @@
+ 
+     public void handleConsoleInput(String msg, CommandSourceStack source) {
+-        if (msg.equalsIgnoreCase("paper debug chunks --async")) {
+-            LOGGER.info("Scheduling async debug chunks");
+-            Runnable run = () -> {
+-                LOGGER.info("Async debug chunks executing");
+-                ChunkTaskScheduler.dumpAllChunkLoadInfo(this, false);
+-                CommandSender sender = MinecraftServer.getServer().console;
+-                File file = ChunkTaskScheduler.getChunkDebugFile();
+-                sender.sendMessage(Component.text("Writing chunk information dump to " + file, NamedTextColor.GREEN));
+-
+-                try {
+-                    JsonUtil.writeJson(ChunkTaskScheduler.debugAllWorlds(this), file);
+-                    sender.sendMessage(Component.text("Successfully written chunk information!", NamedTextColor.GREEN));
+-                } catch (Throwable thr) {
+-                    MinecraftServer.LOGGER.warn("Failed to dump chunk information to file " + file.toString(), thr);
+-                    sender.sendMessage(Component.text("Failed to dump chunk information, see console", NamedTextColor.RED));
+-                }
+-            };
+-            Thread t = new Thread(run);
+-            t.setName("Async debug thread #" + ASYNC_DEBUG_CHUNKS_COUNT.getAndIncrement());
+-            t.setDaemon(true);
+-            t.start();
+-        } else {
+-            this.serverCommandQueue.add(new ConsoleInput(msg, source));
+-        }
++        this.serverCommandQueue.add(new ConsoleInput(msg, source));
+     }
+ 
+@@ -551,5 +523,19 @@
+             if (!event.isCancelled()) {
+                 input = new ConsoleInput(event.getCommand(), input.source);
+-                this.getCommands().performPrefixedCommand(input.source, input.msg);
++                String ulyxNormalizedConsoleCommand = input.msg;
++                if (ulyxNormalizedConsoleCommand.startsWith("/")) {
++                    ulyxNormalizedConsoleCommand = ulyxNormalizedConsoleCommand.substring(1);
++                }
++
++                String ulyxLowerConsoleCommand = ulyxNormalizedConsoleCommand.toLowerCase(Locale.ROOT);
++                if (!UlyxConfig.isFixesLockOpSystem()
++                    || !ulyxLowerConsoleCommand.equals("op")
++                        && !ulyxLowerConsoleCommand.startsWith("op ")
++                        && !ulyxLowerConsoleCommand.equals("minecraft:op")
++                        && !ulyxLowerConsoleCommand.startsWith("minecraft:op ")) {
++                    this.getCommands().performPrefixedCommand(input.source, input.msg);
++                } else {
++                    LOGGER.warn("[UlyxSpigot] Blocked command '{}' from console because fixes.lockOpSystem is enabled", input.msg);
++                }
+             }
+         }
+@@ -739,5 +725,8 @@
+     public boolean enforceSecureProfile() {
+         DedicatedServerProperties properties = this.getProperties();
+-        return properties.enforceSecureProfile && GlobalConfiguration.get().proxies.isProxyOnlineMode() && this.services.canValidateProfileKeys();
++        return !UlyxConfig.isBehaviorDisableChatReporting()
++            && properties.enforceSecureProfile
++            && GlobalConfiguration.get().proxies.isProxyOnlineMode()
++            && this.services.canValidateProfileKeys();
+     }
+ 
+@@ -855,12 +844,28 @@
+ 
+         rconConsoleSource.prepareForCommand();
+-        this.executeBlocking(() -> {
+-            CommandSourceStack wrapper = rconConsoleSource.createCommandSourceStack();
+-            RemoteServerCommandEvent event = new RemoteServerCommandEvent(rconConsoleSource.getBukkitSender(wrapper), command);
+-            this.server.getPluginManager().callEvent(event);
+-            if (!event.isCancelled()) {
+-                this.getCommands().performPrefixedCommand(wrapper, event.getCommand());
+-            }
+-        });
++        this.executeBlocking(
++            () -> {
++                CommandSourceStack wrapper = rconConsoleSource.createCommandSourceStack();
++                RemoteServerCommandEvent event = new RemoteServerCommandEvent(rconConsoleSource.getBukkitSender(wrapper), command);
++                this.server.getPluginManager().callEvent(event);
++                if (!event.isCancelled()) {
++                    String ulyxNormalizedRemoteCommand = event.getCommand();
++                    if (ulyxNormalizedRemoteCommand.startsWith("/")) {
++                        ulyxNormalizedRemoteCommand = ulyxNormalizedRemoteCommand.substring(1);
++                    }
++
++                    String ulyxLowerRemoteCommand = ulyxNormalizedRemoteCommand.toLowerCase(Locale.ROOT);
++                    if (!UlyxConfig.isFixesLockOpSystem()
++                        || !ulyxLowerRemoteCommand.equals("op")
++                            && !ulyxLowerRemoteCommand.startsWith("op ")
++                            && !ulyxLowerRemoteCommand.equals("minecraft:op")
++                            && !ulyxLowerRemoteCommand.startsWith("minecraft:op ")) {
++                        this.getCommands().performPrefixedCommand(wrapper, event.getCommand());
++                    } else {
++                        LOGGER.warn("[UlyxSpigot] Blocked command '{}' from remote source because fixes.lockOpSystem is enabled", event.getCommand());
++                    }
++                }
++            }
++        );
+         return rconConsoleSource.getCommandResponse();
+     }
+@@ -998,5 +1003,5 @@
+     @Override
+     public boolean isDebugging() {
+-        return this.getProperties().debug;
++        return !UlyxConfig.isPerformanceDisableServerDebug() && this.getProperties().debug;
+     }
+ 

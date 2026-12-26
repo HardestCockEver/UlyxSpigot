@@ -1,0 +1,57 @@
+--- a/net/minecraft/world/inventory/AbstractContainerMenu.java
++++ b/net/minecraft/world/inventory/AbstractContainerMenu.java
+@@ -54,4 +54,6 @@
+ import org.jspecify.annotations.Nullable;
+ import org.slf4j.Logger;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
++import org.ulyxspigot.ulyxspigot.async.UlyxAsyncInventoryUpdates;
+ 
+ public abstract class AbstractContainerMenu {
+@@ -264,7 +266,31 @@
+     }
+ 
++    private static final class UlyxEmptySlotFastPath {
++        private static final Supplier<ItemStack> COPY_EMPTY = ItemStack.EMPTY::copy;
++        // An override can observe even unchanged slots or retain the per-slot copy supplier.
++        private static final ClassValue<Boolean> USES_STANDARD_HOOKS = new ClassValue<>() {
++            @Override
++            protected Boolean computeValue(Class<?> menuClass) {
++                try {
++                    Class<?> base = AbstractContainerMenu.class;
++                    return menuClass.getMethod("triggerSlotListeners", int.class, ItemStack.class, Supplier.class).getDeclaringClass() == base
++                        && menuClass.getMethod("synchronizeSlotToRemote", int.class, ItemStack.class, Supplier.class).getDeclaringClass() == base;
++                } catch (NoSuchMethodException | SecurityException | LinkageError ignored) {
++                    return false;
++                }
++            }
++        };
++    }
++
+     public void broadcastChanges() {
++        boolean skipUnchangedEmptyListeners = UlyxConfig.isDirtyInventoryTrackingEnabled()
++            && UlyxEmptySlotFastPath.USES_STANDARD_HOOKS.get(this.getClass());
+         for (int i = 0; i < this.slots.size(); i++) {
+             ItemStack current = ((Slot)this.slots.get(i)).getItem();
++            if (skipUnchangedEmptyListeners && current == ItemStack.EMPTY && this.lastSlots.get(i) == ItemStack.EMPTY) {
++                // The listener comparison cannot report a change. The remote snapshot is independent and must still be checked.
++                this.synchronizeSlotToRemote(i, current, UlyxEmptySlotFastPath.COPY_EMPTY);
++                continue;
++            }
+             Supplier<ItemStack> currentCopy = Suppliers.memoize(current::copy);
+             this.triggerSlotListeners(i, current, currentCopy);
+@@ -574,8 +600,12 @@
+                 slot.setChanged();
+                 if (player instanceof ServerPlayer serverPlayer && slot.getMaxStackSize() != 99) {
+-                    serverPlayer.connection.send(new ClientboundContainerSetSlotPacket(this.containerId, this.incrementStateId(), slot.index, slot.getItem()));
++                    UlyxAsyncInventoryUpdates.send(
++                        serverPlayer.connection, new ClientboundContainerSetSlotPacket(this.containerId, this.incrementStateId(), slot.index, slot.getItem())
++                    );
+                     if (this.getBukkitView().getType() == InventoryType.WORKBENCH || this.getBukkitView().getType() == InventoryType.CRAFTING) {
+-                        serverPlayer.connection
+-                            .send(new ClientboundContainerSetSlotPacket(this.containerId, this.incrementStateId(), 0, this.getSlot(0).getItem()));
++                        UlyxAsyncInventoryUpdates.send(
++                            serverPlayer.connection,
++                            new ClientboundContainerSetSlotPacket(this.containerId, this.incrementStateId(), 0, this.getSlot(0).getItem())
++                        );
+                     }
+                 }

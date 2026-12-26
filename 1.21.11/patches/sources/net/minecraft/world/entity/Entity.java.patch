@@ -162,7 +162,42 @@
 +                && !(this instanceof ServerPlayer)) {
                  return;
              }
-@@ -3671,5 +3748,5 @@
+@@ -3387,11 +3464,27 @@
+                     profilerFiller.push("portal");
+                     this.setPortalCooldown();
+-                    TeleportTransition portalDestination = this.portalProcess.getPortalDestination(serverLevel, this);
+-                    if (portalDestination != null) {
+-                        ServerLevel level = portalDestination.newLevel();
+-                        if (serverLevel.isAllowedToEnterPortal(level) && (level.dimension() == serverLevel.dimension() || this.canTeleport(serverLevel, level))
+-                            )
+-                         {
+-                            this.teleport(portalDestination);
++                    if (org.ulyxspigot.ulyxspigot.async.UlyxParallelWorldTicker.isInParallelFanOut()) {
++                        PortalProcessor pendingPortal = this.portalProcess;
++                        serverLevel.ulyx$enqueueBarrierOp("portal-transfer", srv -> {
++                            if (!this.isAlive() || this.isRemoved() || this.level() != serverLevel || pendingPortal == null) {
++                                return;
++                            }
++                            TeleportTransition portalDestination = pendingPortal.getPortalDestination(serverLevel, this);
++                            if (portalDestination != null) {
++                                ServerLevel level = portalDestination.newLevel();
++                                if (serverLevel.isAllowedToEnterPortal(level) && (level.dimension() == serverLevel.dimension() || this.canTeleport(serverLevel, level))) {
++                                    this.teleport(portalDestination);
++                                }
++                            }
++                        });
++                    } else {
++                        TeleportTransition portalDestination = this.portalProcess.getPortalDestination(serverLevel, this);
++                        if (portalDestination != null) {
++                            ServerLevel level = portalDestination.newLevel();
++                            if (serverLevel.isAllowedToEnterPortal(level) && (level.dimension() == serverLevel.dimension() || this.canTeleport(serverLevel, level))
++                                )
++                             {
++                                this.teleport(portalDestination);
++                            }
+                         }
+                     }
+@@ -3671,5 +3764,5 @@
  
      protected static void sendBubbleColumnParticles(Level level, BlockPos pos) {
 -        if (level instanceof ServerLevel serverLevel) {

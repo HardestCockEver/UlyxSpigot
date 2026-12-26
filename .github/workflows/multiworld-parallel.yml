@@ -1,0 +1,64 @@
+name: Multi-World Parallel Check
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'integration/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: multiworld-parallel-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  multiworld:
+    name: 4-world Parallel World Ticking probe (${{ matrix.mc }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mc: '1.21.11'
+            java: '21'
+          - mc: '26.2'
+            java: '25'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Java ${{ matrix.java }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install build tools & PyYAML
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends curl patch
+          python3 -m pip install --quiet pyyaml
+
+      - name: Build & test (${{ matrix.mc }})
+        run: |
+          python3 build.py --mc "${{ matrix.mc }}"
+          python3 test.py --mc "${{ matrix.mc }}"
+
+      - name: Run 4-world live probe (${{ matrix.mc }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          EULA_FILE="$(mktemp /tmp/ulyx-mw-eula-XXXXXX.txt)"
+          trap 'rm -f "$EULA_FILE"' EXIT
+          printf 'eula=true\n' > "$EULA_FILE"
+          python3 tools-sv/integration/test_multiworld_parallel.py "$EULA_FILE" --mc "${{ matrix.mc }}"

@@ -35,6 +35,8 @@ DEFAULT_TESTS = [
     "MiningPatternRegression",
     "net.minecraft.world.level.block.entity.FurnaceRegression",
     "RuntimeBugFixesRegression",
+    "ParallelWorldScratchRegression",
+    "WorldOwnershipGuardRegression",
     "ConfigUsageAudit",
 ]
 

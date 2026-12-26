@@ -1,58 +1,32 @@
 # Nguồn gốc cây mã đã nhập (provenance)
 
-Ngày 26/12/2026, repo này được bổ sung chọn lọc từ cây fork cha
-`/storage/emulated/0/UlyxSpigot` (đường dẫn cục bộ trên điện thoại, không nằm
-trong Git). Nguyên tắc: giữ nguyên mọi tệp mới hơn của repo 0.1.0 khi trùng
-lặp, chỉ sao chép phần còn thiếu, và không đưa bí mật hay dữ liệu runtime vào
-Git. Repo chính thức vẫn là repo này; thư mục cha không còn là nguồn chuẩn.
+## Cập nhật 27/12/2026 — Tái cấu trúc đa phiên bản (`1.21.11/` & `26.2/`) và dọn gọn tối đa
 
-## Những gì đã nhập
+Để tách bạch từng phiên bản Minecraft, cập nhật Paper tự động và giảm mạnh dung lượng repo, toàn bộ cây mã được tái tổ chức trực tiếp tại gốc thành:
 
-- **Toàn bộ cây nguồn Paper** (`paper-api/src`, `paper-server/src`,
-  `paper-generator`, `build-data`, Gradle metadata) làm tham chiếu và metadata
-  của dự án. Bản build tùy chỉnh không biên dịch toàn bộ cây này: nó dùng
-  `tools-sv/paper.list` + `tools-sv/extra.list`, giải nén từ JAR Paper #133
-  đã ghim và áp patch trong `paper-server/patches/sources/` (xem
-  [OPTIMIZATIONS.md](OPTIMIZATIONS.md)).
-- **`fork/`** — bản gương cũ của mã tùy chỉnh. 16 tệp khác bản hiện tại đã
-  được đồng bộ sang mã 0.1.0 của repo (gồm `UlyxConfig`, các lớp async,
-  bộ giới hạn, bộ lọc gói tin, dispatcher virtual thread và
-  `ulyxspigot.yml`, nay thêm cả `metrics/UlyxMetrics.java`). `fork/` chỉ để
-  đối chiếu, không phải nguồn chuẩn và không tham gia bản build.
-- **`scripts/` và `test-plugin/`** — script phụ trợ và plugin kiểm tra mẫu từ
-  cây cha, giữ nguyên để tham chiếu/kiểm thử thêm.
-- **`sv-source/`** — mã đã giải nén (decompile) từ một JAR tham chiếu
-  (API loader/server). Đây **không phải** mã nguồn chính thức của
-  UniverseSpigot và không mang thương hiệu đó. Nó dùng để đối chiếu hành vi,
-  bị loại khỏi bản build, và quyền vẫn thuộc các tác giả gốc. Không phát hành
-  lại như nguồn chính thức.
-- **Tài liệu gốc của Paper** (`CONTRIBUTING.md`, `README-Paper.md`,
-  `SECURITY.md`, các tệp `build.gradle.kts`, `.editorconfig`,
-  `.gitattributes`) từ cây cha.
+- **`1.21.11/`** — Paper `1.21.11` `#133` (`STABLE`, JDK `21`, Vineflower `1.11.2`): `version.json`, `lists/{paper.list, extra.list, sources.txt}`, `patches/sources/` (`122` patch), `src/main/java/` (`41` tệp server tùy chỉnh), `src/main/resources/configurations/{ulyxspigot.yml, pufferfish.yml}`, `api-src/main/java/` (`5` tệp API SIMD/Map).
+- **`26.2/`** — Paper `26.2` `#135` (`STABLE`, JDK `25`, Vineflower `1.12.0`, SHA-256 `1dfcfe974395734fa467ce620661c7623d05ba83670de0529b1fbd63ff548b9d`, protocol `776`): cùng cấu trúc `122` patch, `41` tệp server tùy chỉnh, `5` tệp API SIMD/Map và thư mục `test-src/` cho các override test đặc thù `26.2`.
+- **`tools-sv/`** — hạ tầng build/test/verify/branding/probe dùng chung cho mọi phiên bản.
+- **`update-paper.py`** — tự động truy vấn bản Paper mới qua PaperMC Fill v3 (`https://fill.papermc.io/v3/projects/paper/...`).
 
-## Những gì cố ý không nhập
+**Đã gỡ bỏ hoàn toàn khỏi Git** (giảm từ `5.806` tệp theo dõi trên `main` xuống `277` tệp sau Phase 1 và `0` tệp `.jar` được theo dõi):
+- `sv-source/` (bản decompile tham chiếu không đi vào build)
+- `fork/` (bản gương cũ)
+- Cây nguồn `paper-api/` và `paper-server/` đầy đủ không tham gia build tùy chỉnh
+- `paper-generator/`, `build-data/`, `test-plugin/`, `scripts/`, `gradle/` wrapper cùng `gradle/wrapper/gradle-wrapper.jar` (đã xóa ngoại lệ trong `.gitignore`), `CONTRIBUTING.md`, `README-Paper.md`, `SECURITY.md`
 
-- `smoke/` và `work/` (thư mục runtime/build sinh tự động, hàng trăm MB):
-  bị `.gitignore` loại và được tạo lại khi build.
-- JAR/ZIP ở gốc và mọi `*.jar` sinh từ build. Ngoại lệ duy nhất là
-  `gradle/wrapper/gradle-wrapper.jar` được giữ lại qua ngoại lệ trong
-  `.gitignore`.
-- `.github/` của thư mục cha (workflow CI upstream của Paper): repo này dùng
-  workflow riêng trong `.github/workflows/` (CI, release, KingHost).
-- Toàn bộ patch stack upstream của cây cha (`patches/features`,
-  `patches/resources`, `patches/ulyx/hooks.patch`): bản build tùy chỉnh chỉ
-  áp các patch per-file trong `paper-server/patches/sources/` với
-  `--fuzz=0`, nên đưa thêm patch stack upstream sẽ áp dụng trùng/không khớp.
-  Hai lớp `DebugCommand` và `BrewingStandMenu` nằm trong `tools-sv/paper.list`
-  và được biên dịch từ bản giải nén gốc chưa patch — có chủ đích.
-- Bí mật, khóa API, world, log và dữ liệu người dùng. Quét sơ bộ không tìm
-  thấy thông tin đăng nhập nào trong phần mới nhập; các kết quả khớp kiểu
-  `password` trong `settings.gradle.kts` chỉ là tên biến/thuộc tính Gradle
-  đọc từ môi trường, không chứa giá trị.
+---
+
+## Lịch sử nhập ban đầu (26/12/2026)
+
+Ngày 26/12/2026, repo này được bổ sung chọn lọc từ cây fork cha `/storage/emulated/0/UlyxSpigot` (đường dẫn cục bộ, không nằm trong Git). Nguyên tắc: giữ nguyên mọi tệp mới hơn của repo `0.1.0` khi trùng lặp, chỉ sao chép phần còn thiếu, và không đưa bí mật hay dữ liệu runtime vào Git.
+
+## Những gì cố ý không đưa vào Git
+
+- `smoke/`, `work/`, `evidence*` (thư mục runtime/build sinh tự động)
+- Mọi tệp `*.jar` (`git ls-files "*.jar"` phải luôn rỗng)
+- Bí mật, khóa API, `server_id`, địa chỉ IP, `eula.txt`, world, log và dữ liệu người dùng.
 
 ## Phụ thuộc metrics
 
-bStats được dùng ở dạng artifact chính thức `org.bstats:bstats-base:3.2.1`,
-ghim theo SHA-256 trong `tools-sv/materialize.py`, nhúng nguyên trạng
-(không relocate) vào server JAR với `skipRelocateCheck=true`. Giấy phép MIT
-của bStats nằm trong `licenses/BSTATS-LICENSE.txt` và được nhúng cùng JAR.
+bStats được dùng ở dạng artifact chính thức `org.bstats:bstats-base:3.2.1`, ghim theo SHA-256 trong `tools-sv/materialize.py`, nhúng nguyên trạng (không relocate) vào server JAR với `skipRelocateCheck=true`. Giấy phép MIT của bStats nằm trong [`licenses/BSTATS-LICENSE.txt`](licenses/BSTATS-LICENSE.txt) và được nhúng cùng JAR.

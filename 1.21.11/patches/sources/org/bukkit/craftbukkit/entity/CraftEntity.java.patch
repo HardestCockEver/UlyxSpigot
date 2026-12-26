@@ -13,13 +13,20 @@
 +    static final PointersSupplier<org.bukkit.entity.Entity> POINTERS_SUPPLIER = PointersSupplier.<org.bukkit.entity.Entity>builder()
          .resolving(Identity.DISPLAY_NAME, CommandSender::name)
          .resolving(Identity.UUID, org.bukkit.entity.Entity::getUniqueId)
-@@ -287,3 +288,3 @@
+@@ -286,5 +287,5 @@
+ 
      public boolean teleport(Location location, TeleportCause cause) {
 -        return this.teleport(location, cause);
 +        return this.teleport(location, cause, new TeleportFlag[0]);
      }
-@@ -300,26 +301,30 @@
+ 
+@@ -299,27 +300,35 @@
+     protected boolean teleport0(Location location, TeleportCause cause, TeleportFlag... flags) {
          Entity entity = this.getHandle();
++        net.minecraft.server.level.ServerLevel targetLevel = ((CraftWorld)location.getWorld()).getHandle();
++        if (entity.level() != targetLevel && Thread.currentThread() instanceof org.ulyxspigot.ulyxspigot.async.UlyxWorldTickThread) {
++            throw new IllegalStateException("Cross-world synchronous teleport from " + entity.level().dimension().identifier() + " to " + targetLevel.dimension().identifier() + " on parallel world worker. Use teleportAsync() or add one world to experimental.parallel-world-ticking.pinned-coordinator-worlds.");
++        }
          if (entity.isAlive() && entity.valid) {
 -            Set<Relative> relativeFlags = EnumSet.noneOf(Relative.class);
 -
@@ -69,21 +76,21 @@
 -                != null;
          } else {
              return false;
-@@ -337,5 +342,5 @@
+@@ -337,5 +346,5 @@
      }
  
 -    public static @Nullable Relative deltaRelativeToAPI(Relative nmsFlag) {
 +    public static io.papermc.paper.entity.TeleportFlag.@Nullable Relative deltaRelativeToAPI(Relative nmsFlag) {
          return switch (nmsFlag) {
              case DELTA_X -> io.papermc.paper.entity.TeleportFlag.Relative.VELOCITY_X;
-@@ -538,5 +543,5 @@
+@@ -538,5 +547,5 @@
  
      public UUID getUniqueId() {
 -        return (R)this.entity.getUUID();
 +        return this.entity.getUUID();
      }
  
-@@ -702,5 +707,5 @@
+@@ -702,5 +711,5 @@
  
      public @NotNull Component name() {
 -        return (R)PaperAdventure.asAdventure(this.getHandle().getName());

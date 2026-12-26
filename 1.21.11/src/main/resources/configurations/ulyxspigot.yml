@@ -287,6 +287,22 @@ experimental:
   netty-transport-type: EPOLL
   # Pre-starts enabled command-logging, tab-completion and authenticator virtual workers.
   prestartVirtualThreads: false
+  parallel-world-ticking:
+    # Experimental: tick independent loaded worlds concurrently using per-tick world leases
+    # and a deterministic coordinator end-of-tick barrier. Keep false by default.
+    # Requires server restart when changed (listed in reload-blocked options).
+    enabled: false
+    # Dedicated worker threads for non-coordinator worlds during parallel ticks.
+    # 0 = auto: clamp(min(loadedWorlds - 1, availableProcessors / 2), 1, 4).
+    threads: 0
+    # Minimum number of eligible unpinned worlds before fanning out to worker threads.
+    min-active-worlds: 2
+    # Optional average server MSPT threshold (0.0..50.0) required before enabling fan-out.
+    # 0.0 enables fan-out whenever enabled and >= min-active-worlds are loaded.
+    min-average-mspt: 0.0
+    # World names or dimension IDs (e.g. [world_minigame]) forced to tick sequentially
+    # on the coordinator thread after the parallel batch for legacy cross-world sync plugins.
+    pinned-coordinator-worlds: []
 
 developer:
   # Allows the recalculation of out of bounds region files to allow instantaneous region pasting.
