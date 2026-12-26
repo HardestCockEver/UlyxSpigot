@@ -272,18 +272,21 @@ def prepare_bot_runner(work_dir: Path) -> Path:
     return bot_dir
 
 
-def build_profile_configs(profile: str) -> tuple[dict, dict, dict]:
+def build_profile_configs(profile: str, target: str = "local") -> tuple[dict, dict, dict]:
     """Return (ulyx_cfg, paper_global_cfg, paper_world_cfg) for the named profile."""
     ulyx_cfg = yaml.safe_load(ULYX_TEMPLATE.read_text(encoding="utf-8"))
     ulyx_cfg["metrics"]["enabled"] = False
 
+    is_wan = target == "kinghost"
     paper_global = {
         "_version": 31,
         "misc": {
-            "max-joins-per-tick": 15,
+            "max-joins-per-tick": 2 if is_wan else 15,
         },
         "chunk-loading-basic": {
-            "player-max-chunk-send-rate": 75.0,
+            # Pace per-player chunk streaming across the 230ms VN->US trans-Pacific link so kernel SO_SNDBUF
+            # never bufferbloats ahead of in-band KeepAlive and GrimAC/PacketEvents Ping transactions.
+            "player-max-chunk-send-rate": 10.0 if is_wan else 75.0,
         },
     }
     paper_world: dict = {
@@ -383,9 +386,9 @@ def patch_properties_for_kinghost(original_bytes: bytes | None, level_name: str,
         "online-mode": "false",
         "enforce-secure-profile": "false",
         "max-players": "120",
-        "view-distance": "6",
+        "view-distance": "4",
         "simulation-distance": "4",
-        "network-compression-threshold": "256",
+        "network-compression-threshold": "64",
         "spawn-protection": "0",
         "pause-when-empty-seconds": "-1",
         "allow-flight": "false",
@@ -447,6 +450,7 @@ class SwarmController:
         connect_timeout_ms: int = 25000,
         spawn_timeout_ms: int = 120000,
         settle_timeout_ms: int = 15000,
+        view_distance: int = 0,
         floor_y: int | None = None,
     ):
         node_bin = shutil.which("node")
@@ -487,6 +491,8 @@ class SwarmController:
             "--settle-timeout-ms",
             str(settle_timeout_ms),
         ]
+        if view_distance > 0:
+            cmd.extend(["--view-distance", str(int(view_distance))])
         if floor_y is not None:
             cmd.extend(["--floor-y", str(int(floor_y))])
         self.proc = subprocess.Popen(
@@ -595,12 +601,13 @@ class MultiSwarmController:
         shard_count = max(1, min(max_shards, (bots + 9) // 10))
         self.shards: list[SwarmController] = []
         offset = 0
-        agg_delay_ms = 200 if remote_wan else 65
+        agg_delay_ms = 550 if remote_wan else 65
         per_shard_delay = max(75, agg_delay_ms * shard_count)
         join_retries = 1 if remote_wan else 0
-        connect_timeout_ms = 25000 if remote_wan else 20000
-        spawn_timeout_ms = 75000 if remote_wan else 120000
-        settle_timeout_ms = 35000 if remote_wan else 15000
+        connect_timeout_ms = 30000 if remote_wan else 20000
+        spawn_timeout_ms = 90000 if remote_wan else 120000
+        settle_timeout_ms = 40000 if remote_wan else 15000
+        view_distance = 4 if remote_wan else 0
         for s in range(shard_count):
             count = (bots - offset) // (shard_count - s)
             if count <= 0:
@@ -619,6 +626,7 @@ class MultiSwarmController:
                     connect_timeout_ms=connect_timeout_ms,
                     spawn_timeout_ms=spawn_timeout_ms,
                     settle_timeout_ms=settle_timeout_ms,
+                    view_distance=view_distance,
                     floor_y=floor_y,
                 )
             )
@@ -1204,7 +1212,7 @@ def execute_four_phases(
         host=host,
         port=port,
         bots=bots,
-        max_shards=4,
+        max_shards=5 if remote_wan else 4,
         remote_wan=remote_wan,
         floor_y=floor_y,
     )
@@ -1213,7 +1221,7 @@ def execute_four_phases(
     effective_bots = bots
     firewall_capped = False
     try:
-        spawn_timeout_s = 240.0 if remote_wan else 150.0
+        spawn_timeout_s = 300.0 if remote_wan else 150.0
         spawn_ev = swarm.wait_for_all_spawned(timeout=spawn_timeout_s)
         spawned = int(spawn_ev.get("spawned", 0))
         active = int(spawn_ev.get("active", 0))
@@ -1684,7 +1692,7 @@ def run_kinghost_suite(jar_path: Path, bots: int, profiles: list[str], run_id: s
                         time.sleep(1.0)
                         client.delete([folder], root="/")
 
-                ulyx_cfg, paper_global, paper_world = build_profile_configs(profile)
+                ulyx_cfg, paper_global, paper_world = build_profile_configs(profile, target="kinghost")
                 client.write_file("server.properties", bench_props)
                 client.write_file("bukkit.yml", build_bukkit_yml())
                 client.write_file("config/paper-global.yml", yaml.safe_dump(paper_global, sort_keys=False).encode("utf-8"))

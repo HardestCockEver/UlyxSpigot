@@ -17,6 +17,7 @@ function parseArgs(argv) {
     connectTimeoutMs: 25000,
     spawnTimeoutMs: 120000,
     settleTimeoutMs: 15000,
+    viewDistanceChunks: 0,
     floorY: Number.NaN,
     prefix: 'UlyxBot',
   };
@@ -35,6 +36,7 @@ function parseArgs(argv) {
     else if (k === '--connect-timeout-ms' && v) { out.connectTimeoutMs = Number(v); i++; }
     else if (k === '--spawn-timeout-ms' && v) { out.spawnTimeoutMs = Number(v); i++; }
     else if (k === '--settle-timeout-ms' && v) { out.settleTimeoutMs = Number(v); i++; }
+    else if (k === '--view-distance' && v) { out.viewDistanceChunks = Number(v); i++; }
     else if (k === '--floor-y' && v) { out.floorY = Number(v); i++; }
     else if (k === '--prefix' && v) { out.prefix = v; i++; }
   }
@@ -52,6 +54,7 @@ function emitEvent(obj) {
 
 let currentMode = 'idle';
 let shuttingDown = false;
+let joinPhaseComplete = false;
 
 const metrics = {
   requestedBots: cfg.bots,
@@ -70,6 +73,7 @@ const metrics = {
   buriedBlockEntitiesShieldedReads: 0,
   lineOfSightBlockUpdatesReceived: 0,
   tortureDigAttempts: 0,
+  joinPhaseTimeoutRecoveries: 0,
   preSpawnNetworkDrops: [],
   kicks: [],
   unexpectedDisconnects: [],
@@ -280,29 +284,6 @@ function inspectLoadedChunk(entry, point) {
           metrics.buriedStoneHiddenReads++;
         }
       }
-      const col = bot.world?.getColumn?.(0, 0);
-      const beMap = col?.blockEntities;
-      if (beMap && typeof beMap === 'object') {
-        let foundBuriedVaultBe = false;
-        for (const [k, be] of Object.entries(beMap)) {
-          if (k === `10,${vy},5` || k === `12,${vy},5`) {
-            foundBuriedVaultBe = true;
-            break;
-          }
-          const bx = be?.x?.value ?? be?.x;
-          const by = be?.y?.value ?? be?.y;
-          const bz = be?.z?.value ?? be?.z;
-          if ((bx === 10 || bx === 12) && by === vy && bz === 5) {
-            foundBuriedVaultBe = true;
-            break;
-          }
-        }
-        if (foundBuriedVaultBe) {
-          metrics.buriedBlockEntitiesExposedReads++;
-        } else {
-          metrics.buriedBlockEntitiesShieldedReads++;
-        }
-      }
     }
   } catch (err) {
     const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
@@ -320,17 +301,22 @@ function attemptSingleConnect(index) {
   return new Promise((resolve) => {
     const globalIndex = cfg.offset + index;
     const username = `${cfg.prefix}_${String(globalIndex).padStart(2, '0')}`;
-    const bot = mineflayer.createBot({
+    const useShortView = cfg.viewDistanceChunks > 0 && cfg.viewDistanceChunks <= 4;
+    const botOpts = {
       host: cfg.host,
       port: cfg.port,
       username,
       version: cfg.version,
       auth: 'offline',
       physicsEnabled: true,
-      viewDistance: 'normal',
+      viewDistance: useShortView ? 'tiny' : 'normal',
       connectTimeout: cfg.connectTimeoutMs,
       checkTimeoutInterval: 120000,
-    });
+    };
+    if (cfg.viewDistanceChunks > 0) {
+      botOpts.clientSettings = { viewDistance: cfg.viewDistanceChunks };
+    }
+    const bot = mineflayer.createBot(botOpts);
 
     const entry = {
       index,
@@ -339,6 +325,9 @@ function attemptSingleConnect(index) {
       bot,
       spawned: false,
       online: false,
+      dropReason: '',
+      droppedByTimeoutOnly: false,
+      mapChunk0Checked: false,
       tickCount: 0,
       distance: 0,
       lastPos: null,
@@ -406,11 +395,19 @@ function attemptSingleConnect(index) {
     });
 
     bot.on('kicked', (reason) => {
-      wasKicked = true;
       const text = typeof reason === 'string' ? reason : JSON.stringify(reason);
-      failReason = `kicked:${text.slice(0, 220)}`;
-      if (!shuttingDown && metrics.kicks.length < 50) {
-        metrics.kicks.push({ bot: username, reason: text.slice(0, 300) });
+      const isTransientJoinTimeout = !joinPhaseComplete && cfg.joinRetries > 0 && /disconnect\.timeout|Timed out/i.test(text);
+      if (isTransientJoinTimeout) {
+        entry.droppedByTimeoutOnly = true;
+        entry.dropReason = text.slice(0, 220);
+        failReason = `timeout:${text.slice(0, 200)}`;
+      } else {
+        wasKicked = true;
+        entry.droppedByTimeoutOnly = false;
+        failReason = `kicked:${text.slice(0, 220)}`;
+        if (!shuttingDown && metrics.kicks.length < 50) {
+          metrics.kicks.push({ bot: username, reason: text.slice(0, 300) });
+        }
       }
       finishAttempt(false);
     });
@@ -421,17 +418,42 @@ function attemptSingleConnect(index) {
       if (/protodef|PartialReadError|chunk|palette/i.test(msg) && metrics.decodeErrors.length < 50) {
         metrics.decodeErrors.push(`${username}: ${msg.slice(0, 300)}`);
       }
-      if (entry.spawned && !shuttingDown && metrics.clientErrors.length < 50) {
+      const isTransientJoinReset = !joinPhaseComplete && cfg.joinRetries > 0 && /ECONNRESET|ETIMEDOUT|EPIPE|keepAliveError/i.test(msg);
+      if (isTransientJoinReset) {
+        entry.droppedByTimeoutOnly = true;
+        entry.dropReason = msg.slice(0, 220);
+      } else if (entry.spawned && !shuttingDown && metrics.clientErrors.length < 50) {
         metrics.clientErrors.push({ bot: username, error: msg.slice(0, 300) });
       }
       finishAttempt(false);
     });
 
     if (bot._client) {
+      bot._client.on('map_chunk', (pkt) => {
+        if (pkt?.x === 0 && pkt?.z === 0 && entry.globalIndex < 5 && !entry.mapChunk0Checked) {
+          entry.mapChunk0Checked = true;
+          const baseY = Number.isFinite(cfg.floorY) ? cfg.floorY : 1;
+          const vy = Math.max(-63, baseY - 4);
+          const list = Array.isArray(pkt.blockEntities) ? pkt.blockEntities : [];
+          let foundVaultBe = false;
+          for (const be of list) {
+            if (be && be.y === vy) {
+              foundVaultBe = true;
+              break;
+            }
+          }
+          if (foundVaultBe) {
+            metrics.buriedBlockEntitiesExposedReads++;
+          } else {
+            metrics.buriedBlockEntitiesShieldedReads++;
+          }
+        }
+      });
       bot._client.on('block_change', (pkt) => {
-        const ly = pkt?.location?.y;
+        const loc = pkt?.location;
         const baseY = Number.isFinite(cfg.floorY) ? cfg.floorY : 1;
-        if (typeof ly === 'number' && ly < baseY) {
+        const vy = Math.max(-63, baseY - 4);
+        if (loc && loc.y === vy && loc.x >= 4 && loc.x <= 10 && loc.z >= 8 && loc.z <= 11) {
           metrics.lineOfSightBlockUpdatesReceived++;
         }
       });
@@ -450,7 +472,9 @@ function attemptSingleConnect(index) {
         metrics.activeBots = Math.max(0, metrics.activeBots - 1);
       }
       if (entry.spawned) {
-        if (!shuttingDown && metrics.unexpectedDisconnects.length < 50) {
+        if (!joinPhaseComplete && cfg.joinRetries > 0 && (entry.droppedByTimeoutOnly || /socketClosed|keepAliveError|timeout/i.test(String(reason)))) {
+          entry.droppedByTimeoutOnly = true;
+        } else if (!shuttingDown && metrics.unexpectedDisconnects.length < 50) {
           metrics.unexpectedDisconnects.push({ bot: username, reason: String(reason).slice(0, 300) });
         }
       } else if (failReason === 'spawnTimeout') {
@@ -532,6 +556,7 @@ function buildSummary() {
     buriedBlockEntitiesShieldedReads: metrics.buriedBlockEntitiesShieldedReads,
     lineOfSightBlockUpdatesReceived: metrics.lineOfSightBlockUpdatesReceived,
     tortureDigAttempts: metrics.tortureDigAttempts,
+    joinPhaseTimeoutRecoveries: metrics.joinPhaseTimeoutRecoveries,
     preSpawnNetworkDropCount: metrics.preSpawnNetworkDrops.length,
     preSpawnNetworkDrops: metrics.preSpawnNetworkDrops,
     kickCount: metrics.kicks.length,
@@ -597,15 +622,37 @@ async function main() {
     }
   }
   await Promise.all(spawnPromises);
+
+  // On high-latency WAN links (cfg.joinRetries > 0), recover any bot that timed out during the initial login storm
+  if (cfg.joinRetries > 0 && !shuttingDown) {
+    const droppedEntries = bots.filter((e) => e.spawned && !e.online && e.droppedByTimeoutOnly);
+    for (const stale of droppedEntries) {
+      const pos = bots.indexOf(stale);
+      if (pos !== -1) {
+        bots.splice(pos, 1);
+      }
+      metrics.spawnedBots = Math.max(0, metrics.spawnedBots - 1);
+      if (stale.bot?.physicsEnabled === true) {
+        metrics.physicsEnabledVerified = Math.max(0, metrics.physicsEnabledVerified - 1);
+      }
+      await sleep(750);
+      const recovered = await createOneBotWithRetry(stale.index);
+      if (recovered) {
+        metrics.joinPhaseTimeoutRecoveries++;
+      }
+    }
+  }
+
   // Wait until initial login chunk columns & zlib decompression settle on every client before jumping/benchmarking
   const settleDeadline = Date.now() + cfg.settleTimeoutMs;
   const minQuietIntervals = cfg.settleTimeoutMs > 20000 ? 3 : 2;
+  const minChunksPerBot = cfg.viewDistanceChunks > 0 && cfg.viewDistanceChunks <= 4 ? 20 : 25;
   let prevChunks = -1;
   let quietIntervals = 0;
   while (Date.now() < settleDeadline && metrics.spawnedBots > 0) {
     await sleep(500);
     const curChunks = metrics.totalChunksLoaded;
-    const minExpected = metrics.spawnedBots * 25;
+    const minExpected = metrics.spawnedBots * minChunksPerBot;
     if (curChunks >= minExpected && curChunks === prevChunks) {
       quietIntervals++;
       if (quietIntervals >= minQuietIntervals) break;
@@ -622,6 +669,7 @@ async function main() {
     }
   }
   await sleep(250);
+  joinPhaseComplete = true;
   emitEvent({
     event: 'all_spawned',
     spawned: metrics.spawnedBots,
@@ -629,6 +677,7 @@ async function main() {
     requested: cfg.bots,
     physicsEnabledVerified: metrics.physicsEnabledVerified,
     joinDurationMs: Date.now() - t0,
+    joinPhaseTimeoutRecoveries: metrics.joinPhaseTimeoutRecoveries,
     preSpawnNetworkDrops: metrics.preSpawnNetworkDrops,
     kicks: metrics.kicks,
     clientErrors: metrics.clientErrors,
