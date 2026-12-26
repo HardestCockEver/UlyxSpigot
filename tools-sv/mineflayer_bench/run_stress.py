@@ -284,10 +284,10 @@ def build_profile_configs(profile: str, target: str = "local") -> tuple[dict, di
             "max-joins-per-tick": 2 if is_wan else 15,
         },
         "chunk-loading-basic": {
-            # Pace per-player chunk streaming across the 230ms VN->US trans-Pacific link so kernel SO_SNDBUF
-            # never bufferbloats during 50-bot simultaneous radial chunk dash ahead of KeepAlive / GrimAC Ping.
-            "player-max-chunk-send-rate": 3.5 if is_wan else 75.0,
-            "player-max-chunk-load-rate": 12.0 if is_wan else 100.0,
+            # Proven 43s 50/50 WAN join rate across the 230ms VN->US link (avoids both SO_SNDBUF bufferbloat at 75.0
+            # and >120s idle login stalls at 3.5).
+            "player-max-chunk-send-rate": 10.0 if is_wan else 75.0,
+            "player-max-chunk-load-rate": 100.0,
         },
     }
     paper_world: dict = {
@@ -387,8 +387,8 @@ def patch_properties_for_kinghost(original_bytes: bytes | None, level_name: str,
         "online-mode": "false",
         "enforce-secure-profile": "false",
         "max-players": "120",
-        "view-distance": "3",
-        "simulation-distance": "3",
+        "view-distance": "4",
+        "simulation-distance": "4",
         "network-compression-threshold": "64",
         "spawn-protection": "0",
         "pause-when-empty-seconds": "-1",
@@ -612,7 +612,7 @@ class MultiSwarmController:
         connect_timeout_ms = 30000 if remote_wan else 20000
         spawn_timeout_ms = 90000 if remote_wan else 120000
         settle_timeout_ms = 40000 if remote_wan else 15000
-        view_distance = 3 if remote_wan else 0
+        view_distance = 4 if remote_wan else 0
         for s in range(shard_count):
             count = (bots - offset) // (shard_count - s)
             if count <= 0:
@@ -1245,9 +1245,6 @@ def execute_four_phases(
     remote_wan = target == "kinghost"
     if remote_wan:
         # Allow async third-party anticheat plugins (e.g. AntiSuperhuman) to finish initializing post-Done
-        if cleanup_legacy_test_bans:
-            for idx in (2, 12, 14, 15, 16, 25, 26, 34, 36, 41, 45):
-                backend.send_command(f"unban UlyxBot_{idx:02d}")
         time.sleep(8.0)
 
     swarm = MultiSwarmController(

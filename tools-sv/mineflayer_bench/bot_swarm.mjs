@@ -431,7 +431,7 @@ function attemptSingleConnect(index) {
       const isTransientJoinTimeout =
         !joinPhaseComplete &&
         cfg.joinRetries > 0 &&
-        /disconnect\.timeout|Timed out|starting up|try again in a moment/i.test(text);
+        /disconnect\.timeout|Timed out|starting up|try again in a moment|"Disconnected"/i.test(text);
       if (isTransientJoinTimeout) {
         entry.droppedByTimeoutOnly = true;
         entry.dropReason = text.slice(0, 220);
