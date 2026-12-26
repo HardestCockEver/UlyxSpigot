@@ -6,7 +6,11 @@ import io.papermc.paper.antixray.ChunkPacketInfo;
 import io.papermc.paper.configuration.WorldConfiguration;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.io.File;
+import java.io.FileDescriptor;
+import java.io.FileOutputStream;
+import java.io.PrintStream;
 import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -82,6 +86,7 @@ public final class BlockEntityShieldRegression {
     private static final File CONFIG_FILE = new File("ulyxspigot/ulyxspigot.yml");
 
     public static void main(String[] args) throws Exception {
+        PrintStream rawOut = new PrintStream(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8);
         // Set before ClientboundLevelChunkPacketData class initialization so overflow extraPackets are exercised cleanly.
         System.setProperty("Paper.excessiveTELimit", "7");
         SharedConstants.tryDetectVersion();
@@ -103,7 +108,8 @@ public final class BlockEntityShieldRegression {
             resetConfigToShippedDefaults();
         }
 
-        System.out.println("PASS: BlockEntityShield config defaults, wire-level chunk filtering, overflow extraPackets, bypass, and reveal packet order");
+        rawOut.println("PASS: BlockEntityShield config defaults, wire-level chunk filtering, overflow extraPackets, bypass, and reveal packet order");
+        rawOut.flush();
     }
 
     private static void verifyConfigDefaultsAndRegistryTypes() throws Exception {
