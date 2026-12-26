@@ -177,7 +177,7 @@ function applyModeOnTick(entry) {
     bot.setControlState('sneak', false);
     bot.setControlState('forward', true);
     bot.setControlState('sprint', true);
-    bot.setControlState('jump', (t + globalIndex) % 11 < 2);
+    bot.setControlState('jump', Boolean(bot.entity.onGround) && (t + globalIndex) % 18 === 0);
   } else if (currentMode === 'torture_packets') {
     // Metadata toggles (sprint), look sweeps, valid hotbar switches (0..8), and arm swings
     bot.setControlState('sneak', false);
@@ -210,11 +210,21 @@ function inspectLoadedChunk(entry, point) {
     if (bSurface && bDeep && bMid) {
       metrics.totalChunkPaletteReads += 3;
     }
-    // Check the buried vault at chunk (0, 0) coordinate (5, baseY - 4, 5)
+    // Check the buried 4-ore vault signature at chunk (0, 0) coordinates (5..8, baseY - 4, 5).
+    // Matching all 4 real vault ores avoids the 1/28 single-block random fake diamond_ore collision under EngineMode.OBFUSCATE.
     if (point.x === 0 && point.z === 0 && entry.globalIndex < 5) {
-      const vaultBlock = bot.blockAt(new Vec3(5, Math.max(-63, baseY - 4), 5), false);
-      if (vaultBlock) {
-        if (vaultBlock.name === 'diamond_ore') {
+      const vy = Math.max(-63, baseY - 4);
+      const v0 = bot.blockAt(new Vec3(5, vy, 5), false);
+      const v1 = bot.blockAt(new Vec3(6, vy, 5), false);
+      const v2 = bot.blockAt(new Vec3(7, vy, 5), false);
+      const v3 = bot.blockAt(new Vec3(8, vy, 5), false);
+      if (v0 && v1 && v2 && v3) {
+        if (
+          v0.name === 'diamond_ore' &&
+          v1.name === 'deepslate_diamond_ore' &&
+          v2.name === 'gold_ore' &&
+          v3.name === 'iron_ore'
+        ) {
           metrics.buriedDiamondExposedReads++;
         } else {
           metrics.buriedStoneHiddenReads++;

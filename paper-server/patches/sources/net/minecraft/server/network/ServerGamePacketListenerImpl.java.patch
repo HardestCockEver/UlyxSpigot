@@ -30,14 +30,14 @@
          this.knownMovePacketCount = this.receivedMovePacketCount;
          if (this.clientIsFloating && !this.player.isSleeping() && !this.player.isPassenger() && !this.player.isDeadOrDying()) {
 -            if (++this.aboveGroundTickCount > this.getMaximumFlyingTicks(this.player)) {
-+            if (this.player.level().moonrise$getPlayerChunkLoader().isChunkSent(this.player, this.player.chunkPosition().x, this.player.chunkPosition().z) && ++this.aboveGroundTickCount > this.getMaximumFlyingTicks(this.player)) {
++            if (this.awaitingPositionFromClient == null && this.player.level().moonrise$getPlayerChunkLoader().isChunkSent(this.player, this.player.chunkPosition().x, this.player.chunkPosition().z) && ++this.aboveGroundTickCount > this.getMaximumFlyingTicks(this.player)) {
                  this.disconnect(GlobalConfiguration.get().messages.kick.flyingPlayer, Cause.FLYING_PLAYER);
                  return true;
 @@ -504,5 +510,5 @@
              this.vehicleLastGoodZ = this.lastVehicle.getZ();
              if (this.clientVehicleIsFloating && this.lastVehicle.getControllingPassenger() == this.player) {
 -                if (++this.aboveGroundVehicleTickCount > this.getMaximumFlyingTicks(this.lastVehicle)) {
-+                if (this.player.level().moonrise$getPlayerChunkLoader().isChunkSent(this.player, this.lastVehicle.chunkPosition().x, this.lastVehicle.chunkPosition().z) && ++this.aboveGroundVehicleTickCount > this.getMaximumFlyingTicks(this.lastVehicle)) {
++                if (this.awaitingPositionFromClient == null && this.player.level().moonrise$getPlayerChunkLoader().isChunkSent(this.player, this.lastVehicle.chunkPosition().x, this.lastVehicle.chunkPosition().z) && ++this.aboveGroundVehicleTickCount > this.getMaximumFlyingTicks(this.lastVehicle)) {
                      this.disconnect(GlobalConfiguration.get().messages.kick.flyingVehicle, Cause.FLYING_VEHICLE);
                      return true;
 @@ -693,5 +699,5 @@
@@ -210,6 +210,13 @@
 +                                        if (d7 - d6 > Math.max((double)f2, Mth.square(SpigotConfig.movedTooQuicklyMultiplier * (i * speed)))) {
                                              PlayerFailMoveEvent event = this.fireFailMove(FailReason.MOVED_TOO_QUICKLY, d, d1, d2, f, f1, true);
                                              if (!event.isAllowed()) {
+@@ -1871,5 +1893,5 @@
+             }
+ 
+-            this.justTeleported = true;
++            this.justTeleported = true; this.clientIsFloating = false; this.clientVehicleIsFloating = false; this.resetFlyingTicks();
+             this.awaitingTeleportTime = this.tickCount;
+             if (++this.awaitingTeleport == Integer.MAX_VALUE) {
 @@ -2247,5 +2269,5 @@
      }
  

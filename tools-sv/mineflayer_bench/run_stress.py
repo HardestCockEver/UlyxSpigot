@@ -480,9 +480,9 @@ class MultiSwarmController:
     chunk decompression while driving all bots concurrently against the server.
     """
 
-    def __init__(self, bot_dir: Path, host: str, port: int, bots: int, max_shards: int = 4):
+    def __init__(self, bot_dir: Path, host: str, port: int, bots: int, max_shards: int = 5):
         self.total_bots = bots
-        shard_count = max(1, min(max_shards, (bots + 11) // 12))
+        shard_count = max(1, min(max_shards, (bots + 9) // 10))
         self.shards: list[SwarmController] = []
         offset = 0
         # Spread joins across shards so aggregate join rate stays ~12-15 bots/sec
