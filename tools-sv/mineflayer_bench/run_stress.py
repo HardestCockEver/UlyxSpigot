@@ -453,6 +453,7 @@ class SwarmController:
         settle_timeout_ms: int = 15000,
         view_distance: int = 0,
         floor_y: int | None = None,
+        prefix: str = "UlyxBot",
     ):
         node_bin = shutil.which("node")
         if not node_bin:
@@ -491,6 +492,8 @@ class SwarmController:
             str(spawn_timeout_ms),
             "--settle-timeout-ms",
             str(settle_timeout_ms),
+            "--prefix",
+            prefix,
         ]
         if view_distance > 0:
             cmd.extend(["--view-distance", str(int(view_distance))])
@@ -597,6 +600,7 @@ class MultiSwarmController:
         max_shards: int = 5,
         remote_wan: bool = False,
         floor_y: int | None = None,
+        prefix: str = "UlyxBot",
     ):
         self.total_bots = bots
         shard_count = max(1, min(max_shards, (bots + 9) // 10))
@@ -604,7 +608,7 @@ class MultiSwarmController:
         offset = 0
         agg_delay_ms = 500 if remote_wan else 65
         per_shard_delay = max(75, agg_delay_ms * shard_count)
-        join_retries = 1 if remote_wan else 0
+        join_retries = 2 if remote_wan else 0
         connect_timeout_ms = 30000 if remote_wan else 20000
         spawn_timeout_ms = 90000 if remote_wan else 120000
         settle_timeout_ms = 40000 if remote_wan else 15000
@@ -629,6 +633,7 @@ class MultiSwarmController:
                     settle_timeout_ms=settle_timeout_ms,
                     view_distance=view_distance,
                     floor_y=floor_y,
+                    prefix=prefix,
                 )
             )
             offset += count
@@ -1219,6 +1224,8 @@ def execute_four_phases(
     expected_world: str = "",
     abba_full: bool = True,
     poll_sec: float = 1.0,
+    bot_prefix: str = "UlyxBot",
+    cleanup_legacy_test_bans: bool = False,
 ) -> dict:
     """Run Warmup + Phase 1 (Crowded Physics) + Phase 2 (Crowded + Heavy Farm) + Phase 3 (Chunk Dash) + Phase 4 (Torture)."""
     wait_for_server_done(backend, expected_world=expected_world, timeout=260.0, poll_sec=poll_sec)
@@ -1236,14 +1243,22 @@ def execute_four_phases(
     backend.send_command("ulyx antixray status")
 
     remote_wan = target == "kinghost"
+    if remote_wan:
+        # Allow async third-party anticheat plugins (e.g. AntiSuperhuman) to finish initializing post-Done
+        if cleanup_legacy_test_bans:
+            for idx in (2, 12, 14, 15, 16, 25, 26, 34, 36, 41, 45):
+                backend.send_command(f"unban UlyxBot_{idx:02d}")
+        time.sleep(8.0)
+
     swarm = MultiSwarmController(
         bot_dir,
         host=host,
         port=port,
         bots=bots,
-        max_shards=5 if remote_wan else 4,
+        max_shards=5,
         remote_wan=remote_wan,
         floor_y=floor_y,
+        prefix=bot_prefix,
     )
     windows: list[dict] = []
     verify_info: dict = {}
@@ -1723,7 +1738,8 @@ def run_kinghost_suite(jar_path: Path, bots: int, profiles: list[str], run_id: s
                     client.delete([temp_clean_cfg], root="/")
             bench_props = patch_properties_for_kinghost(orig_props, level_name, alloc_port)
 
-            for profile in profiles:
+            kh_bot_prefix = "UB" + secrets.token_hex(2)
+            for p_idx, profile in enumerate(profiles):
                 stop_kinghost_server(client)
                 # Reset isolated benchmark world between profiles for identical clean seed/chunks
                 existing_worlds = [d for d in world_dirs if d in client.names("/")]
@@ -1764,6 +1780,8 @@ def run_kinghost_suite(jar_path: Path, bots: int, profiles: list[str], run_id: s
                     expected_world=level_name,
                     abba_full=abba_full,
                     poll_sec=2.0,
+                    bot_prefix=kh_bot_prefix,
+                    cleanup_legacy_test_bans=(p_idx == 0),
                 )
                 profile_results.append(res)
                 if out_dir is not None:

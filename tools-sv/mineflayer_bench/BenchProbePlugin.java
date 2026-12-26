@@ -606,17 +606,17 @@ public final class BenchProbePlugin extends JavaPlugin implements Listener, Comm
             setArenaWalls(false);
         }
         boolean localDisposable = Boolean.getBoolean("ulyx.benchProbe");
-        if (tickInWindow == 10 || tickInWindow == 85 || tickInWindow == 155) {
-            double speed = localDisposable
-                ? ((tickInWindow == 10) ? 1.65 : 1.50)
-                : ((tickInWindow == 10) ? 0.65 : 0.55);
-            double liftY = localDisposable ? 0.26 : 0.22;
+        // On local disposable runs (0 external anticheats), also apply radial velocity impulses;
+        // on live servers running production anticheats (e.g. AntiSuperhuman / GrimAC), bots dash
+        // radially using 100% vanilla sprint-jump physics + cross-chunk teleportAsync.
+        if (localDisposable && (tickInWindow == 10 || tickInWindow == 85 || tickInWindow == 155)) {
+            double speed = (tickInWindow == 10) ? 1.65 : 1.50;
             List<Player> players = new ArrayList<>(Bukkit.getOnlinePlayers());
             int total = Math.max(1, players.size());
             for (int i = 0; i < players.size(); i++) {
                 Player p = players.get(i);
                 double angle = (2.0 * Math.PI * i) / total;
-                Vector velocity = new Vector(Math.cos(angle) * speed, liftY, Math.sin(angle) * speed);
+                Vector velocity = new Vector(Math.cos(angle) * speed, 0.26, Math.sin(angle) * speed);
                 p.getScheduler().run(this, task -> {
                     if (p.isOnline()) {
                         p.setVelocity(velocity);

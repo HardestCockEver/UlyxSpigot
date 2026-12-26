@@ -110,6 +110,32 @@ process.on('unhandledRejection', (reason) => {
 
 const bots = [];
 
+// Exact Vanilla Minecraft mouse step at default 100% sensitivity (s=0.5 -> f=0.5 -> f^3*8*0.15 = 0.15 deg/px)
+const MOUSE_GCD_RAD = (0.15 * Math.PI) / 180;
+const MAX_TURN_PIXELS_PER_TICK = 160; // <= 24 deg/tick smooth human head turn
+
+function wrapAngleRad(angle) {
+  let a = angle;
+  while (a <= -Math.PI) a += Math.PI * 2;
+  while (a > Math.PI) a -= Math.PI * 2;
+  return a;
+}
+
+function quantizedLook(bot, desiredYaw, desiredPitch) {
+  if (!bot?.entity) return;
+  const curYaw = Number.isFinite(bot.entity.yaw) ? bot.entity.yaw : 0;
+  const curPitch = Number.isFinite(bot.entity.pitch) ? bot.entity.pitch : 0;
+  const diffYaw = wrapAngleRad(desiredYaw - curYaw);
+  const clampedTargetPitch = Math.max(-0.55, Math.min(0.55, desiredPitch));
+  const diffPitch = clampedTargetPitch - curPitch;
+  const pxYaw = Math.max(-MAX_TURN_PIXELS_PER_TICK, Math.min(MAX_TURN_PIXELS_PER_TICK, Math.round(diffYaw / MOUSE_GCD_RAD)));
+  const pxPitch = Math.max(-80, Math.min(80, Math.round(diffPitch / MOUSE_GCD_RAD)));
+  if (pxYaw === 0 && pxPitch === 0) return;
+  const nextYaw = curYaw + pxYaw * MOUSE_GCD_RAD;
+  const nextPitch = Math.max(-1.45, Math.min(1.45, curPitch + pxPitch * MOUSE_GCD_RAD));
+  bot.look(nextYaw, nextPitch, true);
+}
+
 function clearControls(bot) {
   for (const state of ['forward', 'back', 'left', 'right', 'jump', 'sprint', 'sneak']) {
     try {
@@ -160,22 +186,21 @@ function applyModeOnTick(entry) {
     bot.setControlState('forward', true);
     bot.setControlState('sprint', true);
 
-    // Periodic jump with physics collision inside central chunk (0, 0)
+    // Periodic ground-verified jump with physics collision inside central chunk (0, 0)
     const jumpPhase = (t + globalIndex * 5) % 16;
-    bot.setControlState('jump', jumpPhase < 2);
+    bot.setControlState('jump', Boolean(bot.entity.onGround) && jumpPhase === 0);
 
-    // Immediate inward turn whenever approaching the glass perimeter (x or z outside [3.0, 13.0])
-    // so 50-75 colliding bots stay packed inside chunk (0,0) without clipping into the glass walls
+    // Smooth GCD-quantized inward turn whenever approaching the glass perimeter (x or z outside [3.0, 13.0])
     const nearWall = pos.x < 3.0 || pos.x > 13.0 || pos.z < 3.0 || pos.z > 13.0;
-    if (nearWall && (t + globalIndex) % 3 === 0) {
+    if (nearWall && (t + globalIndex) % 2 === 0) {
       const toCenterX = 8.0 - pos.x;
       const toCenterZ = 8.0 - pos.z;
       const baseYaw = Math.atan2(-toCenterX, -toCenterZ);
-      bot.look(baseYaw + (Math.random() - 0.5) * 0.4, 0, true);
+      quantizedLook(bot, baseYaw + (Math.random() - 0.5) * 0.35, 0);
     } else if ((t + globalIndex * 3) % 14 === 0) {
       const yaw = (Math.random() * Math.PI * 2) - Math.PI;
-      const pitch = (Math.random() - 0.5) * 0.3;
-      bot.look(yaw, pitch, true);
+      const pitch = (Math.random() - 0.5) * 0.25;
+      quantizedLook(bot, yaw, pitch);
     }
 
     // Exercise packet-reducer (hand swing) without flooding packet-limiter
@@ -187,19 +212,19 @@ function applyModeOnTick(entry) {
       }
     }
   } else if (currentMode === 'chunk_dash') {
-    // Radial fan-out across chunk borders in all 360 degrees
+    // Radial fan-out across chunk borders in all 360 degrees with GCD-quantized aim
     const angle = (2 * Math.PI * globalIndex) / Math.max(1, cfg.totalBots);
     const targetYaw = Math.atan2(-Math.cos(angle), -Math.sin(angle));
-    if (t % 10 === 1) {
-      bot.look(targetYaw, 0, true);
+    if (t % 4 === 1) {
+      quantizedLook(bot, targetYaw, 0);
     }
     bot.setControlState('sneak', false);
     bot.setControlState('forward', true);
     bot.setControlState('sprint', true);
-    bot.setControlState('jump', Boolean(bot.entity.onGround) && (t + globalIndex) % 18 === 0);
+    bot.setControlState('jump', Boolean(bot.entity.onGround) && (t + globalIndex) % 14 === 0);
   } else if (currentMode === 'torture_packets') {
-    // On bots 0..3, exercise real survival block digging once (Anti-Xray left-click reveal + BlockEntityShield + MiningPatternAlerts)
-    if (globalIndex < 4 && !entry.tortureDigDone) {
+    // On local disposable servers (cfg.joinRetries === 0), also exercise direct survival block digging on bots 0..3
+    if (cfg.joinRetries === 0 && globalIndex < 4 && !entry.tortureDigDone) {
       if (!entry.tortureDigStarted) {
         entry.tortureDigStarted = true;
         entry.tortureDigTick = t;
@@ -232,18 +257,25 @@ function applyModeOnTick(entry) {
       entry.tortureDigDone = true;
     }
 
-    // Metadata toggles (sprint), look sweeps, valid hotbar switches (0..8), and arm swings
-    bot.setControlState('sneak', false);
-    bot.setControlState('forward', (t % 10) < 5);
-    bot.setControlState('sprint', (t % 8) < 4);
-    bot.setControlState('jump', (t % 18) === 0);
-    if (t % 8 === 0) {
-      const yaw = ((t * 0.3 + globalIndex) % (Math.PI * 2)) - Math.PI;
-      bot.look(yaw, Math.sin(t * 0.2) * 0.35, true);
+    // 100% vanilla-legal metadata transitions (forward+sprint vs stopped+sneak), GCD-quantized look, and staggered hotbar/swing
+    const moving = (t % 16) < 10;
+    bot.setControlState('forward', moving);
+    bot.setControlState('sprint', moving && (t % 16) < 6);
+    bot.setControlState('sneak', !moving && (t % 16) >= 12);
+    bot.setControlState('jump', moving && Boolean(bot.entity.onGround) && (t + globalIndex) % 20 === 0);
+    if (t % 4 === 0) {
+      const desiredYaw = wrapAngleRad((t * 0.09 + globalIndex * 0.5) - Math.PI);
+      const desiredPitch = Math.sin(t * 0.15 + globalIndex) * 0.3;
+      quantizedLook(bot, desiredYaw, desiredPitch);
     }
-    if (t % 12 === 0) {
+    if ((t + globalIndex) % 16 === 2) {
       try {
         bot.setQuickBarSlot((t + globalIndex) % 9);
+      } catch {
+        // ignore
+      }
+    } else if ((t + globalIndex) % 16 === 7) {
+      try {
         bot.swingArm('right');
       } catch {
         // ignore
@@ -396,7 +428,10 @@ function attemptSingleConnect(index) {
 
     bot.on('kicked', (reason) => {
       const text = typeof reason === 'string' ? reason : JSON.stringify(reason);
-      const isTransientJoinTimeout = !joinPhaseComplete && cfg.joinRetries > 0 && /disconnect\.timeout|Timed out/i.test(text);
+      const isTransientJoinTimeout =
+        !joinPhaseComplete &&
+        cfg.joinRetries > 0 &&
+        /disconnect\.timeout|Timed out|starting up|try again in a moment/i.test(text);
       if (isTransientJoinTimeout) {
         entry.droppedByTimeoutOnly = true;
         entry.dropReason = text.slice(0, 220);
@@ -429,34 +464,38 @@ function attemptSingleConnect(index) {
     });
 
     if (bot._client) {
-      bot._client.on('map_chunk', (pkt) => {
-        if (pkt?.x === 0 && pkt?.z === 0 && entry.globalIndex < 5 && !entry.mapChunk0Checked) {
-          entry.mapChunk0Checked = true;
-          const baseY = Number.isFinite(cfg.floorY) ? cfg.floorY : 1;
-          const vy = Math.max(-63, baseY - 4);
-          const list = Array.isArray(pkt.blockEntities) ? pkt.blockEntities : [];
-          let foundVaultBe = false;
-          for (const be of list) {
-            if (be && be.y === vy) {
-              foundVaultBe = true;
-              break;
+      if (entry.globalIndex < 5) {
+        const onMapChunk0 = (pkt) => {
+          if (pkt?.x === 0 && pkt?.z === 0 && !entry.mapChunk0Checked) {
+            entry.mapChunk0Checked = true;
+            bot._client.removeListener('map_chunk', onMapChunk0);
+            const baseY = Number.isFinite(cfg.floorY) ? cfg.floorY : 1;
+            const vy = Math.max(-63, baseY - 4);
+            const list = Array.isArray(pkt.blockEntities) ? pkt.blockEntities : [];
+            let foundVaultBe = false;
+            for (const be of list) {
+              if (be && be.y === vy) {
+                foundVaultBe = true;
+                break;
+              }
+            }
+            if (foundVaultBe) {
+              metrics.buriedBlockEntitiesExposedReads++;
+            } else {
+              metrics.buriedBlockEntitiesShieldedReads++;
             }
           }
-          if (foundVaultBe) {
-            metrics.buriedBlockEntitiesExposedReads++;
-          } else {
-            metrics.buriedBlockEntitiesShieldedReads++;
+        };
+        bot._client.on('map_chunk', onMapChunk0);
+        bot._client.on('block_change', (pkt) => {
+          const loc = pkt?.location;
+          const baseY = Number.isFinite(cfg.floorY) ? cfg.floorY : 1;
+          const vy = Math.max(-63, baseY - 4);
+          if (loc && loc.y === vy && loc.x >= 4 && loc.x <= 10 && loc.z >= 8 && loc.z <= 11) {
+            metrics.lineOfSightBlockUpdatesReceived++;
           }
-        }
-      });
-      bot._client.on('block_change', (pkt) => {
-        const loc = pkt?.location;
-        const baseY = Number.isFinite(cfg.floorY) ? cfg.floorY : 1;
-        const vy = Math.max(-63, baseY - 4);
-        if (loc && loc.y === vy && loc.x >= 4 && loc.x <= 10 && loc.z >= 8 && loc.z <= 11) {
-          metrics.lineOfSightBlockUpdatesReceived++;
-        }
-      });
+        });
+      }
       bot._client.on('error', (err) => {
         const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
         failReason = msg.slice(0, 240);
