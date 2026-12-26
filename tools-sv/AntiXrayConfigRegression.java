@@ -122,7 +122,8 @@ public final class AntiXrayConfigRegression {
             verifyDefaultFieldsAndRegistryIntegrity(defaults);
             verifyControllerAndWireObfuscation(unsafe, registryAccess);
             verifyYamlGenerationAndExistingConfigPreservation(registryAccess, defaults);
-            System.out.println("PASS: AntiXray 1.21.11 defaults (enabled=false), registry & lighting safety, controller wire obfuscation, and YAML preservation");
+            new java.io.PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), true, java.nio.charset.StandardCharsets.UTF_8)
+                .println("PASS: AntiXray 1.21.11 defaults (enabled=false), registry & lighting safety, controller wire obfuscation, and YAML preservation");
         } finally {
             field(Bukkit.class, "server").set(null, previousBukkitServer);
             field(MinecraftServer.class, "SERVER").set(null, previousServer);

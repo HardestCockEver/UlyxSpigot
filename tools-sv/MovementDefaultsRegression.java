@@ -55,7 +55,8 @@ public final class MovementDefaultsRegression {
         verifyMovementListenerBytecode(latestJar, sourceJar);
         verifyConfigMigrationAndMath();
 
-        System.out.println("PASS: SpigotConfig ASM parity, ServerGamePacketListenerImpl (i * speed) bytecode, 4 spigot.yml migration states and IEEE-754 movement math");
+        new java.io.PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), true, java.nio.charset.StandardCharsets.UTF_8)
+            .println("PASS: SpigotConfig ASM parity, ServerGamePacketListenerImpl (i * speed) bytecode, 4 spigot.yml migration states and IEEE-754 movement math");
     }
 
     private static Path locateSourceJar() throws Exception {

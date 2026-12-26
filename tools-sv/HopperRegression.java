@@ -59,7 +59,8 @@ public final class HopperRegression {
         check(!HopperBlockEntity.isEmptyIdleSource(combined), "pending loot could be skipped");
         check(second.getLootTable() == BuiltInLootTables.SIMPLE_DUNGEON, "idle check generated loot");
         check(!HopperBlockEntity.isEmptyIdleSource(new SimpleContainer(1)), "unknown inventory could be skipped");
-        System.out.println("PASS: hopper backoff deadlines, wake and cooldown isolation, and live double-chest and loot checks");
+        new java.io.PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), true, java.nio.charset.StandardCharsets.UTF_8)
+            .println("PASS: hopper backoff deadlines, wake and cooldown isolation, and live double-chest and loot checks");
     }
 
     private static void check(boolean condition, String message) {

@@ -91,7 +91,8 @@ public final class LineOfSightHiderRegression {
         } finally {
             LineOfSightHider.shutdown();
         }
-        System.out.println("PASS: LineOfSightHider 3D DDA geometry, wire packets, race safety, fail-open and 1/10/30-bot benchmark");
+        new java.io.PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), true, java.nio.charset.StandardCharsets.UTF_8)
+            .println("PASS: LineOfSightHider 3D DDA geometry, wire packets, race safety, fail-open and 1/10/30-bot benchmark");
     }
 
     private static void verifyZeroWorldReferencesInSnapshots() {

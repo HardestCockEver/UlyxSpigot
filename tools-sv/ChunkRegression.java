@@ -83,7 +83,8 @@ public final class ChunkRegression {
         var overflow = (ClientboundBlockEntityDataPacket) deferred.getExtraPackets().getFirst();
         check(overflow.getTag().getIntOr("value", -1) == 2, "overflow update changed after enqueue");
         verifyControllerFallback(fixture);
-        System.out.println("PASS: deferred chunk snapshot, codec parity, overflow block entities and anti-xray controller handoff");
+        new java.io.PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), true, java.nio.charset.StandardCharsets.UTF_8)
+            .println("PASS: deferred chunk snapshot, codec parity, overflow block entities and anti-xray controller handoff");
     }
 
     private static void verifyControllerFallback(TestChunk fixture) throws ReflectiveOperationException {

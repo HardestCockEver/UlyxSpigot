@@ -161,7 +161,7 @@ public final class RuntimeBugFixesRegression {
             UlyxConfig.reload();
         }
 
-        System.out.println(
+        new java.io.PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), true, java.nio.charset.StandardCharsets.UTF_8).println(
             "PASS: Piston retraction (id=1,2), Observer turn-off, Limiter -1 unlimited, UlyxRailOptimizations cache hit, and chunk-sent flying guard"
         );
     }

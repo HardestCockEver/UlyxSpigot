@@ -35,7 +35,8 @@ public final class InventoryRegression {
         } finally {
             tracking.setBoolean(null, original);
         }
-        System.out.println("PASS: inventory sync with tracking off and on, Bukkit writes and mirrors, listeners, suppression and forced sync");
+        new java.io.PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), true, java.nio.charset.StandardCharsets.UTF_8)
+            .println("PASS: inventory sync with tracking off and on, Bukkit writes and mirrors, listeners, suppression and forced sync");
     }
 
     private static void checkBroadcastChanges(boolean enabled) {

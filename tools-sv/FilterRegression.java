@@ -53,7 +53,8 @@ public final class FilterRegression {
                 });
             }
         });
-        System.out.println("PASS: sound and particle packets, both filter modes, spawn boundaries, and mixed bundles");
+        new java.io.PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), true, java.nio.charset.StandardCharsets.UTF_8)
+            .println("PASS: sound and particle packets, both filter modes, spawn boundaries, and mixed bundles");
     }
 
     private static void testSounds() {

@@ -63,7 +63,8 @@ public final class AdaptiveRegression {
             check(allowed > 0 && allowed <= 8 && ticks < 200);
             queue -= Math.min(allowed, queue);
         }
-        System.out.println("PASS: viewer and tick isolation, metadata changes, movement cadence, AI load and queue progress");
+        new java.io.PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), true, java.nio.charset.StandardCharsets.UTF_8)
+            .println("PASS: viewer and tick isolation, metadata changes, movement cadence, AI load and queue progress");
     }
 
     private static void checkTrackerSnapshots() {
@@ -111,7 +112,8 @@ public final class AdaptiveRegression {
         } finally {
             UlyxAsyncTracker.shutdown();
         }
-        System.out.println("PASS: async tracker snapshot, vertical limit, movement and view changes");
+        new java.io.PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), true, java.nio.charset.StandardCharsets.UTF_8)
+            .println("PASS: async tracker snapshot, vertical limit, movement and view changes");
     }
 
     private static void checkMobSnapshots() {
@@ -140,7 +142,8 @@ public final class AdaptiveRegression {
         } finally {
             UlyxAsyncMobSpawning.shutdown();
         }
-        System.out.println("PASS: same-tick mob caps, immutable snapshots, spawn charges and owner-thread updates");
+        new java.io.PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), true, java.nio.charset.StandardCharsets.UTF_8)
+            .println("PASS: same-tick mob caps, immutable snapshots, spawn charges and owner-thread updates");
     }
 
     private static void check(boolean ok) {

@@ -156,7 +156,8 @@ public final class FurnaceRegression {
             UlyxAsyncDataSaving.shutdown();
             bukkitServerField.set(null, previousServer);
         }
-        System.out.println("PASS: idle-furnace-backoff deadlines, 0-tick wakes, smelting equivalence, NBT preservation and ABBA benchmark");
+        new java.io.PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), true, java.nio.charset.StandardCharsets.UTF_8)
+            .println("PASS: idle-furnace-backoff deadlines, 0-tick wakes, smelting equivalence, NBT preservation and ABBA benchmark");
     }
 
     private static void setIdleCap(int maxTicks) throws ReflectiveOperationException {

@@ -74,6 +74,7 @@ public final class PerformanceConfigRegression {
             || UlyxConfig.skipMobSetup(net.minecraft.world.entity.EntityType.COW, true)
             || !UlyxConfig.skipMobSetup(net.minecraft.world.entity.EntityType.SKELETON, true))
             throw new AssertionError("Mob setup filters");
-        System.out.println("PASS: behavior flags, kill credit clamp and entity setup filters");
+        new java.io.PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), true, java.nio.charset.StandardCharsets.UTF_8)
+            .println("PASS: behavior flags, kill credit clamp and entity setup filters");
     }
 }

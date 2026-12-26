@@ -160,7 +160,8 @@ public final class AntiXrayEquivalenceRegression {
             // 4. updateNearbyBlocks exact coordinate set & invocation order across updateRadius = 0, 1, 2, 3 and chunk borders
             int updateCases = verifyUpdateNearbyBlocksEquivalence(paperCtor);
 
-            System.out.println("PASS: AntiXrayEquivalenceRegression verified " + totalByteComparisons
+            new java.io.PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), true, java.nio.charset.StandardCharsets.UTF_8)
+                .println("PASS: AntiXrayEquivalenceRegression verified " + totalByteComparisons
                 + " chunk matrix runs (" + totalBytesVerified + " packet bytes bit-for-bit identical) and "
                 + updateCases + " updateNearbyBlocks coordinate scenarios");
         }

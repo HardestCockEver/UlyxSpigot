@@ -34,7 +34,8 @@ public final class WorldTickRegression {
                 if (ParticlePolicy.inRange(player, x, 64.5, z, radius) != original) throw new AssertionError("distance mismatch");
             }
         }
-        System.out.println("PASS: 20000 Paper distance comparisons, forced and ambient range policies");
+        new java.io.PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), true, java.nio.charset.StandardCharsets.UTF_8)
+            .println("PASS: 20000 Paper distance comparisons, forced and ambient range policies");
         int cap = ServerLevel.ulyxNextTickBudget(4, 40_000_000L, 5_000_000L);
         if (cap != 1 || ServerLevel.ulyxNextTickBudget(1, 100_000_000L, 5_000_000L) < 1
             || ServerLevel.ulyxNextTickBudget(4, 1_000_000L, 5_000_000L) <= cap) {
@@ -56,6 +57,7 @@ public final class WorldTickRegression {
             if (ticks.count() + executed.size() != 3) throw new AssertionError("lost work at " + time);
         }
         if (!executed.equals(List.of("3:high", "6:normal", "9:later"))) throw new AssertionError(executed);
-        System.out.println("PASS: scheduled tick retention, priorities, due times, limiter recovery");
+        new java.io.PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), true, java.nio.charset.StandardCharsets.UTF_8)
+            .println("PASS: scheduled tick retention, priorities, due times, limiter recovery");
     }
 }
