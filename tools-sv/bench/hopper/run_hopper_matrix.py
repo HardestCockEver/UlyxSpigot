@@ -34,8 +34,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[3]
 BENCH_DIR = Path(__file__).resolve().parent
 VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-SERVER_JAR = ROOT / f"UlyxSpigot-{VERSION}.jar"
-TEMPLATE_YML = ROOT / "paper-server/src/main/resources/configurations/ulyxspigot.yml"
+SERVER_JAR = ROOT / f"UlyxSpigot-1.21.11-{VERSION}.jar"
+TEMPLATE_YML = ROOT / "1.21.11/src/main/resources/configurations/ulyxspigot.yml"
 INTEGRATION_SCRIPT = ROOT / "tools-sv/integration/test_transfers.py"
 
 MATRIX = [
@@ -97,7 +97,7 @@ def validate_inputs(eula: Path) -> Path:
         raise SystemExit(f"Refusing EULA inside repository tree: {eula_resolved} (must be in /tmp)")
     if "eula=true" not in eula_resolved.read_text(encoding="utf-8").splitlines():
         raise SystemExit("Provide a temporary accepted eula.txt containing eula=true")
-    for required in (SERVER_JAR, ROOT / "work/source.jar", ROOT / "work/new-api.jar", ROOT / "smoke/libraries", ROOT / "smoke/cache"):
+    for required in (SERVER_JAR, ROOT / "work/1.21.11/source.jar", ROOT / "work/1.21.11/new-api.jar", ROOT / "smoke/1.21.11/libraries", ROOT / "smoke/1.21.11/cache"):
         if not required.exists():
             raise SystemExit(f"Missing build output {required}; run `python3 build.py` first")
     return eula_resolved
@@ -107,11 +107,11 @@ def compile_probe_plugin(work_dir: Path) -> Path:
     classes_dir = work_dir / "classes"
     classes_dir.mkdir(parents=True, exist_ok=True)
     libs = [
-        ROOT / "work/new-api.jar",
-        ROOT / "work/source.jar",
+        ROOT / "work/1.21.11/new-api.jar",
+        ROOT / "work/1.21.11/source.jar",
         ROOT / "tools-sv/annotations.jar",
         ROOT / "tools-sv/checker.jar",
-        *sorted(p for p in (ROOT / "smoke/libraries").rglob("*.jar") if "paper-api-" not in p.name),
+        *sorted(p for p in (ROOT / "smoke/1.21.11/libraries").rglob("*.jar") if "paper-api-" not in p.name),
     ]
     cp = os.pathsep.join(str(p) for p in libs if p.exists())
     subprocess.run(

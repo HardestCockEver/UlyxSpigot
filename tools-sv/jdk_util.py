@@ -179,20 +179,58 @@ def discover_versions(repo_root: Path, selector: str = "all") -> list[Path]:
 
 def download_file(url: str, dest: Path, expected_sha256: str | None = None, user_agent: str = "UlyxSpigot/0.1.0") -> None:
     import hashlib
+    import http.client
+    import random
+    import time
+    import urllib.error
     import urllib.request
+
+    maven_primary = "https://repo.maven.apache.org/maven2/"
+    maven_mirror = "https://maven-central.storage-download.googleapis.com/maven2/"
+    urls = [url]
+    if url.startswith(maven_primary):
+        urls.append(maven_mirror + url[len(maven_primary):])
 
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_suffix(dest.suffix + ".part")
-    req = urllib.request.Request(url, headers={"User-Agent": user_agent})
-    with urllib.request.urlopen(req, timeout=180) as resp, part.open("wb") as fh:
-        while True:
-            chunk = resp.read(1 << 16)
-            if not chunk:
-                break
-            fh.write(chunk)
-    if expected_sha256:
-        actual = hashlib.sha256(part.read_bytes()).hexdigest()
-        if actual != expected_sha256:
+    last_err: Exception | None = None
+    max_attempts = 6
+    for attempt in range(max_attempts):
+        # Switch to the official Google Maven Central mirror after early 429/5xx failures.
+        active_url = urls[1] if len(urls) > 1 and attempt >= 2 else urls[0]
+        try:
+            req = urllib.request.Request(active_url, headers={"User-Agent": user_agent})
+            with urllib.request.urlopen(req, timeout=180) as resp, part.open("wb") as fh:
+                while True:
+                    chunk = resp.read(1 << 16)
+                    if not chunk:
+                        break
+                    fh.write(chunk)
+            if expected_sha256:
+                actual = hashlib.sha256(part.read_bytes()).hexdigest()
+                if actual != expected_sha256:
+                    part.unlink(missing_ok=True)
+                    raise ValueError(f"SHA-256 mismatch for {active_url}: expected {expected_sha256}, got {actual}")
+            part.replace(dest)
+            return
+        except urllib.error.HTTPError as err:
             part.unlink(missing_ok=True)
-            raise ValueError(f"SHA-256 mismatch for {url}: expected {expected_sha256}, got {actual}")
-    part.replace(dest)
+            last_err = err
+            if err.code not in (429, 500, 502, 503, 504) or attempt + 1 >= max_attempts:
+                raise
+            retry_after_raw = err.headers.get("Retry-After") if err.headers else None
+            delay = 1.5 * (2 ** attempt) + random.uniform(0.0, 1.0)
+            if retry_after_raw:
+                try:
+                    delay = max(delay, min(float(retry_after_raw), 30.0))
+                except ValueError:
+                    pass
+            time.sleep(delay)
+        except (urllib.error.URLError, TimeoutError, http.client.IncompleteRead) as err:
+            part.unlink(missing_ok=True)
+            last_err = err
+            if attempt + 1 >= max_attempts:
+                raise
+            time.sleep(1.5 * (2 ** attempt) + random.uniform(0.0, 1.0))
+    if last_err is not None:
+        raise last_err

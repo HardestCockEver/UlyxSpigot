@@ -25,13 +25,13 @@ def sha256_of(path: Path) -> str:
 
 def build_classpath() -> str:
     entries = [
-        ROOT / "work/source.jar",
-        ROOT / "work/new-api.jar",
+        ROOT / "work/1.21.11/source.jar",
+        ROOT / "work/1.21.11/new-api.jar",
         ROOT / "tools-sv/annotations.jar",
         ROOT / "tools-sv/checker.jar",
         ROOT / "tools-sv/jsr305.jar",
         ROOT / "tools-sv/bstats-base.jar",
-        *sorted((ROOT / "smoke/libraries").rglob("*.jar")),
+        *sorted((ROOT / "smoke/1.21.11/libraries").rglob("*.jar")),
     ]
     missing = [str(p) for p in entries[:2] if not p.is_file()]
     if missing:
@@ -99,7 +99,7 @@ def main() -> None:
     classpath = build_classpath()
 
     version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-    server_jar = ROOT / f"UlyxSpigot-{version}.jar"
+    server_jar = ROOT / f"UlyxSpigot-1.21.11-{version}.jar"
     git_commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     git_short = subprocess.check_output(["git", "rev-parse", "--short=12", "HEAD"], cwd=ROOT, text=True).strip()
 

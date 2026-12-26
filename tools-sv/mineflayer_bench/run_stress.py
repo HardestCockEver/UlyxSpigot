@@ -53,7 +53,7 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BENCH_DIR = Path(__file__).resolve().parent
 VERSION = (REPO_ROOT / "VERSION").read_text(encoding="utf-8").strip()
-DEFAULT_JAR = REPO_ROOT / f"UlyxSpigot-{VERSION}.jar"
+DEFAULT_JAR = REPO_ROOT / f"UlyxSpigot-1.21.11-{VERSION}.jar"
 ULYX_TEMPLATE = REPO_ROOT / "1.21.11/src/main/resources/configurations/ulyxspigot.yml"
 
 TRANSIENT_HTTP_CODES = {429, 502, 503, 504}

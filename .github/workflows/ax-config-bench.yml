@@ -128,7 +128,7 @@ jobs:
               subset = Path(tmp) / "subset.jar"
               dec_dir = out_dir / "decompiled"
               dec_dir.mkdir(exist_ok=True)
-              with zipfile.ZipFile("work/latest.jar") as zf, zipfile.ZipFile(subset, "w") as szf:
+              with zipfile.ZipFile("work/1.21.11/latest.jar") as zf, zipfile.ZipFile(subset, "w") as szf:
                   for name in sorted(zf.namelist()):
                       base_cls = name.split("$")[0] + ".class" if name.endswith(".class") else ""
                       if base_cls in target_classes:
@@ -155,7 +155,7 @@ jobs:
           if lcs.is_file():
               print(lcs.read_text())
           print("\n=== PlacedFeature Ore Summary ===")
-          with zipfile.ZipFile("work/latest.jar") as zf:
+          with zipfile.ZipFile("work/1.21.11/latest.jar") as zf:
               for name in sorted(zf.namelist()):
                   if name.startswith("data/minecraft/worldgen/placed_feature/") and any(k in name for k in ("ore", "debris", "geode", "monster")):
                       obj = json.loads(zf.read(name).decode())
@@ -923,9 +923,9 @@ jobs:
           '''
 
           classpath = os.pathsep.join([
-              "work/source.jar", "work/new-api.jar",
+              "work/1.21.11/source.jar", "work/1.21.11/new-api.jar",
               "tools-sv/annotations.jar", "tools-sv/checker.jar", "tools-sv/bstats-base.jar",
-              *map(str, Path("smoke/libraries").rglob("*.jar"))
+              *map(str, Path("smoke/1.21.11/libraries").rglob("*.jar"))
           ])
           with tempfile.TemporaryDirectory() as tmp:
               src_file = Path(tmp) / "AxBenchRunner.java"

@@ -704,9 +704,11 @@ public final class AntiXrayBench {
     }
 
     private static Path locateBaselineJar() {
-        Path direct = Path.of("work/latest.jar");
-        if (Files.isRegularFile(direct)) {
-            return direct.toAbsolutePath();
+        for (String rel : new String[]{"work/1.21.11/latest.jar", "work/latest.jar"}) {
+            Path direct = Path.of(rel);
+            if (Files.isRegularFile(direct)) {
+                return direct.toAbsolutePath();
+            }
         }
         for (String entry : System.getProperty("java.class.path", "").split(File.pathSeparator)) {
             if (entry.endsWith("source.jar")) {

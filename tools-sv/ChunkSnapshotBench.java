@@ -1273,7 +1273,11 @@ public final class ChunkSnapshotBench {
 
     private static JsonObject runLiveDisposableServerSuite(Path repoRoot, RegistryAccess.Frozen registries) throws Exception {
         String version = Files.readString(repoRoot.resolve("VERSION"), StandardCharsets.UTF_8).trim();
-        Path serverJar = repoRoot.resolve("UlyxSpigot-" + version + ".jar");
+        String mc = System.getProperty("ulyx.mcVersion", "1.21.11");
+        Path serverJar = repoRoot.resolve("UlyxSpigot-" + mc + "-" + version + ".jar");
+        if (!Files.isRegularFile(serverJar)) {
+            serverJar = repoRoot.resolve("UlyxSpigot-" + version + ".jar");
+        }
         if (!Files.isRegularFile(serverJar)) {
             throw new IllegalStateException("Built server JAR not found: " + serverJar);
         }
