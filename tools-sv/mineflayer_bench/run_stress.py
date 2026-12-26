@@ -612,7 +612,7 @@ class MultiSwarmController:
         per_shard_delay = max(75, agg_delay_ms * shard_count)
         join_retries = 2 if remote_wan else 0
         connect_timeout_ms = 14000 if remote_wan else 20000
-        spawn_timeout_ms = 38000 if remote_wan else 120000
+        spawn_timeout_ms = 26000 if remote_wan else 120000
         settle_timeout_ms = 28000 if remote_wan else 15000
         view_distance = 4 if remote_wan else 0
         for s in range(shard_count):
@@ -1350,6 +1350,11 @@ def execute_four_phases(
         before_v = len(extract_json_markers(backend.read_log(), "ULYXBENCH_VERIFY"))
         backend.send_command("ulyxbench verify")
         verify_info = wait_for_marker(backend, "ULYXBENCH_VERIFY", before_v, timeout=60.0, poll_sec=poll_sec)
+    except Exception:
+        tail_lines = redact(backend.read_log()).splitlines()[-30:]
+        if tail_lines:
+            log(f"[{profile}] Server latest.log tail at failure:\n" + "\n".join(tail_lines))
+        raise
     finally:
         swarm_summary = swarm.quit_and_collect()
 
@@ -1760,7 +1765,7 @@ def run_kinghost_suite(jar_path: Path, bots: int, profiles: list[str], run_id: s
                 if mv_existed and mv_orig_bytes is not None:
                     client.write_file("plugins/Multiverse-Core/worlds.yml", mv_orig_bytes)
                 client.write_file("server.properties", bench_props)
-                client.write_file("bukkit.yml", build_bukkit_yml(allow_end=True))
+                client.write_file("bukkit.yml", build_bukkit_yml(allow_end=False))
                 client.write_file("config/paper-global.yml", yaml.safe_dump(paper_global, sort_keys=False).encode("utf-8"))
                 client.write_file("config/paper-world-defaults.yml", yaml.safe_dump(paper_world, sort_keys=False).encode("utf-8"))
                 client.write_file("ulyxspigot/ulyxspigot.yml", yaml.safe_dump(ulyx_cfg, sort_keys=False).encode("utf-8"))
