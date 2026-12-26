@@ -936,9 +936,24 @@ class KingHostClient:
         return st
 
     def names(self, directory: str = "/") -> list[str]:
-        data = self.api("/files/list?per_page=500&directory=" + urllib.parse.quote(directory, safe="/"))
-        entries = data.get("entries", {}).get("data", []) if isinstance(data, dict) else []
-        return [str(e["name"]) for e in entries if isinstance(e, dict) and "name" in e]
+        out: list[str] = []
+        page = 1
+        while page <= 10:
+            page_q = "" if page == 1 else f"&page={page}"
+            data = self.api(
+                f"/files/list?per_page=100{page_q}&directory=" + urllib.parse.quote(directory, safe="/")
+            )
+            entries_obj = data.get("entries", {}) if isinstance(data, dict) else {}
+            items = entries_obj.get("data", []) if isinstance(entries_obj, dict) else []
+            for e in items:
+                if isinstance(e, dict) and "name" in e:
+                    out.append(str(e["name"]))
+            pagination = entries_obj.get("pagination", {}) if isinstance(entries_obj, dict) else {}
+            total_pages = int(pagination.get("total_pages") or 1)
+            if page >= total_pages or not items:
+                break
+            page += 1
+        return out
 
     def file_exists(self, rel_path: str) -> bool:
         parts = rel_path.strip("/").split("/")
