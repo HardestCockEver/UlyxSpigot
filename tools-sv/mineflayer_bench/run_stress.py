@@ -606,12 +606,12 @@ class MultiSwarmController:
         shard_count = max(1, min(max_shards, (bots + 9) // 10))
         self.shards: list[SwarmController] = []
         offset = 0
-        agg_delay_ms = 500 if remote_wan else 65
+        agg_delay_ms = 450 if remote_wan else 65
         per_shard_delay = max(75, agg_delay_ms * shard_count)
         join_retries = 2 if remote_wan else 0
-        connect_timeout_ms = 30000 if remote_wan else 20000
-        spawn_timeout_ms = 90000 if remote_wan else 120000
-        settle_timeout_ms = 40000 if remote_wan else 15000
+        connect_timeout_ms = 14000 if remote_wan else 20000
+        spawn_timeout_ms = 24000 if remote_wan else 120000
+        settle_timeout_ms = 28000 if remote_wan else 15000
         view_distance = 4 if remote_wan else 0
         for s in range(shard_count):
             count = (bots - offset) // (shard_count - s)

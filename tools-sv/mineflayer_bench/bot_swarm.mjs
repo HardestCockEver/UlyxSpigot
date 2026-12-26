@@ -176,6 +176,11 @@ function applyModeOnTick(entry) {
       clearControls(bot);
       entry.wasMoving = false;
     }
+    // Gentle 2-pixel mouse glance every 5s while waiting for sibling shards so 120s AFK plugins never kick early joiners
+    if ((t + globalIndex * 7) % 100 === 20 && bot.entity) {
+      const nudge = ((t / 100) % 2 === 0 ? 2 : -2) * MOUSE_GCD_RAD;
+      quantizedLook(bot, (bot.entity.yaw || 0) + nudge, 0);
+    }
     return;
   }
 
@@ -662,44 +667,51 @@ async function main() {
   }
   await Promise.all(spawnPromises);
 
-  // On high-latency WAN links (cfg.joinRetries > 0), recover any bot that timed out during the initial login storm
-  if (cfg.joinRetries > 0 && !shuttingDown) {
-    const droppedEntries = bots.filter((e) => e.spawned && !e.online && e.droppedByTimeoutOnly);
-    for (const stale of droppedEntries) {
-      const pos = bots.indexOf(stale);
-      if (pos !== -1) {
-        bots.splice(pos, 1);
-      }
-      metrics.spawnedBots = Math.max(0, metrics.spawnedBots - 1);
-      if (stale.bot?.physicsEnabled === true) {
-        metrics.physicsEnabledVerified = Math.max(0, metrics.physicsEnabledVerified - 1);
-      }
-      await sleep(750);
-      const recovered = await createOneBotWithRetry(stale.index);
-      if (recovered) {
-        metrics.joinPhaseTimeoutRecoveries++;
+  async function waitForChunkStreamSettle(maxWaitMs) {
+    const settleDeadline = Date.now() + maxWaitMs;
+    const minQuietIntervals = maxWaitMs > 20000 ? 3 : 2;
+    const minChunksPerBot = cfg.viewDistanceChunks > 0 && cfg.viewDistanceChunks <= 4 ? 20 : 25;
+    let prevChunks = -1;
+    let quietIntervals = 0;
+    while (Date.now() < settleDeadline && metrics.spawnedBots > 0) {
+      await sleep(500);
+      const curChunks = metrics.totalChunksLoaded;
+      const minExpected = metrics.spawnedBots * minChunksPerBot;
+      if (curChunks >= minExpected && curChunks === prevChunks) {
+        quietIntervals++;
+        if (quietIntervals >= minQuietIntervals) break;
+      } else {
+        quietIntervals = 0;
+        prevChunks = curChunks;
       }
     }
   }
 
-  // Wait until initial login chunk columns & zlib decompression settle on every client before jumping/benchmarking
-  const settleDeadline = Date.now() + cfg.settleTimeoutMs;
-  const minQuietIntervals = cfg.settleTimeoutMs > 20000 ? 3 : 2;
-  const minChunksPerBot = cfg.viewDistanceChunks > 0 && cfg.viewDistanceChunks <= 4 ? 20 : 25;
-  let prevChunks = -1;
-  let quietIntervals = 0;
-  while (Date.now() < settleDeadline && metrics.spawnedBots > 0) {
-    await sleep(500);
-    const curChunks = metrics.totalChunksLoaded;
-    const minExpected = metrics.spawnedBots * minChunksPerBot;
-    if (curChunks >= minExpected && curChunks === prevChunks) {
-      quietIntervals++;
-      if (quietIntervals >= minQuietIntervals) break;
-    } else {
-      quietIntervals = 0;
-      prevChunks = curChunks;
+  await waitForChunkStreamSettle(cfg.settleTimeoutMs);
+
+  // On high-latency WAN links (cfg.joinRetries > 0), recover any bot that timed out during the initial login/settle storm
+  if (cfg.joinRetries > 0 && !shuttingDown) {
+    const droppedEntries = bots.filter((e) => e.spawned && !e.online && e.droppedByTimeoutOnly);
+    if (droppedEntries.length > 0) {
+      for (const stale of droppedEntries) {
+        const pos = bots.indexOf(stale);
+        if (pos !== -1) {
+          bots.splice(pos, 1);
+        }
+        metrics.spawnedBots = Math.max(0, metrics.spawnedBots - 1);
+        if (stale.bot?.physicsEnabled === true) {
+          metrics.physicsEnabledVerified = Math.max(0, metrics.physicsEnabledVerified - 1);
+        }
+        await sleep(600);
+        const recovered = await createOneBotWithRetry(stale.index);
+        if (recovered) {
+          metrics.joinPhaseTimeoutRecoveries++;
+        }
+      }
+      await waitForChunkStreamSettle(12000);
     }
   }
+
   if (typeof global.gc === 'function') {
     try {
       global.gc();
