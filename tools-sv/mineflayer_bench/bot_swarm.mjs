@@ -209,15 +209,8 @@ function applyModeOnTick(entry) {
   if (currentMode === 'crowded_physics') {
     bot.setControlState('sneak', false);
     bot.setControlState('forward', true);
-    if (isRemoteWan) {
-      // Ground-verified walking avoids third-party anticheat sprint-collision setback loops & mid-air hover kicks
-      bot.setControlState('sprint', false);
-      bot.setControlState('jump', false);
-    } else {
-      bot.setControlState('sprint', true);
-      const jumpPhase = (t + globalIndex * 5) % 16;
-      bot.setControlState('jump', Boolean(bot.entity.onGround) && jumpPhase === 0);
-    }
+    bot.setControlState('sprint', !isRemoteWan);
+    bot.setControlState('jump', false);
 
     // Smooth GCD-quantized inward turn whenever approaching the glass perimeter (x or z outside [3.2, 12.8])
     const nearWall = pos.x < 3.2 || pos.x > 12.8 || pos.z < 3.2 || pos.z > 12.8;
@@ -249,13 +242,8 @@ function applyModeOnTick(entry) {
     }
     bot.setControlState('sneak', false);
     bot.setControlState('forward', true);
-    if (isRemoteWan) {
-      bot.setControlState('sprint', false);
-      bot.setControlState('jump', false);
-    } else {
-      bot.setControlState('sprint', true);
-      bot.setControlState('jump', Boolean(bot.entity.onGround) && (t + globalIndex) % 14 === 0);
-    }
+    bot.setControlState('sprint', !isRemoteWan);
+    bot.setControlState('jump', false);
   } else if (currentMode === 'torture_packets') {
     // On local disposable servers (cfg.joinRetries === 0), also exercise direct survival block digging on bots 0..3
     if (!isRemoteWan && globalIndex < 4 && !entry.tortureDigDone) {
@@ -296,7 +284,7 @@ function applyModeOnTick(entry) {
     bot.setControlState('forward', moving);
     bot.setControlState('sprint', !isRemoteWan && moving && (t % 16) < 6);
     bot.setControlState('sneak', !moving && (t % 16) >= 12);
-    bot.setControlState('jump', !isRemoteWan && moving && Boolean(bot.entity.onGround) && (t + globalIndex) % 20 === 0);
+    bot.setControlState('jump', false);
     if (t % 4 === 0) {
       const desiredYaw = wrapAngleRad((t * 0.09 + globalIndex * 0.5) - Math.PI);
       const desiredPitch = Math.sin(t * 0.15 + globalIndex) * 0.3;

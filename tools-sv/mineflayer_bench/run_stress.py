@@ -1260,7 +1260,7 @@ def execute_four_phases(
         host=host,
         port=port,
         bots=bots,
-        max_shards=5,
+        max_shards=5 if remote_wan else 4,
         remote_wan=remote_wan,
         floor_y=floor_y,
         prefix=bot_prefix,
