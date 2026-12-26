@@ -89,6 +89,7 @@ KINGHOST_TRACKED_CONFIGS = (
     "config/paper-global.yml",
     "config/paper-world-defaults.yml",
     "ulyxspigot/ulyxspigot.yml",
+    "plugins/Multiverse-Core/worlds.yml",
 )
 
 _SENSITIVE_VALUES: set[str] = set()
@@ -417,10 +418,11 @@ def patch_properties_for_kinghost(original_bytes: bytes | None, level_name: str,
     return ("\n".join(out_lines).rstrip() + "\n").encode("utf-8")
 
 
-def build_bukkit_yml() -> bytes:
+def build_bukkit_yml(allow_end: bool = False) -> bytes:
+    end_flag = "true" if allow_end else "false"
     return (
         "settings:\n"
-        "  allow-end: false\n"
+        f"  allow-end: {end_flag}\n"
         "  warn-on-overload: true\n"
         "  connection-throttle: -1\n"
         "spawn-limits:\n"
@@ -610,7 +612,7 @@ class MultiSwarmController:
         per_shard_delay = max(75, agg_delay_ms * shard_count)
         join_retries = 2 if remote_wan else 0
         connect_timeout_ms = 14000 if remote_wan else 20000
-        spawn_timeout_ms = 24000 if remote_wan else 120000
+        spawn_timeout_ms = 38000 if remote_wan else 120000
         settle_timeout_ms = 28000 if remote_wan else 15000
         view_distance = 4 if remote_wan else 0
         for s in range(shard_count):
@@ -748,6 +750,7 @@ def inspect_server_log(log_text: str) -> dict:
     """Scan server latest.log for branding, ERROR lines, exceptions, and movement warnings."""
     lines = log_text.splitlines()
     errors: list[str] = []
+    third_party_autoload_notices: list[str] = []
     exceptions: list[str] = []
     moved_quickly: list[str] = []
     moved_wrongly: list[str] = []
@@ -757,7 +760,10 @@ def inspect_server_log(log_text: str) -> dict:
     for line in lines:
         red = redact(line)
         if " ERROR]" in red or "/ERROR]:" in red:
-            errors.append(red[-260:])
+            if "Failed to autoload world 'ulyxbench-" in red and "WORLD_FOLDER_INVALID" in red:
+                third_party_autoload_notices.append(red[-260:])
+            else:
+                errors.append(red[-260:])
         if "Exception" in red or "AssertionError" in red or red.lstrip().startswith("at "):
             if len(exceptions) < 40:
                 exceptions.append(red[-260:])
@@ -777,6 +783,7 @@ def inspect_server_log(log_text: str) -> dict:
         "paperBrandingLeaks": paper_branding_lines,
         "errorCount": len(errors),
         "errors": errors[:25],
+        "thirdPartyAutoloadNotices": third_party_autoload_notices[:10],
         "exceptionLineCount": len(exceptions),
         "exceptionSample": exceptions[:25],
         "movedTooQuicklyCount": len(moved_quickly),
@@ -971,14 +978,15 @@ class KingHostClient:
         return out
 
     def file_exists(self, rel_path: str) -> bool:
-        parts = rel_path.strip("/").split("/")
-        if len(parts) == 1:
-            return parts[0] in self.names("/")
-        parent = "/".join(parts[:-1])
-        top = parts[0]
-        if top not in self.names("/"):
+        parts = [p for p in rel_path.strip("/").split("/") if p]
+        if not parts:
             return False
-        return parts[-1] in self.names("/" + parent)
+        cur = ""
+        for part in parts[:-1]:
+            if part not in self.names(cur or "/"):
+                return False
+            cur = f"{cur}/{part}"
+        return parts[-1] in self.names(cur or "/")
 
     def create_folder(self, root: str, name: str) -> None:
         self.api("/files/create-folder", {"root": root, "name": name}, "POST")
@@ -1748,8 +1756,11 @@ def run_kinghost_suite(jar_path: Path, bots: int, profiles: list[str], run_id: s
                         client.delete([folder], root="/")
 
                 ulyx_cfg, paper_global, paper_world = build_profile_configs(profile, target="kinghost")
+                mv_existed, mv_orig_bytes, _ = ram_snapshots.get("plugins/Multiverse-Core/worlds.yml", (False, None, None))
+                if mv_existed and mv_orig_bytes is not None:
+                    client.write_file("plugins/Multiverse-Core/worlds.yml", mv_orig_bytes)
                 client.write_file("server.properties", bench_props)
-                client.write_file("bukkit.yml", build_bukkit_yml())
+                client.write_file("bukkit.yml", build_bukkit_yml(allow_end=True))
                 client.write_file("config/paper-global.yml", yaml.safe_dump(paper_global, sort_keys=False).encode("utf-8"))
                 client.write_file("config/paper-world-defaults.yml", yaml.safe_dump(paper_world, sort_keys=False).encode("utf-8"))
                 client.write_file("ulyxspigot/ulyxspigot.yml", yaml.safe_dump(ulyx_cfg, sort_keys=False).encode("utf-8"))

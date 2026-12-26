@@ -110,9 +110,27 @@ process.on('unhandledRejection', (reason) => {
 
 const bots = [];
 
+function liveBotCounts() {
+  let spawned = 0;
+  let active = 0;
+  let physics = 0;
+  for (const e of bots) {
+    if (e.spawned) {
+      spawned++;
+      if (e.bot?.physicsEnabled === true) {
+        physics++;
+      }
+    }
+    if (e.online) {
+      active++;
+    }
+  }
+  return { spawned, active, physics };
+}
+
 // Exact Vanilla Minecraft mouse step at default 100% sensitivity (s=0.5 -> f=0.5 -> f^3*8*0.15 = 0.15 deg/px)
 const MOUSE_GCD_RAD = (0.15 * Math.PI) / 180;
-const MAX_TURN_PIXELS_PER_TICK = 160; // <= 24 deg/tick smooth human head turn
+const MAX_TURN_PIXELS_PER_TICK = 160; // <= 24 deg/tick local; <= 10.8 deg/tick WAN
 
 function wrapAngleRad(angle) {
   let a = angle;
@@ -123,13 +141,14 @@ function wrapAngleRad(angle) {
 
 function quantizedLook(bot, desiredYaw, desiredPitch) {
   if (!bot?.entity) return;
+  const maxTurnPx = cfg.joinRetries > 0 ? 72 : MAX_TURN_PIXELS_PER_TICK;
   const curYaw = Number.isFinite(bot.entity.yaw) ? bot.entity.yaw : 0;
   const curPitch = Number.isFinite(bot.entity.pitch) ? bot.entity.pitch : 0;
   const diffYaw = wrapAngleRad(desiredYaw - curYaw);
   const clampedTargetPitch = Math.max(-0.55, Math.min(0.55, desiredPitch));
   const diffPitch = clampedTargetPitch - curPitch;
-  const pxYaw = Math.max(-MAX_TURN_PIXELS_PER_TICK, Math.min(MAX_TURN_PIXELS_PER_TICK, Math.round(diffYaw / MOUSE_GCD_RAD)));
-  const pxPitch = Math.max(-80, Math.min(80, Math.round(diffPitch / MOUSE_GCD_RAD)));
+  const pxYaw = Math.max(-maxTurnPx, Math.min(maxTurnPx, Math.round(diffYaw / MOUSE_GCD_RAD)));
+  const pxPitch = Math.max(-64, Math.min(64, Math.round(diffPitch / MOUSE_GCD_RAD)));
   if (pxYaw === 0 && pxPitch === 0) return;
   const nextYaw = curYaw + pxYaw * MOUSE_GCD_RAD;
   const nextPitch = Math.max(-1.45, Math.min(1.45, curPitch + pxPitch * MOUSE_GCD_RAD));
@@ -148,7 +167,7 @@ function clearControls(bot) {
 
 function applyModeOnTick(entry) {
   const { bot, globalIndex } = entry;
-  if (!entry.online || !bot.entity || !bot.entity.position || shuttingDown) return;
+  if (entry.abandoned || !entry.online || !bot.entity || !bot.entity.position || shuttingDown) return;
 
   entry.tickCount++;
   metrics.totalPhysicsTicks++;
@@ -170,6 +189,7 @@ function applyModeOnTick(entry) {
   entry.visitedChunks.add(`${cx},${cz}`);
 
   const t = entry.tickCount;
+  const isRemoteWan = cfg.joinRetries > 0;
 
   if (currentMode === 'idle') {
     if (entry.wasMoving) {
@@ -189,14 +209,18 @@ function applyModeOnTick(entry) {
   if (currentMode === 'crowded_physics') {
     bot.setControlState('sneak', false);
     bot.setControlState('forward', true);
-    bot.setControlState('sprint', true);
+    if (isRemoteWan) {
+      // Ground-verified walking avoids third-party anticheat sprint-collision setback loops & mid-air hover kicks
+      bot.setControlState('sprint', false);
+      bot.setControlState('jump', false);
+    } else {
+      bot.setControlState('sprint', true);
+      const jumpPhase = (t + globalIndex * 5) % 16;
+      bot.setControlState('jump', Boolean(bot.entity.onGround) && jumpPhase === 0);
+    }
 
-    // Periodic ground-verified jump with physics collision inside central chunk (0, 0)
-    const jumpPhase = (t + globalIndex * 5) % 16;
-    bot.setControlState('jump', Boolean(bot.entity.onGround) && jumpPhase === 0);
-
-    // Smooth GCD-quantized inward turn whenever approaching the glass perimeter (x or z outside [3.0, 13.0])
-    const nearWall = pos.x < 3.0 || pos.x > 13.0 || pos.z < 3.0 || pos.z > 13.0;
+    // Smooth GCD-quantized inward turn whenever approaching the glass perimeter (x or z outside [3.2, 12.8])
+    const nearWall = pos.x < 3.2 || pos.x > 12.8 || pos.z < 3.2 || pos.z > 12.8;
     if (nearWall && (t + globalIndex) % 2 === 0) {
       const toCenterX = 8.0 - pos.x;
       const toCenterZ = 8.0 - pos.z;
@@ -225,11 +249,16 @@ function applyModeOnTick(entry) {
     }
     bot.setControlState('sneak', false);
     bot.setControlState('forward', true);
-    bot.setControlState('sprint', true);
-    bot.setControlState('jump', Boolean(bot.entity.onGround) && (t + globalIndex) % 14 === 0);
+    if (isRemoteWan) {
+      bot.setControlState('sprint', false);
+      bot.setControlState('jump', false);
+    } else {
+      bot.setControlState('sprint', true);
+      bot.setControlState('jump', Boolean(bot.entity.onGround) && (t + globalIndex) % 14 === 0);
+    }
   } else if (currentMode === 'torture_packets') {
     // On local disposable servers (cfg.joinRetries === 0), also exercise direct survival block digging on bots 0..3
-    if (cfg.joinRetries === 0 && globalIndex < 4 && !entry.tortureDigDone) {
+    if (!isRemoteWan && globalIndex < 4 && !entry.tortureDigDone) {
       if (!entry.tortureDigStarted) {
         entry.tortureDigStarted = true;
         entry.tortureDigTick = t;
@@ -262,12 +291,12 @@ function applyModeOnTick(entry) {
       entry.tortureDigDone = true;
     }
 
-    // 100% vanilla-legal metadata transitions (forward+sprint vs stopped+sneak), GCD-quantized look, and staggered hotbar/swing
+    // 100% vanilla-legal metadata transitions (forward vs stopped+sneak), GCD-quantized look, and staggered hotbar/swing
     const moving = (t % 16) < 10;
     bot.setControlState('forward', moving);
-    bot.setControlState('sprint', moving && (t % 16) < 6);
+    bot.setControlState('sprint', !isRemoteWan && moving && (t % 16) < 6);
     bot.setControlState('sneak', !moving && (t % 16) >= 12);
-    bot.setControlState('jump', moving && Boolean(bot.entity.onGround) && (t + globalIndex) % 20 === 0);
+    bot.setControlState('jump', !isRemoteWan && moving && Boolean(bot.entity.onGround) && (t + globalIndex) % 20 === 0);
     if (t % 4 === 0) {
       const desiredYaw = wrapAngleRad((t * 0.09 + globalIndex * 0.5) - Math.PI);
       const desiredPitch = Math.sin(t * 0.15 + globalIndex) * 0.3;
@@ -360,6 +389,7 @@ function attemptSingleConnect(index) {
       globalIndex,
       username,
       bot,
+      abandoned: false,
       spawned: false,
       online: false,
       dropReason: '',
@@ -384,7 +414,16 @@ function attemptSingleConnect(index) {
         settled = true;
         clearTimeout(spawnTimer);
         if (ok) {
-          bots.push(entry);
+          const existingIdx = bots.findIndex((b) => b.index === entry.index);
+          if (existingIdx !== -1) {
+            bots.splice(existingIdx, 1, entry);
+          } else {
+            bots.push(entry);
+          }
+        } else {
+          entry.abandoned = true;
+          entry.online = false;
+          entry.spawned = false;
         }
         resolve({ ok, kicked: wasKicked, reason: failReason, username, bot });
       }
@@ -396,31 +435,34 @@ function attemptSingleConnect(index) {
     }, cfg.spawnTimeoutMs);
 
     bot.once('spawn', () => {
+      if (settled || shuttingDown || entry.abandoned) return;
       entry.spawned = true;
       entry.online = true;
       bot.physicsEnabled = true;
-      metrics.spawnedBots++;
-      metrics.activeBots++;
-      if (bot.physicsEnabled === true) {
-        metrics.physicsEnabledVerified++;
-      }
-      if (metrics.spawnedBots % 10 === 0 || metrics.spawnedBots === cfg.bots) {
+      finishAttempt(true);
+      const counts = liveBotCounts();
+      metrics.spawnedBots = counts.spawned;
+      metrics.activeBots = counts.active;
+      metrics.physicsEnabledVerified = counts.physics;
+      if (counts.spawned % 10 === 0 || counts.spawned === cfg.bots) {
         emitEvent({
           event: 'spawn_progress',
-          spawned: metrics.spawnedBots,
+          spawned: counts.spawned,
           requested: cfg.bots,
         });
       }
-      finishAttempt(true);
     });
 
     bot.on('physicsTick', () => applyModeOnTick(entry));
 
     bot.on('forcedMove', () => {
-      metrics.totalForcedMoves++;
+      if (!entry.abandoned) {
+        metrics.totalForcedMoves++;
+      }
     });
 
     bot.on('chunkColumnLoad', (point) => {
+      if (entry.abandoned) return;
       metrics.totalChunksLoaded++;
       if ((point.x === 0 && point.z === 0 && entry.globalIndex < 5) || (metrics.totalChunksLoaded + index) % 12 === 0) {
         inspectLoadedChunk(entry, point);
@@ -428,10 +470,13 @@ function attemptSingleConnect(index) {
     });
 
     bot.on('chunkColumnUnload', () => {
-      metrics.totalChunksUnloaded++;
+      if (!entry.abandoned) {
+        metrics.totalChunksUnloaded++;
+      }
     });
 
     bot.on('kicked', (reason) => {
+      if (entry.abandoned) return;
       const text = typeof reason === 'string' ? reason : JSON.stringify(reason);
       const isTransientJoinTimeout =
         !joinPhaseComplete &&
@@ -453,6 +498,7 @@ function attemptSingleConnect(index) {
     });
 
     bot.on('error', (err) => {
+      if (entry.abandoned) return;
       const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
       failReason = msg.slice(0, 240);
       if (/protodef|PartialReadError|chunk|palette/i.test(msg) && metrics.decodeErrors.length < 50) {
@@ -471,12 +517,15 @@ function attemptSingleConnect(index) {
     if (bot._client) {
       if (entry.globalIndex < 5) {
         const onMapChunk0 = (pkt) => {
+          if (entry.abandoned) return;
           if (pkt?.x === 0 && pkt?.z === 0 && !entry.mapChunk0Checked) {
             entry.mapChunk0Checked = true;
             bot._client.removeListener('map_chunk', onMapChunk0);
             const baseY = Number.isFinite(cfg.floorY) ? cfg.floorY : 1;
             const vy = Math.max(-63, baseY - 4);
-            const list = Array.isArray(pkt.blockEntities) ? pkt.blockEntities : [];
+            const list = Array.isArray(pkt?.blockEntities)
+              ? pkt.blockEntities
+              : (Array.isArray(pkt?.chunkData?.blockEntities) ? pkt.chunkData.blockEntities : []);
             let foundVaultBe = false;
             for (const be of list) {
               if (be && be.y === vy) {
@@ -493,6 +542,7 @@ function attemptSingleConnect(index) {
         };
         bot._client.on('map_chunk', onMapChunk0);
         bot._client.on('block_change', (pkt) => {
+          if (entry.abandoned) return;
           const loc = pkt?.location;
           const baseY = Number.isFinite(cfg.floorY) ? cfg.floorY : 1;
           const vy = Math.max(-63, baseY - 4);
@@ -502,6 +552,7 @@ function attemptSingleConnect(index) {
         });
       }
       bot._client.on('error', (err) => {
+        if (entry.abandoned) return;
         const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
         failReason = msg.slice(0, 240);
         if (/protodef|PartialReadError|chunk|palette/i.test(msg) && metrics.decodeErrors.length < 50) {
@@ -511,9 +562,10 @@ function attemptSingleConnect(index) {
     }
 
     bot.on('end', (reason) => {
+      if (entry.abandoned) return;
       if (entry.online) {
         entry.online = false;
-        metrics.activeBots = Math.max(0, metrics.activeBots - 1);
+        metrics.activeBots = liveBotCounts().active;
       }
       if (entry.spawned) {
         if (!joinPhaseComplete && cfg.joinRetries > 0 && (entry.droppedByTimeoutOnly || /socketClosed|keepAliveError|timeout/i.test(String(reason)))) {
@@ -539,6 +591,12 @@ async function createOneBotWithRetry(index) {
       return true;
     }
     lastResult = res;
+    try {
+      res.bot?.removeAllListeners?.('spawn');
+      res.bot?.removeAllListeners?.('physicsTick');
+    } catch {
+      // ignore
+    }
     try {
       res.bot?.quit?.();
     } catch {
@@ -566,6 +624,10 @@ async function createOneBotWithRetry(index) {
 }
 
 function buildSummary() {
+  const counts = liveBotCounts();
+  metrics.spawnedBots = counts.spawned;
+  metrics.activeBots = counts.active;
+  metrics.physicsEnabledVerified = counts.physics;
   const uniqueChunksAcrossSwarm = new Set();
   let minBotTicks = Infinity;
   let maxBotDistance = 0;
@@ -580,9 +642,9 @@ function buildSummary() {
 
   return {
     requestedBots: metrics.requestedBots,
-    spawnedBots: metrics.spawnedBots,
-    activeBots: metrics.activeBots,
-    physicsEnabledVerified: metrics.physicsEnabledVerified,
+    spawnedBots: counts.spawned,
+    activeBots: counts.active,
+    physicsEnabledVerified: counts.physics,
     mode: currentMode,
     totalPhysicsTicks: metrics.totalPhysicsTicks,
     minBotPhysicsTicks: minBotTicks,
@@ -642,7 +704,7 @@ rl.on('line', (line) => {
       if (currentMode === 'idle') {
         for (const e of bots) clearControls(e.bot);
       }
-      emitEvent({ event: 'mode_ack', mode: currentMode, activeBots: metrics.activeBots });
+      emitEvent({ event: 'mode_ack', mode: currentMode, activeBots: liveBotCounts().active });
     } else if (msg.cmd === 'status') {
       emitEvent({ event: 'status', summary: buildSummary() });
     } else if (msg.cmd === 'quit') {
@@ -673,10 +735,10 @@ async function main() {
     const minChunksPerBot = cfg.viewDistanceChunks > 0 && cfg.viewDistanceChunks <= 4 ? 20 : 25;
     let prevChunks = -1;
     let quietIntervals = 0;
-    while (Date.now() < settleDeadline && metrics.spawnedBots > 0) {
+    while (Date.now() < settleDeadline && liveBotCounts().spawned > 0) {
       await sleep(500);
       const curChunks = metrics.totalChunksLoaded;
-      const minExpected = metrics.spawnedBots * minChunksPerBot;
+      const minExpected = liveBotCounts().spawned * minChunksPerBot;
       if (curChunks >= minExpected && curChunks === prevChunks) {
         quietIntervals++;
         if (quietIntervals >= minQuietIntervals) break;
@@ -694,13 +756,10 @@ async function main() {
     const droppedEntries = bots.filter((e) => e.spawned && !e.online && e.droppedByTimeoutOnly);
     if (droppedEntries.length > 0) {
       for (const stale of droppedEntries) {
+        stale.abandoned = true;
         const pos = bots.indexOf(stale);
         if (pos !== -1) {
           bots.splice(pos, 1);
-        }
-        metrics.spawnedBots = Math.max(0, metrics.spawnedBots - 1);
-        if (stale.bot?.physicsEnabled === true) {
-          metrics.physicsEnabledVerified = Math.max(0, metrics.physicsEnabledVerified - 1);
         }
         await sleep(600);
         const recovered = await createOneBotWithRetry(stale.index);
@@ -721,12 +780,16 @@ async function main() {
   }
   await sleep(250);
   joinPhaseComplete = true;
+  const finalCounts = liveBotCounts();
+  metrics.spawnedBots = finalCounts.spawned;
+  metrics.activeBots = finalCounts.active;
+  metrics.physicsEnabledVerified = finalCounts.physics;
   emitEvent({
     event: 'all_spawned',
-    spawned: metrics.spawnedBots,
-    active: metrics.activeBots,
+    spawned: finalCounts.spawned,
+    active: finalCounts.active,
     requested: cfg.bots,
-    physicsEnabledVerified: metrics.physicsEnabledVerified,
+    physicsEnabledVerified: finalCounts.physics,
     joinDurationMs: Date.now() - t0,
     joinPhaseTimeoutRecoveries: metrics.joinPhaseTimeoutRecoveries,
     preSpawnNetworkDrops: metrics.preSpawnNetworkDrops,

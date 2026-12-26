@@ -606,9 +606,10 @@ public final class BenchProbePlugin extends JavaPlugin implements Listener, Comm
             setArenaWalls(false);
         }
         boolean localDisposable = Boolean.getBoolean("ulyx.benchProbe");
-        // On local disposable runs (0 external anticheats), also apply radial velocity impulses;
-        // on live servers running production anticheats (e.g. AntiSuperhuman / GrimAC), bots dash
-        // radially using 100% vanilla sprint-jump physics + cross-chunk teleportAsync.
+        // On local disposable runs (0 external anticheats), apply radial velocity impulses + +18m teleport;
+        // on live servers running production anticheats (e.g. AntiSuperhuman / GrimAC), execute two paced
+        // radial teleportAsync rings anchored from (8.0, floorY + 1.0, 8.0) to r=16m (t=60) and r=34m (t=165)
+        // across pre-loaded flat plains chunks (deterministically spanning 21-35+ unique chunks with 0 flying kicks).
         if (localDisposable && (tickInWindow == 10 || tickInWindow == 85 || tickInWindow == 155)) {
             double speed = (tickInWindow == 10) ? 1.65 : 1.50;
             List<Player> players = new ArrayList<>(Bukkit.getOnlinePlayers());
@@ -623,9 +624,7 @@ public final class BenchProbePlugin extends JavaPlugin implements Listener, Comm
                     }
                 }, null);
             }
-        } else if (tickInWindow == 210) {
-            // Cross-chunk async teleport (+18 blocks local / +10 blocks WAN within streamed view-distance)
-            double tpDist = localDisposable ? 18.0 : 10.0;
+        } else if (localDisposable && tickInWindow == 210) {
             List<Player> players = new ArrayList<>(Bukkit.getOnlinePlayers());
             int total = Math.max(1, players.size());
             int targetFloorY = this.floorY;
@@ -637,8 +636,27 @@ public final class BenchProbePlugin extends JavaPlugin implements Listener, Comm
                 p.getScheduler().run(this, task -> {
                     if (p.isOnline()) {
                         Location cur = p.getLocation();
-                        double destX = cur.getX() + Math.cos(angle) * tpDist;
-                        double destZ = cur.getZ() + Math.sin(angle) * tpDist;
+                        double destX = cur.getX() + Math.cos(angle) * 18.0;
+                        double destZ = cur.getZ() + Math.sin(angle) * 18.0;
+                        Location dest = new Location(targetWorld, destX, targetFloorY + 1.0, destZ, yaw, 0.0F);
+                        p.teleportAsync(dest);
+                    }
+                }, null);
+            }
+        } else if (!localDisposable && (tickInWindow == 60 || tickInWindow == 165)) {
+            double radius = (tickInWindow == 60) ? 16.0 : 34.0;
+            List<Player> players = new ArrayList<>(Bukkit.getOnlinePlayers());
+            int total = Math.max(1, players.size());
+            int targetFloorY = this.floorY;
+            World targetWorld = this.world;
+            for (int i = 0; i < players.size(); i++) {
+                Player p = players.get(i);
+                double angle = (2.0 * Math.PI * i) / total;
+                float yaw = (float) Math.toDegrees(Math.atan2(-Math.cos(angle), Math.sin(angle)));
+                double destX = 8.0 + Math.cos(angle) * radius;
+                double destZ = 8.0 + Math.sin(angle) * radius;
+                p.getScheduler().run(this, task -> {
+                    if (p.isOnline()) {
                         Location dest = new Location(targetWorld, destX, targetFloorY + 1.0, destZ, yaw, 0.0F);
                         p.teleportAsync(dest);
                     }
