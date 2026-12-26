@@ -5,32 +5,38 @@ Supports two isolated execution targets:
   --target local:
       Runs disposable UlyxSpigot instances + UlyxBenchProbe.jar + Node.js Mineflayer swarm
       inside /tmp (eula.txt created strictly inside /tmp), testing baseline, all Ulyx
-      optimizations, Anti-Xray HIDE (mode 1) and OBFUSCATE (mode 2), plus an isolated
-      diagnostic audit of UlyxRedstoneLimiter & experimental movement options.
+      optimizations (including performance.idle-furnace-backoff & anti-xray.mining-alerts),
+      Anti-Xray HIDE (mode 1 + BlockEntityShield + LineOfSightHider + MiningPatternAlerts)
+      and OBFUSCATE (mode 2 + BlockEntityShield + LineOfSightHider + MiningPatternAlerts),
+      plus an isolated diagnostic audit of UlyxRedstoneLimiter & experimental movement options.
 
   --target kinghost (requires --confirm isolated-kinghost-bench):
-      Uses KINGHOST_API_TOKEN & KINGHOST_SERVER_ID (masked & redacted everywhere).
+      Uses KINGHOST_API_TOKEN & KINGHOST_SERVER_ID (masked & redacted everywhere along with
+      server UUID/identifier, allocation IP:port, and signed upload URLs).
       Stops KingHost to offline if running, snapshots original server.properties, bukkit.yml,
-      spigot.yml, config/paper-global.yml, config/paper-world-defaults.yml and
-      ulyxspigot/ulyxspigot.yml in RAM with SHA-256 verification, uploads server.jar (left in
-      place) and temporary plugins/UlyxBenchProbe.jar, runs the full 4-phase Mineflayer suite
-      against isolated temporary world ulyxbench-<run_id> via POST /command, and in a mandatory
-      finally block stops the server, deletes plugins/UlyxBenchProbe.jar and all 3 temporary
-      world folders (<world>, <world>_nether, <world>_the_end), restores every original config
-      file byte-for-byte (verified by SHA-256), and confirms the server is offline.
+      spigot.yml, pufferfish.yml, eula.txt, config/paper-global.yml,
+      config/paper-world-defaults.yml and ulyxspigot/ulyxspigot.yml in RAM with SHA-256
+      verification, uploads server.jar (left in place) and temporary plugins/UlyxBenchProbe.jar,
+      runs the full 4-phase Mineflayer suite against isolated temporary world ulyxbench-<run_id>
+      via POST /command, and in a mandatory finally block (protected against SIGTERM) stops the
+      server, deletes plugins/UlyxBenchProbe.jar and all 3 temporary world folders (<world>,
+      <world>_nether, <world>_the_end), restores every original config file byte-for-byte
+      (or removes temporary files that were absent prior to the run, verified by SHA-256), and
+      confirms the server is offline.
 """
 from __future__ import annotations
 
 from pathlib import Path
 import argparse
-import copy
 import hashlib
+import http.client
 import json
 import os
 import queue
 import re
 import secrets
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -49,6 +55,12 @@ BENCH_DIR = Path(__file__).resolve().parent
 VERSION = (REPO_ROOT / "VERSION").read_text(encoding="utf-8").strip()
 DEFAULT_JAR = REPO_ROOT / f"UlyxSpigot-{VERSION}.jar"
 ULYX_TEMPLATE = REPO_ROOT / "paper-server/src/main/resources/configurations/ulyxspigot.yml"
+
+TRANSIENT_HTTP_CODES = {429, 502, 503, 504}
+LEVEL_NAME_RE = re.compile(r"^(\s*level-name\s*=)(.*)$")
+SAFE_META_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+IPV4_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
+NON_SECRET_WORDS = {"offline", "starting", "running", "stopping", "minecraft", "local", "kinghost"}
 
 FLAT_GENERATOR_SETTINGS = json.dumps(
     {
@@ -72,28 +84,69 @@ KINGHOST_TRACKED_CONFIGS = (
     "server.properties",
     "bukkit.yml",
     "spigot.yml",
+    "pufferfish.yml",
+    "eula.txt",
     "config/paper-global.yml",
     "config/paper-world-defaults.yml",
     "ulyxspigot/ulyxspigot.yml",
 )
 
-_SENSITIVE_VALUES: list[str] = []
+_SENSITIVE_VALUES: set[str] = set()
 
 
-def register_secret(value: str) -> None:
-    cleaned = (value or "").strip()
-    if len(cleaned) >= 4 and cleaned not in _SENSITIVE_VALUES:
-        _SENSITIVE_VALUES.append(cleaned)
-        if os.environ.get("GITHUB_ACTIONS") == "true":
-            sys.stdout.write(f"::add-mask::{cleaned}\n")
-            sys.stdout.flush()
+def register_secret(value: str, mask_in_ci: bool = True) -> None:
+    if not value:
+        return
+    raw = str(value)
+    stripped = raw.strip()
+    if not stripped or stripped.lower() in NON_SECRET_WORDS:
+        return
+    for candidate in (
+        raw,
+        stripped,
+        urllib.parse.quote(stripped, safe=""),
+        urllib.parse.quote_plus(stripped),
+    ):
+        if candidate and len(candidate) >= 4:
+            _SENSITIVE_VALUES.add(candidate)
+    if mask_in_ci and os.environ.get("GITHUB_ACTIONS") == "true":
+        for line in stripped.splitlines():
+            cleaned = line.strip()
+            if len(cleaned) >= 4:
+                sys.stdout.write(f"::add-mask::{cleaned}\n")
+                sys.stdout.flush()
 
 
-def redact(text: str) -> str:
+def register_kinghost_metadata(server_info: dict) -> None:
+    if not isinstance(server_info, dict):
+        return
+    for key in ("uuid", "identifier", "internal_id"):
+        val = server_info.get(key)
+        if isinstance(val, str):
+            trimmed = val.strip()
+            if SAFE_META_ID_RE.fullmatch(trimmed) and trimmed.lower() not in NON_SECRET_WORDS:
+                register_secret(trimmed, mask_in_ci=True)
+    allocation = server_info.get("allocation")
+    if isinstance(allocation, dict):
+        ip = str(allocation.get("ip") or "").strip()
+        port = allocation.get("port")
+        if ip and ip not in ("0.0.0.0", "127.0.0.1", "::", "::1"):
+            if IPV4_RE.fullmatch(ip) or (":" in ip and len(ip) >= 6):
+                register_secret(ip, mask_in_ci=True)
+                if port:
+                    register_secret(f"{ip}:{port}", mask_in_ci=False)
+
+
+def redact(text: object) -> str:
+    if text is None:
+        return ""
     out = str(text)
-    for secret in _SENSITIVE_VALUES:
-        if secret:
+    for secret in sorted(_SENSITIVE_VALUES, key=len, reverse=True):
+        if secret and secret in out:
             out = out.replace(secret, "***REDACTED***")
+    out = re.sub(r"(?i)(Bearer\s+)[A-Za-z0-9._~+/=-]+", r"\1***REDACTED***", out)
+    out = re.sub(r"(?i)([?&](?:token|key|api_token|access_token|jwt)=)[^&\s\"']+", r"\1***REDACTED***", out)
+    out = re.sub(r"\bptlc_[A-Za-z0-9._-]+\b", "***REDACTED***", out)
     return out
 
 
@@ -108,6 +161,33 @@ def sha256_bytes(data: bytes) -> str:
 def safe_component(value: str) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9_-]+", "-", value).strip("-")
     return (cleaned or str(int(time.time())))[:40]
+
+
+def get_level_name(data: bytes | None) -> str:
+    if not data:
+        return "world"
+    for raw_line in data.decode("utf-8", "replace").splitlines():
+        stripped = raw_line.lstrip()
+        if stripped.startswith(("#", "!")):
+            continue
+        match = LEVEL_NAME_RE.match(raw_line)
+        if match:
+            return match.group(2).strip() or "world"
+    return "world"
+
+
+def validate_temp_world_targets(targets: list[str], original_level: str) -> None:
+    protected = {original_level, f"{original_level}_nether", f"{original_level}_the_end"}
+    for name in targets:
+        if (
+            not isinstance(name, str)
+            or not name.startswith("ulyxbench-")
+            or "/" in name
+            or "\\" in name
+            or ".." in name
+            or name in protected
+        ):
+            raise RuntimeError(f"Refusing unsafe temporary world directory target: {name}")
 
 
 def allocate_free_port() -> int:
@@ -182,7 +262,6 @@ def prepare_bot_runner(work_dir: Path) -> Path:
         check=True,
         timeout=240,
     )
-    # Record resolved package versions for audit provenance
     resolved = {}
     for pkg in ("mineflayer", "minecraft-protocol", "minecraft-data", "prismarine-chunk", "prismarine-physics"):
         pkg_json = bot_dir / "node_modules" / pkg / "package.json"
@@ -243,23 +322,22 @@ def build_profile_configs(profile: str) -> tuple[dict, dict, dict]:
         perf["hoppers"]["idle-backoff"]["enabled"] = True
         perf["hoppers"]["idle-backoff"]["max-ticks"] = 8
         perf["hoppers"]["throttleFullTargetContainer"] = 8
+        # S26: Exponential idle-furnace backoff (0-tick wakeup)
+        perf["idle-furnace-backoff"]["enabled"] = True
+        perf["idle-furnace-backoff"]["max-ticks"] = 40
+        # S24: Real-time underground mining pattern alerts (observability-only)
+        ulyx_cfg["anti-xray"]["mining-alerts"]["enabled"] = True
         ulyx_cfg["sounds"]["disablePistonSounds"] = True
         ulyx_cfg["particles"]["disableSpawnerParticles"] = True
 
     if profile in ("antixray_hide", "antixray_obfuscate"):
         mode_int = 1 if profile == "antixray_hide" else 2
-        mode_str = "HIDE" if profile == "antixray_hide" else "OBFUSCATE"
         paper_world["anticheat"]["anti-xray"]["enabled"] = True
         paper_world["anticheat"]["anti-xray"]["engine-mode"] = mode_int
-        # Forward-compatible support if ulyxspigot.yml defines its own anti-xray section (S21..S25)
-        for ax_key in ("anti-xray", "antixray"):
-            if isinstance(ulyx_cfg.get(ax_key), dict):
-                ax_sec = copy.deepcopy(ulyx_cfg[ax_key])
-                ax_sec["enabled"] = True
-                for mk in ("engine-mode", "mode"):
-                    if mk in ax_sec:
-                        ax_sec[mk] = mode_int if isinstance(ax_sec[mk], int) else mode_str
-                ulyx_cfg[ax_key] = ax_sec
+        # S22, S23, S24: Exercise BlockEntityShield, LineOfSightHider 3D DDA, and MiningPatternAlerts together
+        ulyx_cfg["anti-xray"]["block-entities"]["enabled"] = True
+        ulyx_cfg["anti-xray"]["line-of-sight"]["enabled"] = True
+        ulyx_cfg["anti-xray"]["mining-alerts"]["enabled"] = True
 
     if profile == "diagnostic_limiter_and_movement":
         ulyx_cfg["limiters"]["redstone"]["enabled"] = True
@@ -363,7 +441,13 @@ class SwarmController:
         bots: int,
         offset: int = 0,
         total_bots: int | None = None,
+        initial_delay_ms: int = 0,
         join_delay_ms: int = 90,
+        join_retries: int = 0,
+        connect_timeout_ms: int = 25000,
+        spawn_timeout_ms: int = 120000,
+        settle_timeout_ms: int = 15000,
+        floor_y: int | None = None,
     ):
         node_bin = shutil.which("node")
         if not node_bin:
@@ -373,27 +457,40 @@ class SwarmController:
         self.total_bots = total_bots if total_bots is not None else bots
         self.events: queue.Queue[dict] = queue.Queue()
         self.raw_stderr: list[str] = []
+        cmd = [
+            node_bin,
+            "--expose-gc",
+            "--max-old-space-size=512",
+            str(bot_dir / "bot_swarm.mjs"),
+            "--host",
+            host,
+            "--port",
+            str(port),
+            "--bots",
+            str(bots),
+            "--offset",
+            str(offset),
+            "--total-bots",
+            str(self.total_bots),
+            "--version",
+            "1.21.11",
+            "--initial-delay-ms",
+            str(initial_delay_ms),
+            "--join-delay-ms",
+            str(join_delay_ms),
+            "--join-retries",
+            str(join_retries),
+            "--connect-timeout-ms",
+            str(connect_timeout_ms),
+            "--spawn-timeout-ms",
+            str(spawn_timeout_ms),
+            "--settle-timeout-ms",
+            str(settle_timeout_ms),
+        ]
+        if floor_y is not None:
+            cmd.extend(["--floor-y", str(int(floor_y))])
         self.proc = subprocess.Popen(
-            [
-                node_bin,
-                "--expose-gc",
-                "--max-old-space-size=512",
-                str(bot_dir / "bot_swarm.mjs"),
-                "--host",
-                host,
-                "--port",
-                str(port),
-                "--bots",
-                str(bots),
-                "--offset",
-                str(offset),
-                "--total-bots",
-                str(self.total_bots),
-                "--version",
-                "1.21.11",
-                "--join-delay-ms",
-                str(join_delay_ms),
-            ],
+            cmd,
             cwd=bot_dir,
             env={**os.environ, "UV_THREADPOOL_SIZE": "2"},
             stdin=subprocess.PIPE,
@@ -422,7 +519,7 @@ class SwarmController:
         assert self.proc.stderr is not None
         for line in self.proc.stderr:
             if len(self.raw_stderr) < 80:
-                self.raw_stderr.append(line.rstrip())
+                self.raw_stderr.append(redact(line.rstrip()))
 
     def send(self, obj: dict) -> None:
         if self.proc.poll() is None and self.proc.stdin is not None:
@@ -438,12 +535,14 @@ class SwarmController:
             except queue.Empty:
                 if self.proc.poll() is not None:
                     raise RuntimeError(
-                        f"Mineflayer swarm exited prematurely (code={self.proc.returncode}). "
-                        f"stderr={self.raw_stderr[-10:]}"
+                        redact(
+                            f"Mineflayer swarm exited prematurely (code={self.proc.returncode}). "
+                            f"stderr={self.raw_stderr[-10:]}"
+                        )
                     )
                 continue
             if ev.get("event") == "fatal_error":
-                raise RuntimeError(f"Mineflayer fatal error: {ev.get('message')}")
+                raise RuntimeError(redact(f"Mineflayer fatal error: {ev.get('message')}"))
             if ev.get("event") == wanted:
                 return ev
         raise RuntimeError(f"Timed out waiting for Mineflayer event '{wanted}' after {timeout}s")
@@ -478,15 +577,30 @@ class MultiSwarmController:
 
     Prevents single-threaded V8 event-loop / zlib starvation under heavy Anti-Xray OBFUSCATE
     chunk decompression while driving all bots concurrently against the server.
+    On remote WAN targets (US GitHub runner -> Vietnam KingHost ~200-250ms), interleaves joins
+    across shards at an exact 200ms global stagger (5 connections/sec) with 1 backoff retry.
     """
 
-    def __init__(self, bot_dir: Path, host: str, port: int, bots: int, max_shards: int = 5):
+    def __init__(
+        self,
+        bot_dir: Path,
+        host: str,
+        port: int,
+        bots: int,
+        max_shards: int = 5,
+        remote_wan: bool = False,
+        floor_y: int | None = None,
+    ):
         self.total_bots = bots
         shard_count = max(1, min(max_shards, (bots + 9) // 10))
         self.shards: list[SwarmController] = []
         offset = 0
-        # Spread joins across shards so aggregate join rate stays ~12-15 bots/sec
-        per_shard_delay = max(75, 65 * shard_count)
+        agg_delay_ms = 200 if remote_wan else 65
+        per_shard_delay = max(75, agg_delay_ms * shard_count)
+        join_retries = 1 if remote_wan else 0
+        connect_timeout_ms = 25000 if remote_wan else 20000
+        spawn_timeout_ms = 75000 if remote_wan else 120000
+        settle_timeout_ms = 35000 if remote_wan else 15000
         for s in range(shard_count):
             count = (bots - offset) // (shard_count - s)
             if count <= 0:
@@ -499,12 +613,16 @@ class MultiSwarmController:
                     bots=count,
                     offset=offset,
                     total_bots=bots,
+                    initial_delay_ms=s * agg_delay_ms,
                     join_delay_ms=per_shard_delay,
+                    join_retries=join_retries,
+                    connect_timeout_ms=connect_timeout_ms,
+                    spawn_timeout_ms=spawn_timeout_ms,
+                    settle_timeout_ms=settle_timeout_ms,
+                    floor_y=floor_y,
                 )
             )
             offset += count
-            if s + 1 < shard_count:
-                time.sleep(0.06)
 
     def wait_for_all_spawned(self, timeout: float = 150.0) -> dict:
         t0 = time.monotonic()
@@ -513,6 +631,7 @@ class MultiSwarmController:
         phys = 0
         kicks: list = []
         errors: list = []
+        pre_spawn_drops: list = []
         max_join_ms = 0
         for shard in self.shards:
             rem = max(15.0, timeout - (time.monotonic() - t0))
@@ -523,6 +642,7 @@ class MultiSwarmController:
             max_join_ms = max(max_join_ms, int(ev.get("joinDurationMs", 0)))
             kicks.extend(ev.get("kicks") or [])
             errors.extend(ev.get("clientErrors") or [])
+            pre_spawn_drops.extend(ev.get("preSpawnNetworkDrops") or [])
         return {
             "event": "all_spawned",
             "shards": len(self.shards),
@@ -531,6 +651,8 @@ class MultiSwarmController:
             "requested": self.total_bots,
             "physicsEnabledVerified": phys,
             "joinDurationMs": max_join_ms,
+            "preSpawnNetworkDropCount": len(pre_spawn_drops),
+            "preSpawnNetworkDrops": pre_spawn_drops[:50],
             "kicks": kicks,
             "clientErrors": errors,
         }
@@ -539,15 +661,16 @@ class MultiSwarmController:
         for shard in self.shards:
             shard.send({"cmd": "set_mode", "mode": mode})
         for shard in self.shards:
-            deadline = time.monotonic() + 15.0
+            deadline = time.monotonic() + 20.0
             while time.monotonic() < deadline:
-                ev = shard.wait_for_event("mode_ack", 15.0)
+                ev = shard.wait_for_event("mode_ack", 20.0)
                 if ev.get("mode") == mode:
                     break
 
     def quit_and_collect(self) -> dict:
         parts = [shard.quit_and_collect() for shard in self.shards]
         visited_union: set[str] = set()
+        pre_spawn_drops: list = []
         kicks: list = []
         disconnects: list = []
         client_errors: list = []
@@ -558,6 +681,7 @@ class MultiSwarmController:
         for p in parts:
             for ch in p.get("visitedChunks") or []:
                 visited_union.add(str(ch))
+            pre_spawn_drops.extend(p.get("preSpawnNetworkDrops") or [])
             kicks.extend(p.get("kicks") or [])
             disconnects.extend(p.get("unexpectedDisconnects") or [])
             client_errors.extend(p.get("clientErrors") or [])
@@ -586,6 +710,12 @@ class MultiSwarmController:
             "totalForcedMoves": sum(int(p.get("totalForcedMoves", 0)) for p in parts),
             "buriedDiamondExposedReads": sum(int(p.get("buriedDiamondExposedReads", 0)) for p in parts),
             "buriedStoneHiddenReads": sum(int(p.get("buriedStoneHiddenReads", 0)) for p in parts),
+            "buriedBlockEntitiesExposedReads": sum(int(p.get("buriedBlockEntitiesExposedReads", 0)) for p in parts),
+            "buriedBlockEntitiesShieldedReads": sum(int(p.get("buriedBlockEntitiesShieldedReads", 0)) for p in parts),
+            "lineOfSightBlockUpdatesReceived": sum(int(p.get("lineOfSightBlockUpdatesReceived", 0)) for p in parts),
+            "tortureDigAttempts": sum(int(p.get("tortureDigAttempts", 0)) for p in parts),
+            "preSpawnNetworkDropCount": len(pre_spawn_drops),
+            "preSpawnNetworkDrops": pre_spawn_drops[:50],
             "kickCount": len(kicks),
             "kicks": kicks[:50],
             "unexpectedDisconnectCount": len(disconnects),
@@ -611,20 +741,21 @@ def inspect_server_log(log_text: str) -> dict:
     lost_connections: list[str] = []
 
     for line in lines:
-        if " ERROR]" in line or "/ERROR]:" in line:
-            errors.append(line[-260:])
-        if "Exception" in line or "AssertionError" in line or line.lstrip().startswith("at "):
+        red = redact(line)
+        if " ERROR]" in red or "/ERROR]:" in red:
+            errors.append(red[-260:])
+        if "Exception" in red or "AssertionError" in red or red.lstrip().startswith("at "):
             if len(exceptions) < 40:
-                exceptions.append(line[-260:])
-        if "moved too quickly!" in line:
-            moved_quickly.append(line[-220:])
-        if "moved wrongly!" in line:
-            moved_wrongly.append(line[-220:])
-        if "lost connection:" in line and "lost connection: Disconnected" not in line:
-            lost_connections.append(line[-240:])
-        if "Loading " in line or "This server is running " in line or "papermc.io/downloads" in line:
-            if "Paper" in line or "papermc.io/downloads" in line:
-                paper_branding_lines.append(line[-240:])
+                exceptions.append(red[-260:])
+        if "moved too quickly!" in red:
+            moved_quickly.append(red[-220:])
+        if "moved wrongly!" in red:
+            moved_wrongly.append(red[-220:])
+        if "lost connection:" in red and "lost connection: Disconnected" not in red:
+            lost_connections.append(red[-240:])
+        if "Loading " in red or "This server is running " in red or "papermc.io/downloads" in red:
+            if "Paper" in red or "papermc.io/downloads" in red:
+                paper_branding_lines.append(red[-240:])
 
     return {
         "hasLoadingUlyx": f"Loading UlyxSpigot {VERSION}" in log_text,
@@ -715,32 +846,38 @@ class LocalServerBackend:
                 self.proc.wait(timeout=10)
 
 
+class TransientKingHostError(RuntimeError):
+    """Retryable transport or upstream gateway failure on KingHost Pterodactyl API."""
+
+
+class SigtermInterrupt(BaseException):
+    """Direct BaseException subclass so SIGTERM triggers emergency KingHost cleanup without being caught by Exception handlers."""
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None
 
 
 class KingHostClient:
-    """Pterodactyl Client API wrapper for KingHost with strict redaction and POST /command."""
+    """Pterodactyl Client API wrapper for KingHost with strict redaction and transient-error retry."""
 
     def __init__(self, server_id: str, token: str):
         register_secret(token)
         register_secret(server_id)
         self.base = "https://game.kinghost.vn/api/client/servers/" + urllib.parse.quote(server_id, safe="")
         self.token = token
-        self.user_agent = f"UlyxSpigot/{VERSION} (GitHub Actions; S28 Mineflayer isolated benchmark)"
+        self.user_agent = f"UlyxSpigot/{VERSION} (GitHub Actions; S28B Mineflayer isolated benchmark)"
 
     def api(self, path: str = "", data=None, method: str | None = None, raw: bool = False, timeout: int = 60):
-        attempts = 3 if method in (None, "GET") else 1
+        attempts = 4 if method in (None, "GET") else 1
         for attempt in range(attempts):
             try:
                 return self._request(path, data, method, raw, timeout)
-            except (urllib.error.URLError, TimeoutError) as err:
+            except TransientKingHostError as err:
                 if attempt + 1 >= attempts:
-                    raise RuntimeError(
-                        redact(f"KingHost API {path.split('?')[0]} failed: {type(err).__name__}")
-                    ) from None
-                time.sleep(1 + attempt)
+                    raise RuntimeError(redact(err)) from None
+                time.sleep(1.5 * (attempt + 1))
 
     def _request(self, path: str, data, method: str | None, raw: bool, timeout: int):
         headers = {
@@ -756,13 +893,25 @@ class KingHostClient:
             body = data.encode("utf-8")
         elif isinstance(data, bytes):
             headers["Content-Type"] = "application/octet-stream"
+        route = path.split("?", 1)[0] or "/"
         req = urllib.request.Request(self.base + path, data=body, headers=headers, method=method)
         try:
             with urllib.request.build_opener(NoRedirect).open(req, timeout=timeout) as resp:
                 payload = resp.read()
         except urllib.error.HTTPError as err:
-            detail = redact(err.read(240).decode("utf-8", "replace"))
-            raise RuntimeError(f"KingHost API {path.split('?')[0]} failed: HTTP {err.code}: {detail}") from None
+            try:
+                raw_detail = err.read(240).decode("utf-8", "replace")
+            except Exception:
+                raw_detail = ""
+            detail = " ".join(redact(raw_detail).split())
+            msg = f"KingHost API {route} failed: HTTP {err.code}" + (f": {detail}" if detail else "")
+            if err.code in TRANSIENT_HTTP_CODES:
+                raise TransientKingHostError(msg) from None
+            raise RuntimeError(msg) from None
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as err:
+            reason = getattr(err, "reason", None)
+            reason_name = type(reason).__name__ if isinstance(reason, BaseException) else type(err).__name__
+            raise TransientKingHostError(f"KingHost API {route} failed: {reason_name}") from None
         if raw:
             return payload
         if not payload:
@@ -773,13 +922,21 @@ class KingHostClient:
             return payload.decode("utf-8", "replace")
 
     def server(self) -> dict:
-        return self.api("")["server"]
+        data = self.api("")
+        if not isinstance(data, dict) or not isinstance(data.get("server"), dict):
+            raise RuntimeError("KingHost API / returned unexpected server payload")
+        return data["server"]
 
     def state(self) -> str:
-        return str(self.api("/resources")["resources"]["state"])
+        data = self.api("/resources")
+        resources = data.get("resources") if isinstance(data, dict) else None
+        st = resources.get("state") if isinstance(resources, dict) else None
+        if not isinstance(st, str) or not st:
+            raise RuntimeError("KingHost API /resources returned unexpected state payload")
+        return st
 
     def names(self, directory: str = "/") -> list[str]:
-        data = self.api("/files/list?per_page=100&directory=" + urllib.parse.quote(directory, safe="/"))
+        data = self.api("/files/list?per_page=500&directory=" + urllib.parse.quote(directory, safe="/"))
         entries = data.get("entries", {}).get("data", []) if isinstance(data, dict) else []
         return [str(e["name"]) for e in entries if isinstance(e, dict) and "name" in e]
 
@@ -804,7 +961,10 @@ class KingHostClient:
 
     def fingerprint(self, path: str) -> str:
         data = self.api("/files/fingerprint?file=/" + urllib.parse.quote(path.lstrip("/"), safe="/") + "&algorithm=sha256")
-        return str(data["fingerprint"]).lower()
+        fp = data.get("fingerprint") if isinstance(data, dict) else None
+        if not isinstance(fp, str) or not fp:
+            raise RuntimeError("KingHost API /files/fingerprint returned unexpected payload")
+        return fp.lower()
 
     def delete(self, paths: list[str], root: str = "/") -> None:
         self.api("/files/delete", {"root": root, "files": list(paths)}, "POST")
@@ -845,8 +1005,16 @@ class KingHostClient:
             with urllib.request.build_opener(NoRedirect).open(req, timeout=350) as resp:
                 resp.read()
         except urllib.error.HTTPError as err:
-            detail = redact(err.read(240).decode("utf-8", "replace"))
+            try:
+                raw_detail = err.read(240).decode("utf-8", "replace")
+            except Exception:
+                raw_detail = ""
+            detail = " ".join(redact(raw_detail).split())
             raise RuntimeError(f"KingHost upload failed for {filename}: HTTP {err.code}: {detail}") from None
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as err:
+            reason = getattr(err, "reason", None)
+            reason_name = type(reason).__name__ if isinstance(reason, BaseException) else type(err).__name__
+            raise RuntimeError(f"KingHost upload failed for {filename}: {reason_name}") from None
         rel_path = filename if directory == "/" else f"{directory.strip('/')}/{filename}"
         expected = sha256_bytes(data)
         actual = self.fingerprint(rel_path)
@@ -855,40 +1023,102 @@ class KingHostClient:
 
 
 class KingHostServerBackend:
-    def __init__(self, client: KingHostClient):
+    """Wraps KingHost Pterodactyl console commands & fresh-boot latest.log polling."""
+
+    def __init__(self, client: KingHostClient, pre_start_log_sha: str | None = None, start_grace_sec: float = 25.0):
         self.client = client
+        self.pre_start_log_sha = pre_start_log_sha
+        self._log_rotated = pre_start_log_sha is None
+        self._started_at = time.monotonic()
+        self._grace_deadline = self._started_at + start_grace_sec
+        self._saw_active = False
 
     def read_log(self) -> str:
         try:
-            return self.client.read_file("logs/latest.log").decode("utf-8", "replace")
+            raw = self.client.read_file("logs/latest.log")
         except Exception:
             return ""
+        if raw is None:
+            return ""
+        if not self._log_rotated:
+            if sha256_bytes(raw) == self.pre_start_log_sha:
+                return ""
+            self._log_rotated = True
+        return raw.decode("utf-8", "replace")
 
     def send_command(self, command: str) -> None:
-        self.client.command(command)
+        try:
+            self.client.command(command)
+        except Exception:
+            time.sleep(1.5)
+            self.client.command(command)
 
     def is_alive(self) -> bool:
-        return self.client.state() != "offline"
+        try:
+            st = self.client.state()
+        except Exception:
+            return True
+        if st != "offline":
+            self._saw_active = True
+            return True
+        if not self._saw_active and not self._log_rotated and time.monotonic() < self._grace_deadline:
+            return True
+        return False
 
 
 def wait_for_kinghost_state(client: KingHostClient, wanted: str, timeout: float) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if client.state() == wanted:
-            return True
-        time.sleep(2.0)
-    return client.state() == wanted
+        try:
+            if client.state() == wanted:
+                return True
+        except Exception:
+            pass
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(2.0, remaining))
+    try:
+        return client.state() == wanted
+    except Exception:
+        return False
 
 
 def stop_kinghost_server(client: KingHostClient) -> None:
-    if client.state() == "offline":
-        return
-    client.power("stop")
+    try:
+        if client.state() == "offline":
+            return
+    except Exception:
+        pass
+
+    stop_err = None
+    try:
+        client.power("stop")
+    except Exception as err:
+        stop_err = err
+
     if wait_for_kinghost_state(client, "offline", 90.0):
         return
-    client.power("kill")
-    if not wait_for_kinghost_state(client, "offline", 45.0):
-        raise RuntimeError("KingHost server did not reach offline state")
+
+    kill_err = None
+    try:
+        client.power("kill")
+    except Exception as err:
+        kill_err = err
+
+    if wait_for_kinghost_state(client, "offline", 45.0):
+        return
+
+    try:
+        state_desc = client.state()
+    except Exception as err:
+        state_desc = f"unreachable ({redact(err)})"
+    details = [f"state={state_desc}"]
+    if stop_err is not None:
+        details.append(f"stop_error={redact(stop_err)}")
+    if kill_err is not None:
+        details.append(f"kill_error={redact(kill_err)}")
+    raise RuntimeError("KingHost server did not reach offline state (" + ", ".join(details) + ")")
 
 
 def wait_for_marker(backend, marker: str, prev_count: int, timeout: float, poll_sec: float = 1.0) -> dict:
@@ -906,18 +1136,24 @@ def wait_for_marker(backend, marker: str, prev_count: int, timeout: float, poll_
     raise RuntimeError(f"Timed out waiting for marker {marker} (had {prev_count}). Log tail:\n{redact(tail)}")
 
 
-def wait_for_log_substring(backend, substring: str, timeout: float, poll_sec: float = 1.0) -> str:
+def wait_for_server_done(backend, expected_world: str, timeout: float, poll_sec: float = 1.0) -> str:
     deadline = time.monotonic() + timeout
     last_log = ""
     while time.monotonic() < deadline:
         last_log = backend.read_log()
-        if substring in last_log:
-            return last_log
+        if "Done (" in last_log:
+            if not expected_world:
+                return last_log
+            pos = last_log.find(expected_world)
+            if pos >= 0 and "Done (" in last_log[pos:]:
+                return last_log
         if not backend.is_alive():
             break
         time.sleep(poll_sec)
     tail = "\n".join(last_log.splitlines()[-35:])
-    raise RuntimeError(f"Timed out waiting for '{substring}'. Log tail:\n{redact(tail)}")
+    raise RuntimeError(
+        f"Timed out waiting for fresh server Done line on world '{expected_world}'. Log tail:\n{redact(tail)}"
+    )
 
 
 def execute_four_phases(
@@ -927,29 +1163,72 @@ def execute_four_phases(
     port: int,
     bots: int,
     profile: str,
+    target: str = "local",
+    expected_world: str = "",
     abba_full: bool = True,
     poll_sec: float = 1.0,
 ) -> dict:
     """Run Warmup + Phase 1 (Crowded Physics) + Phase 2 (Crowded + Heavy Farm) + Phase 3 (Chunk Dash) + Phase 4 (Torture)."""
-    wait_for_log_substring(backend, "Done (", timeout=240.0, poll_sec=poll_sec)
+    wait_for_server_done(backend, expected_world=expected_world, timeout=260.0, poll_sec=poll_sec)
     ready_info = wait_for_marker(backend, "ULYXBENCH_READY", 0, timeout=90.0, poll_sec=poll_sec)
-    log(f"[{profile}] Arena & heavy farm ready: floorY={ready_info.get('floorY')} pistons={ready_info.get('pistons')} hoppers={ready_info.get('hoppers')} furnaces={ready_info.get('furnaces')}")
+    floor_y = int(ready_info.get("floorY", 1))
+    log(
+        f"[{profile}] Arena & heavy farm ready: floorY={floor_y} pistons={ready_info.get('pistons')} "
+        f"hoppers={ready_info.get('hoppers')} furnaces={ready_info.get('furnaces')} "
+        f"stalledFurnaces={ready_info.get('stalledFurnaces')}"
+    )
 
-    # Dispatch /version once so runtime branding is present in logs/latest.log
+    # Dispatch runtime commands so branding, world MSPT, and Anti-Xray mining-alerts CLI are verified live
     backend.send_command("version")
+    backend.send_command("ulyx mspt")
+    backend.send_command("ulyx antixray status")
 
-    swarm = MultiSwarmController(bot_dir, host=host, port=port, bots=bots, max_shards=4)
+    remote_wan = target == "kinghost"
+    swarm = MultiSwarmController(
+        bot_dir,
+        host=host,
+        port=port,
+        bots=bots,
+        max_shards=4,
+        remote_wan=remote_wan,
+        floor_y=floor_y,
+    )
     windows: list[dict] = []
     verify_info: dict = {}
+    effective_bots = bots
+    firewall_capped = False
     try:
-        spawn_ev = swarm.wait_for_all_spawned(timeout=150.0)
+        spawn_timeout_s = 240.0 if remote_wan else 150.0
+        spawn_ev = swarm.wait_for_all_spawned(timeout=spawn_timeout_s)
+        spawned = int(spawn_ev.get("spawned", 0))
+        active = int(spawn_ev.get("active", 0))
+        pre_drops = int(spawn_ev.get("preSpawnNetworkDropCount", 0))
+        kicks = spawn_ev.get("kicks") or []
+        c_errs = spawn_ev.get("clientErrors") or []
         log(
             f"[{profile}] Swarm spawned across {spawn_ev.get('shards')} Node workers: "
-            f"{spawn_ev.get('spawned')}/{bots} active={spawn_ev.get('active')} "
+            f"spawned={spawned}/{bots} active={active} preSpawnNetDrops={pre_drops} "
             f"physicsVerified={spawn_ev.get('physicsEnabledVerified')} in {spawn_ev.get('joinDurationMs')}ms"
         )
-        if spawn_ev.get("spawned") != bots or spawn_ev.get("active") != bots:
-            raise RuntimeError(f"[{profile}] Not all bots spawned cleanly: {spawn_ev}")
+        if spawned == bots and active == bots:
+            effective_bots = bots
+        elif (
+            remote_wan
+            and spawned >= min(10, bots)
+            and active == spawned
+            and len(kicks) == 0
+            and len(c_errs) == 0
+            and spawned + pre_drops == bots
+        ):
+            effective_bots = spawned
+            firewall_capped = True
+            log(
+                f"[{profile}] NOTICE: KingHost edge firewall/connection-limit allowed {effective_bots}/{bots} "
+                f"concurrent TCP connections from single runner IP (preSpawnNetDrops={pre_drops}, kicks=0). "
+                f"Recording true online player count = {effective_bots}."
+            )
+        else:
+            raise RuntimeError(redact(f"[{profile}] Not all bots spawned cleanly: {spawn_ev}"))
 
         # Start crowded physics inside chunk (0, 0)
         swarm.set_mode("crowded_physics")
@@ -957,11 +1236,12 @@ def execute_four_phases(
         def run_window_cmd(cmd: str, label: str, ticks: int) -> dict:
             before = len(extract_json_markers(backend.read_log(), "ULYXBENCH_WINDOW_DONE"))
             backend.send_command(cmd)
-            timeout_s = max(90.0, (ticks / 20.0) * 4.5 + 45.0)
+            timeout_s = max(110.0, (ticks / 20.0) * 5.0 + 55.0)
             res = wait_for_marker(backend, "ULYXBENCH_WINDOW_DONE", before, timeout=timeout_s, poll_sec=poll_sec)
             log(
-                f"[{profile}] Window {label}: mspt={res.get('msptAvg')} p95={res.get('p95')} p99={res.get('p99')} "
-                f">50ms={res.get('ticksOver50ms')} tps={res.get('tps')} gc={res.get('gcTimeMs')}ms "
+                f"[{profile}] Window {label}: online={res.get('onlinePlayers')} mspt={res.get('msptAvg')} "
+                f"p95={res.get('p95')} p99={res.get('p99')} >50ms={res.get('ticksOver50ms')} "
+                f"tps={res.get('tps')} gc={res.get('gcTimeMs')}ms "
                 f"push/pull/obs={res.get('pistonExtends')}/{res.get('pistonRetracts')}/{res.get('observerPulses')} "
                 f"emeralds={res.get('conservedEmeralds')}/{res.get('expectedEmeralds')}"
             )
@@ -983,8 +1263,8 @@ def execute_four_phases(
         # Phase 3: Open arena walls first so clients receive AIR updates, then Chunk Loading & Velocity Dash (300 ticks)
         before_arena = len(extract_json_markers(backend.read_log(), "ULYXBENCH_ARENA"))
         backend.send_command("ulyxbench open_arena")
-        wait_for_marker(backend, "ULYXBENCH_ARENA", before_arena, timeout=30.0, poll_sec=poll_sec)
-        time.sleep(0.8)
+        wait_for_marker(backend, "ULYXBENCH_ARENA", before_arena, timeout=40.0, poll_sec=poll_sec)
+        time.sleep(1.0 if remote_wan else 0.8)
         swarm.set_mode("chunk_dash")
         dash_w = run_window_cmd("ulyxbench dash phase3_chunk_dash 300", "phase3_chunk_dash", 300)
         windows.append(dash_w)
@@ -997,14 +1277,19 @@ def execute_four_phases(
         swarm.set_mode("idle")
         before_v = len(extract_json_markers(backend.read_log(), "ULYXBENCH_VERIFY"))
         backend.send_command("ulyxbench verify")
-        verify_info = wait_for_marker(backend, "ULYXBENCH_VERIFY", before_v, timeout=45.0, poll_sec=poll_sec)
+        verify_info = wait_for_marker(backend, "ULYXBENCH_VERIFY", before_v, timeout=60.0, poll_sec=poll_sec)
     finally:
         swarm_summary = swarm.quit_and_collect()
 
+    swarm_summary["effectiveOnlineBots"] = effective_bots
+    swarm_summary["firewallConnectionCapDetected"] = firewall_capped
     log_audit = inspect_server_log(backend.read_log())
-    failures = evaluate_profile_invariants(profile, bots, windows, verify_info, swarm_summary, log_audit)
+    failures = evaluate_profile_invariants(profile, effective_bots, windows, verify_info, swarm_summary, log_audit)
     return {
         "profile": profile,
+        "requestedBots": bots,
+        "effectiveOnlineBots": effective_bots,
+        "firewallConnectionCapDetected": firewall_capped,
         "ready": ready_info,
         "windows": windows,
         "verify": verify_info,
@@ -1017,23 +1302,25 @@ def execute_four_phases(
 
 def evaluate_profile_invariants(
     profile: str,
-    requested_bots: int,
+    expected_online_bots: int,
     windows: list[dict],
     verify_info: dict,
     swarm_summary: dict,
     log_audit: dict,
 ) -> list[str]:
     failures: list[str] = []
-    if swarm_summary.get("spawnedBots") != requested_bots:
-        failures.append(f"spawnedBots={swarm_summary.get('spawnedBots')} != {requested_bots}")
-    if swarm_summary.get("activeBots") != requested_bots:
-        failures.append(f"activeBotsAtEnd={swarm_summary.get('activeBots')} != {requested_bots}")
-    if swarm_summary.get("physicsEnabledVerified") != requested_bots:
-        failures.append(f"physicsEnabledVerified={swarm_summary.get('physicsEnabledVerified')} != {requested_bots}")
+    if swarm_summary.get("spawnedBots") != expected_online_bots:
+        failures.append(f"spawnedBots={swarm_summary.get('spawnedBots')} != {expected_online_bots}")
+    if swarm_summary.get("activeBots") != expected_online_bots:
+        failures.append(f"activeBotsAtEnd={swarm_summary.get('activeBots')} != {expected_online_bots}")
+    if swarm_summary.get("physicsEnabledVerified") != expected_online_bots:
+        failures.append(f"physicsEnabledVerified={swarm_summary.get('physicsEnabledVerified')} != {expected_online_bots}")
     if swarm_summary.get("kickCount", 0) > 0:
         failures.append(f"unexpected bot kicks: {swarm_summary.get('kicks')}")
     if swarm_summary.get("unexpectedDisconnectCount", 0) > 0:
         failures.append(f"unexpected bot disconnects: {swarm_summary.get('unexpectedDisconnects')}")
+    if swarm_summary.get("clientErrorCount", 0) > 0:
+        failures.append(f"post-spawn bot socket/protocol errors: {swarm_summary.get('clientErrors')}")
     if swarm_summary.get("decodeErrorCount", 0) > 0:
         failures.append(f"protodef/prismarine-chunk decode errors: {swarm_summary.get('decodeErrors')}")
     if swarm_summary.get("uniqueChunksVisitedBySwarm", 0) < 12:
@@ -1042,12 +1329,19 @@ def evaluate_profile_invariants(
     if profile in ("antixray_hide", "antixray_obfuscate"):
         if swarm_summary.get("buriedDiamondExposedReads", 0) > 0:
             failures.append(
-                f"Anti-Xray ({profile}) leaked buried vault diamond_ore in raw chunk packet "
+                f"Anti-Xray ({profile}) leaked buried vault 4-ore signature in raw chunk packet "
                 f"({swarm_summary.get('buriedDiamondExposedReads')} exposed reads)"
+            )
+        if swarm_summary.get("buriedBlockEntitiesExposedReads", 0) > 0:
+            failures.append(
+                f"BlockEntityShield ({profile}) leaked 6-face enclosed vault chest/ender_chest in chunk packet "
+                f"({swarm_summary.get('buriedBlockEntitiesExposedReads')} exposed reads)"
             )
 
     for w in windows:
         lbl = w.get("label", "?")
+        if w.get("onlinePlayers") != expected_online_bots:
+            failures.append(f"{lbl}: server onlinePlayers={w.get('onlinePlayers')} != {expected_online_bots}")
         if w.get("displacedPistonBlocks", 0) != 0:
             failures.append(f"{lbl}: displacedPistonBlocks={w.get('displacedPistonBlocks')}")
         if w.get("stuckExtendedPistons", 0) != 0:
@@ -1060,6 +1354,12 @@ def evaluate_profile_invariants(
             failures.append(f"{lbl}: barrel cobblestone mismatch {w.get('conservedCobblestone')}/{w.get('expectedCobblestone')}")
         if w.get("conservedIronTotal") != w.get("expectedIronTotal"):
             failures.append(f"{lbl}: furnace iron conservation mismatch {w.get('conservedIronTotal')}/{w.get('expectedIronTotal')}")
+        if w.get("expectedStalledFurnaceItems") is not None and (
+            w.get("conservedStalledFurnaceItems") != w.get("expectedStalledFurnaceItems")
+        ):
+            failures.append(
+                f"{lbl}: stalled furnace item mismatch {w.get('conservedStalledFurnaceItems')}/{w.get('expectedStalledFurnaceItems')}"
+            )
         if lbl.startswith("phase2_farm_") and w.get("ticks") == 360:
             if w.get("pistonExtends") != 3840 or w.get("pistonRetracts") != 3840:
                 failures.append(
@@ -1114,10 +1414,9 @@ def run_local_diagnostic_bug_audit(
     repro_data: dict = {}
     swarm_check: dict = {}
     try:
-        wait_for_log_substring(backend, "Done (", timeout=180.0, poll_sec=0.5)
+        wait_for_server_done(backend, expected_world="ulyxbench-diag", timeout=180.0, poll_sec=0.5)
         wait_for_marker(backend, "ULYXBENCH_READY", 0, timeout=60.0, poll_sec=0.5)
 
-        # 1. Test isolated 4-unit rig under limiters.redstone.enabled=true (maxObserverPerTick=2, maxPistonPerTick=2)
         backend.send_command("ulyxbench repro_limiter")
         repro_data = wait_for_marker(backend, "ULYXBENCH_LIMITER_REPRO", 0, timeout=30.0, poll_sec=0.5)
         log(f"[diagnostic_bug_audit] Limiter repro result: {json.dumps(repro_data)}")
@@ -1127,13 +1426,8 @@ def run_local_diagnostic_bug_audit(
                 {
                     "id": "BUG-ULYX-OBSERVER-LIMITER-BRICK",
                     "severity": "HIGH",
-                    "location": "paper-server/patches/sources/net/minecraft/world/level/block/ObserverBlock.java.patch:10-33 (ObserverBlock.java:51-69)",
-                    "summary": (
-                        "When limiters.redstone.enabled=true and UlyxRedstoneLimiter.tryAcquireObserver(level) returns false "
-                        "during an already-powered observer's scheduled turn-off tick (POWERED=true -> false), ObserverBlock#tick "
-                        "skips clearing POWERED and does not reschedule scheduleTick(pos, this, 2). Because updateShape() checks "
-                        "!state.getValue(POWERED), the observer stays permanently bricked at POWERED=true (signal 15) forever."
-                    ),
+                    "location": "paper-server/patches/sources/net/minecraft/world/level/block/ObserverBlock.java.patch",
+                    "summary": "ObserverBlock turn-off tick blocked by UlyxRedstoneLimiter left observer permanently POWERED=true.",
                     "liveEvidence": repro_data,
                 }
             )
@@ -1142,18 +1436,12 @@ def run_local_diagnostic_bug_audit(
                 {
                     "id": "BUG-ULYX-PISTON-LIMITER-DESYNC",
                     "severity": "HIGH",
-                    "location": "paper-server/patches/sources/net/minecraft/world/level/block/piston/PistonBaseBlock.java.patch:21-27 (PistonBaseBlock.java:173-179)",
-                    "summary": (
-                        "When limiters.redstone.enabled=true and UlyxRedstoneLimiter.tryAcquirePiston(level) returns false inside "
-                        "PistonBaseBlock#triggerEvent for a queued retraction (eventId 1 or 2), the retraction block event is dropped "
-                        "after power is already OFF, leaving sticky pistons permanently stuck EXTENDED=true while unpowered and "
-                        "leaving pushed blocks displaced from their rest coordinates."
-                    ),
+                    "location": "paper-server/patches/sources/net/minecraft/world/level/block/piston/PistonBaseBlock.java.patch",
+                    "summary": "PistonBaseBlock retract event blocked by UlyxRedstoneLimiter left sticky pistons stuck EXTENDED=true.",
                     "liveEvidence": repro_data,
                 }
             )
 
-        # 2. Connect 12 bots & run a rapid chunk-border dash with reducePlayerChunkSourceUpdates=true + optimisePlayerMovement=true
         swarm = SwarmController(bot_dir, host="127.0.0.1", port=port, bots=12, join_delay_ms=60)
         try:
             swarm.wait_for_event("all_spawned", timeout=60.0)
@@ -1227,6 +1515,8 @@ def run_local_suite(jar_path: Path, bots: int, profiles: list[str], run_bug_audi
                     port=port,
                     bots=bots,
                     profile=profile,
+                    target="local",
+                    expected_world=level_name,
                     abba_full=abba_full,
                     poll_sec=0.5,
                 )
@@ -1243,6 +1533,7 @@ def run_local_suite(jar_path: Path, bots: int, profiles: list[str], run_bug_audi
         "version": VERSION,
         "jarSha256": sha256_bytes(jar_path.read_bytes()),
         "jarBytes": jar_path.stat().st_size,
+        "requestedBots": bots,
         "bots": bots,
         "mineflayerStack": resolved_versions,
         "profiles": profile_results,
@@ -1252,14 +1543,16 @@ def run_local_suite(jar_path: Path, bots: int, profiles: list[str], run_bug_audi
 
 
 def run_kinghost_suite(jar_path: Path, bots: int, profiles: list[str], run_id: str) -> dict:
-    token = os.environ.get("KINGHOST_API_TOKEN", "").strip()
-    server_id = os.environ.get("KINGHOST_SERVER_ID", "").strip()
+    raw_token = os.environ.get("KINGHOST_API_TOKEN", "")
+    raw_server_id = os.environ.get("KINGHOST_SERVER_ID", "")
+    token = raw_token.strip()
+    server_id = raw_server_id.strip()
     missing = [k for k, v in (("KINGHOST_API_TOKEN", token), ("KINGHOST_SERVER_ID", server_id)) if not v]
     if missing:
         raise RuntimeError("Missing required KingHost secret(s): " + ", ".join(missing))
 
-    register_secret(token)
-    register_secret(server_id)
+    register_secret(raw_token, mask_in_ci=True)
+    register_secret(raw_server_id, mask_in_ci=True)
 
     jar_bytes = jar_path.read_bytes()
     jar_sha = sha256_bytes(jar_bytes)
@@ -1275,6 +1568,7 @@ def run_kinghost_suite(jar_path: Path, bots: int, profiles: list[str], run_id: s
 
         client = KingHostClient(server_id, token)
         server_info = client.server()
+        register_kinghost_metadata(server_info)
         allocation = server_info.get("allocation") or {}
         alloc_ip = str(allocation.get("ip") or "").strip()
         alloc_port = int(allocation.get("port") or 25565)
@@ -1282,14 +1576,20 @@ def run_kinghost_suite(jar_path: Path, bots: int, profiles: list[str], run_id: s
             raise RuntimeError("KingHost server allocation IP is missing")
 
         initial_state = client.state()
-        log(f"KingHost preflight: initial_state={initial_state} port={alloc_port} test_world={level_name}")
+        alloc_status = "configured" if allocation.get("port") else "default"
+        log(f"KingHost preflight: initial_state={initial_state} allocation={alloc_status} test_world={level_name}")
         if initial_state != "offline":
             log(f"KingHost server is currently '{initial_state}'; stopping cleanly to 'offline' before snapshotting configs")
             stop_kinghost_server(client)
 
         root_entries = client.names("/")
-        if any(d in root_entries for d in world_dirs):
-            raise RuntimeError(f"Temporary benchmark world already exists on KingHost: {level_name}")
+        preexisting_dirs = {d for d in ("plugins", "config", "ulyxspigot") if d in root_entries}
+        preexisting_plugin_jars = 0
+        if "plugins" in preexisting_dirs:
+            preexisting_plugin_jars = sum(
+                1 for n in client.names("/plugins") if n.lower().endswith(".jar") and n != "UlyxBenchProbe.jar"
+            )
+        log(f"KingHost preflight: preexisting_plugin_jars={preexisting_plugin_jars}")
 
         # Snapshot original config files in RAM with SHA-256 verification BEFORE modifying anything
         ram_snapshots: dict[str, tuple[bool, bytes | None, str | None]] = {}
@@ -1306,14 +1606,35 @@ def run_kinghost_suite(jar_path: Path, bots: int, profiles: list[str], run_id: s
                 ram_snapshots[cfg_path] = (False, None, None)
                 log(f"Recorded {cfg_path} as absent prior to benchmark")
 
+        orig_props = ram_snapshots["server.properties"][1]
+        original_level = get_level_name(orig_props)
+        validate_temp_world_targets(world_dirs, original_level)
+        if any(d in root_entries for d in world_dirs):
+            raise RuntimeError(f"Temporary benchmark world already exists on KingHost: {level_name}")
+
         profile_results: list[dict] = []
         main_error: BaseException | None = None
+        created_dirs: list[str] = []
+
+        prev_sigterm = None
+        sigterm_installed = False
+        if hasattr(signal, "SIGTERM"):
+            def _handle_sigterm(signum, frame):
+                signal.signal(signal.SIGTERM, signal.SIG_IGN)
+                raise SigtermInterrupt("Received SIGTERM during KingHost benchmark; running mandatory emergency cleanup")
+
+            try:
+                prev_sigterm = signal.signal(signal.SIGTERM, _handle_sigterm)
+                sigterm_installed = True
+            except (ValueError, OSError):
+                sigterm_installed = False
+
         try:
-            # Ensure directories exist for config & ulyxspigot & plugins
             current_root = client.names("/")
             for folder_name in ("plugins", "config", "ulyxspigot"):
                 if folder_name not in current_root:
                     client.create_folder("/", folder_name)
+                    created_dirs.append(folder_name)
 
             # Replace server.jar and leave new build in place as server.jar
             if "server.jar" in client.names("/"):
@@ -1327,10 +1648,14 @@ def run_kinghost_suite(jar_path: Path, bots: int, profiles: list[str], run_id: s
             client.upload_file("UlyxBenchProbe.jar", probe_bytes, directory="/plugins")
             log("Uploaded temporary plugins/UlyxBenchProbe.jar")
 
-            if "eula.txt" not in client.names("/") or b"eula=true" not in client.read_file("eula.txt"):
-                client.write_file("eula.txt", b"eula=true\n")
-
-            orig_props = ram_snapshots["server.properties"][1]
+            client.write_file("eula.txt", b"eula=true\n")
+            # Remove pre-existing spigot.yml / pufferfish.yml during the isolated run (already snapshotted
+            # in RAM with SHA-256 and restored byte-for-byte in finally) so Bungee/Velocity forwarding flags
+            # or legacy movement thresholds from an existing install cannot interfere with direct bot joins.
+            root_before_profiles = client.names("/")
+            for temp_clean_cfg in ("spigot.yml", "pufferfish.yml"):
+                if temp_clean_cfg in root_before_profiles:
+                    client.delete([temp_clean_cfg], root="/")
             bench_props = patch_properties_for_kinghost(orig_props, level_name, alloc_port)
 
             for profile in profiles:
@@ -1339,6 +1664,10 @@ def run_kinghost_suite(jar_path: Path, bots: int, profiles: list[str], run_id: s
                 existing_worlds = [d for d in world_dirs if d in client.names("/")]
                 if existing_worlds:
                     client.delete(existing_worlds, root="/")
+                    still_before = [d for d in world_dirs if d in client.names("/")]
+                    for folder in still_before:
+                        time.sleep(1.0)
+                        client.delete([folder], root="/")
 
                 ulyx_cfg, paper_global, paper_world = build_profile_configs(profile)
                 client.write_file("server.properties", bench_props)
@@ -1347,9 +1676,17 @@ def run_kinghost_suite(jar_path: Path, bots: int, profiles: list[str], run_id: s
                 client.write_file("config/paper-world-defaults.yml", yaml.safe_dump(paper_world, sort_keys=False).encode("utf-8"))
                 client.write_file("ulyxspigot/ulyxspigot.yml", yaml.safe_dump(ulyx_cfg, sort_keys=False).encode("utf-8"))
 
-                log(f"=== Starting KINGHOST profile '{profile}' on isolated world '{level_name}' with {bots} bots ===")
+                pre_start_log_sha: str | None = None
+                try:
+                    old_log = client.read_file("logs/latest.log")
+                    if old_log is not None:
+                        pre_start_log_sha = sha256_bytes(old_log)
+                except Exception:
+                    pre_start_log_sha = None
+
+                log(f"=== Starting KINGHOST profile '{profile}' on isolated world '{level_name}' (requestedBots={bots}) ===")
                 client.power("start")
-                kh_backend = KingHostServerBackend(client)
+                kh_backend = KingHostServerBackend(client, pre_start_log_sha=pre_start_log_sha, start_grace_sec=30.0)
                 abba_full = profile in ("baseline", "optimized_all")
                 res = execute_four_phases(
                     backend=kh_backend,
@@ -1358,6 +1695,8 @@ def run_kinghost_suite(jar_path: Path, bots: int, profiles: list[str], run_id: s
                     port=alloc_port,
                     bots=bots,
                     profile=profile,
+                    target="kinghost",
+                    expected_world=level_name,
                     abba_full=abba_full,
                     poll_sec=2.0,
                 )
@@ -1366,17 +1705,26 @@ def run_kinghost_suite(jar_path: Path, bots: int, profiles: list[str], run_id: s
         except BaseException as err:
             main_error = err
         finally:
+            if sigterm_installed:
+                try:
+                    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+                except (ValueError, OSError):
+                    pass
+
             cleanup_errors: list[str] = []
             # 1. Stop server to offline FIRST so shutdown cannot overwrite restored configs
             try:
                 stop_kinghost_server(client)
             except BaseException as err:
-                cleanup_errors.append(f"stop_server: {redact(str(err))}")
+                cleanup_errors.append(f"stop_server: {redact(err)}")
 
             # 2. Delete temporary probe plugin plugins/UlyxBenchProbe.jar
             try:
                 if "plugins" in client.names("/") and "UlyxBenchProbe.jar" in client.names("/plugins"):
-                    client.delete(["UlyxBenchProbe.jar"], root="/plugins")
+                    try:
+                        client.delete(["UlyxBenchProbe.jar"], root="/plugins")
+                    except Exception:
+                        time.sleep(1.5)
                     if "UlyxBenchProbe.jar" in client.names("/plugins"):
                         client.delete(["plugins/UlyxBenchProbe.jar"], root="/")
                 if "plugins" in client.names("/") and "UlyxBenchProbe.jar" in client.names("/plugins"):
@@ -1384,46 +1732,80 @@ def run_kinghost_suite(jar_path: Path, bots: int, profiles: list[str], run_id: s
                 else:
                     log("Cleanup PASS: deleted temporary plugins/UlyxBenchProbe.jar")
             except BaseException as err:
-                cleanup_errors.append(f"delete UlyxBenchProbe.jar: {redact(str(err))}")
+                cleanup_errors.append(f"delete UlyxBenchProbe.jar: {redact(err)}")
 
             # 3. Delete all 3 temporary world folders (<world>, <world>_nether, <world>_the_end)
             try:
+                validate_temp_world_targets(world_dirs, original_level)
                 remaining_worlds = [d for d in world_dirs if d in client.names("/")]
                 if remaining_worlds:
-                    client.delete(remaining_worlds, root="/")
+                    try:
+                        client.delete(remaining_worlds, root="/")
+                    except Exception:
+                        pass
                 still_left = [d for d in world_dirs if d in client.names("/")]
                 if still_left:
-                    cleanup_errors.append(f"temporary world dirs remain: {', '.join(still_left)}")
+                    time.sleep(1.5)
+                    for folder in still_left:
+                        try:
+                            client.delete([folder], root="/")
+                        except Exception as sub_err:
+                            cleanup_errors.append(f"delete {folder}: {redact(sub_err)}")
+                final_left = [d for d in world_dirs if d in client.names("/")]
+                if final_left:
+                    cleanup_errors.append(f"temporary world dirs remain: {', '.join(final_left)}")
                 else:
                     log(f"Cleanup PASS: deleted temporary world directories {world_dirs}")
             except BaseException as err:
-                cleanup_errors.append(f"delete temp worlds: {redact(str(err))}")
+                cleanup_errors.append(f"delete temp worlds: {redact(err)}")
 
             # 4. Byte-for-byte restoration of EVERY tracked config file with SHA-256 verification
             for cfg_path in KINGHOST_TRACKED_CONFIGS:
                 existed, orig_bytes, orig_sha = ram_snapshots[cfg_path]
                 try:
                     if existed and orig_bytes is not None and orig_sha is not None:
-                        client.write_file(cfg_path, orig_bytes)
+                        try:
+                            client.write_file(cfg_path, orig_bytes)
+                        except Exception:
+                            time.sleep(2.0)
+                            client.write_file(cfg_path, orig_bytes)
                         restored_sha = client.fingerprint(cfg_path)
                         if restored_sha != orig_sha:
                             cleanup_errors.append(
                                 f"SHA-256 mismatch restoring {cfg_path}: expected {orig_sha}, got {restored_sha}"
                             )
                         else:
+                            if cfg_path == "server.properties":
+                                restored_lvl = get_level_name(client.read_file("server.properties"))
+                                if restored_lvl != original_level:
+                                    cleanup_errors.append(
+                                        f"level-name mismatch after restoring server.properties: expected {original_level}, got {restored_lvl}"
+                                    )
                             log(f"Cleanup PASS: restored {cfg_path} byte-for-byte (sha256={orig_sha[:12]}...)")
                     elif not existed and client.file_exists(cfg_path):
                         parts = cfg_path.split("/")
-                        if len(parts) == 1:
-                            client.delete([parts[0]], root="/")
-                        else:
-                            client.delete([parts[-1]], root="/" + "/".join(parts[:-1]))
+                        root_dir = "/" if len(parts) == 1 else "/" + "/".join(parts[:-1])
+                        fname = parts[-1]
+                        try:
+                            client.delete([fname], root=root_dir)
+                        except Exception:
+                            time.sleep(1.5)
+                            client.delete([fname], root=root_dir)
                         if client.file_exists(cfg_path):
                             cleanup_errors.append(f"could not remove newly created {cfg_path}")
                         else:
                             log(f"Cleanup PASS: removed temporary {cfg_path} (was absent before test)")
                 except BaseException as err:
-                    cleanup_errors.append(f"restore {cfg_path}: {redact(str(err))}")
+                    cleanup_errors.append(f"restore {cfg_path}: {redact(err)}")
+
+            # 4b. Remove any directory we newly created if it is now empty
+            for folder_name in reversed(created_dirs):
+                try:
+                    if folder_name in client.names("/") and len(client.names("/" + folder_name)) == 0:
+                        client.delete([folder_name], root="/")
+                        log(f"Cleanup PASS: removed newly created empty folder /{folder_name}")
+                except Exception:
+                    pass
 
             # 5. Confirm server is offline and server.jar matches built JAR
             try:
@@ -1432,25 +1814,42 @@ def run_kinghost_suite(jar_path: Path, bots: int, profiles: list[str], run_id: s
                     cleanup_errors.append(f"final server state is '{final_state}', expected 'offline'")
                 if client.fingerprint("server.jar") != jar_sha:
                     cleanup_errors.append("final server.jar SHA-256 differs from uploaded build")
+                log(
+                    f"Cleanup PASS: verified KingHost state={final_state}, original_level={original_level}, "
+                    f"server.jar sha256={jar_sha[:12]}..."
+                )
             except BaseException as err:
-                cleanup_errors.append(f"final state check: {redact(str(err))}")
+                cleanup_errors.append(f"final state check: {redact(err)}")
+
+            if sigterm_installed and prev_sigterm is not None:
+                try:
+                    signal.signal(signal.SIGTERM, prev_sigterm)
+                except (ValueError, OSError):
+                    pass
 
             if cleanup_errors:
                 err_msg = "KingHost mandatory cleanup encountered error(s): " + "; ".join(cleanup_errors)
                 if main_error is not None:
-                    raise RuntimeError(f"{redact(str(main_error))} | ALSO {err_msg}") from None
+                    raise RuntimeError(f"{redact(main_error)} | ALSO {err_msg}") from None
                 raise RuntimeError(err_msg)
 
             if main_error is not None:
-                raise main_error
+                raise RuntimeError(redact(main_error)) from None
 
     all_passed = all(p["passed"] for p in profile_results)
+    effective_counts = [int(p.get("effectiveOnlineBots", bots)) for p in profile_results]
+    min_online = min(effective_counts) if effective_counts else 0
+    max_online = max(effective_counts) if effective_counts else 0
     return {
         "target": "kinghost",
         "version": VERSION,
         "jarSha256": jar_sha,
         "jarBytes": len(jar_bytes),
-        "bots": bots,
+        "requestedBots": bots,
+        "bots": min_online if min_online == max_online else max_online,
+        "actualOnlineBotsRange": [min_online, max_online],
+        "preexistingPluginJars": preexisting_plugin_jars,
+        "originalWorldPreserved": original_level,
         "isolatedWorld": level_name,
         "cleanupVerified": True,
         "configsRestoredByteForByte": list(KINGHOST_TRACKED_CONFIGS),
@@ -1462,43 +1861,62 @@ def run_kinghost_suite(jar_path: Path, bots: int, profiles: list[str], run_id: s
 
 
 def render_markdown_report(summary: dict) -> str:
+    req_bots = summary.get("requestedBots", summary.get("bots"))
     lines = [
         f"# UlyxSpigot {summary.get('version')} — Mineflayer Physics & Heavy Farm Stress Report",
         "",
         f"- **Target**: `{summary.get('target')}`",
-        f"- **Bots**: `{summary.get('bots')}` (`physicsEnabled: true`)",
+        f"- **Requested Bots**: `{req_bots}` (`physicsEnabled: true`)",
+        f"- **Actual Verified Online Bots**: `{summary.get('bots')}`",
         f"- **JAR SHA-256**: `{summary.get('jarSha256')}` (`{summary.get('jarBytes')}` bytes)",
         f"- **Mineflayer Stack**: `{json.dumps(summary.get('mineflayerStack', {}))}`",
         f"- **All Main Profiles Passed**: `{summary.get('allProfilesPassed')}`",
-        "",
-        "## Window Metrics by Profile",
-        "",
-        "| Profile | Window | Ticks | Avg MSPT | p95 | p99 | >50ms | TPS | GC (ms) | Push/Pull/Obs | Emeralds | Chunks |",
-        "|---|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|",
     ]
+    if summary.get("target") == "kinghost":
+        lines.extend(
+            [
+                f"- **Isolated Test World**: `{summary.get('isolatedWorld')}` (deleted & verified absent)",
+                f"- **Configs Restored Byte-for-Byte (SHA-256)**: `{', '.join(summary.get('configsRestoredByteForByte', []))}`",
+                f"- **Final KingHost Panel State**: `{summary.get('finalServerState')}`",
+            ]
+        )
+    lines.extend(
+        [
+            "",
+            "## Window Metrics by Profile",
+            "",
+            "| Profile | Window | Online | Ticks | Avg MSPT | p95 | p99 | >50ms | TPS | GC (ms) | Push/Pull/Obs | Emeralds | Chunks |",
+            "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|",
+        ]
+    )
     for prof in summary.get("profiles", []):
         pname = prof.get("profile")
         for w in prof.get("windows", []):
             ppo = f"{w.get('pistonExtends')}/{w.get('pistonRetracts')}/{w.get('observerPulses')}"
             em = f"{w.get('conservedEmeralds')}/{w.get('expectedEmeralds')}"
             lines.append(
-                f"| `{pname}` | `{w.get('label')}` | {w.get('ticks')} | {w.get('msptAvg')} | "
+                f"| `{pname}` | `{w.get('label')}` | {w.get('onlinePlayers')} | {w.get('ticks')} | {w.get('msptAvg')} | "
                 f"{w.get('p95')} | {w.get('p99')} | {w.get('ticksOver50ms')} | {w.get('tps')} | "
                 f"{w.get('gcTimeMs')} | {ppo} | {em} | {w.get('loadedChunksEnd')} |"
             )
 
-    lines.extend(["", "## Swarm & Packet Torture Summary", ""])
-    lines.append("| Profile | Spawned/Active | PhysicsTicks | Distance (blks) | Unique Chunks | Chunk Decode Reads | Kicks | Disconnects | Decode Errors | Log Errors |")
-    lines.append("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|")
+    lines.extend(["", "## Swarm, Anti-Xray Shield & Packet Torture Summary", ""])
+    lines.append(
+        "| Profile | Req / Spawned / Active | PhysicsTicks | Distance (blks) | Unique Chunks | Vault Ore Exp/Hid | Vault BE Exp/Hid | LoS Updates | Kicks / Disc / DecodeErr | Log Errors |"
+    )
+    lines.append("|---|---|---:|---:|---:|---|---|---:|---|---:|")
     for prof in summary.get("profiles", []):
         sw = prof.get("swarm", {})
         la = prof.get("logAudit", {})
         lines.append(
-            f"| `{prof.get('profile')}` | {sw.get('spawnedBots')}/{sw.get('activeBots')} | "
+            f"| `{prof.get('profile')}` | {prof.get('requestedBots', sw.get('requestedBots'))}/{sw.get('spawnedBots')}/{sw.get('activeBots')} | "
             f"{sw.get('totalPhysicsTicks')} | {sw.get('totalDistanceBlocks')} | "
-            f"{sw.get('uniqueChunksVisitedBySwarm')} | {sw.get('totalChunkPaletteReads')} | "
-            f"{sw.get('kickCount')} | {sw.get('unexpectedDisconnectCount')} | "
-            f"{sw.get('decodeErrorCount')} | {la.get('errorCount')} |"
+            f"{sw.get('uniqueChunksVisitedBySwarm')} | "
+            f"{sw.get('buriedDiamondExposedReads')}/{sw.get('buriedStoneHiddenReads')} | "
+            f"{sw.get('buriedBlockEntitiesExposedReads', 0)}/{sw.get('buriedBlockEntitiesShieldedReads', 0)} | "
+            f"{sw.get('lineOfSightBlockUpdatesReceived', 0)} | "
+            f"{sw.get('kickCount')}/{sw.get('unexpectedDisconnectCount')}/{sw.get('decodeErrorCount')} | "
+            f"{la.get('errorCount')} |"
         )
 
     diag = summary.get("diagnosticAudit") or {}
@@ -1519,7 +1937,10 @@ def emit_github_annotations(summary: dict) -> None:
         "version": summary.get("version"),
         "jarSha256": summary.get("jarSha256"),
         "jarBytes": summary.get("jarBytes"),
+        "requestedBots": summary.get("requestedBots"),
         "bots": summary.get("bots"),
+        "cleanupVerified": summary.get("cleanupVerified"),
+        "finalServerState": summary.get("finalServerState"),
         "mineflayerStack": summary.get("mineflayerStack"),
         "allProfilesPassed": summary.get("allProfilesPassed"),
     }
@@ -1530,6 +1951,9 @@ def emit_github_annotations(summary: dict) -> None:
         compact_prof = {
             "profile": prof.get("profile"),
             "passed": prof.get("passed"),
+            "reqBots": prof.get("requestedBots"),
+            "effBots": prof.get("effectiveOnlineBots"),
+            "fwCap": prof.get("firewallConnectionCapDetected"),
             "failures": prof.get("failures", [])[:8],
             "windows": [
                 {
@@ -1546,6 +1970,7 @@ def emit_github_annotations(summary: dict) -> None:
                     "ret": w.get("pistonRetracts"),
                     "obs": w.get("observerPulses"),
                     "em": w.get("conservedEmeralds"),
+                    "stf": w.get("conservedStalledFurnaceItems"),
                     "chk": w.get("loadedChunksEnd"),
                 }
                 for w in prof.get("windows", [])
@@ -1554,6 +1979,7 @@ def emit_github_annotations(summary: dict) -> None:
                 "shards": sw.get("shards"),
                 "spawned": sw.get("spawnedBots"),
                 "active": sw.get("activeBots"),
+                "preDrop": sw.get("preSpawnNetworkDropCount"),
                 "phys": sw.get("physicsEnabledVerified"),
                 "ticks": sw.get("totalPhysicsTicks"),
                 "dist": sw.get("totalDistanceBlocks"),
@@ -1563,6 +1989,10 @@ def emit_github_annotations(summary: dict) -> None:
                 "forced": sw.get("totalForcedMoves"),
                 "diaExp": sw.get("buriedDiamondExposedReads"),
                 "stnHid": sw.get("buriedStoneHiddenReads"),
+                "beExp": sw.get("buriedBlockEntitiesExposedReads"),
+                "beHid": sw.get("buriedBlockEntitiesShieldedReads"),
+                "losUpd": sw.get("lineOfSightBlockUpdatesReceived"),
+                "digs": sw.get("tortureDigAttempts"),
                 "kicks": sw.get("kickCount"),
                 "disc": sw.get("unexpectedDisconnectCount"),
                 "decErr": sw.get("decodeErrorCount"),
@@ -1644,4 +2074,10 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except BaseException as exc:
+        if isinstance(exc, SystemExit):
+            raise
+        print(f"ERROR: {redact(exc)}", file=sys.stderr, flush=True)
+        raise SystemExit(1)

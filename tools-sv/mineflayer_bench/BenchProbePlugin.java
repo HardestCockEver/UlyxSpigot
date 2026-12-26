@@ -69,9 +69,11 @@ public final class BenchProbePlugin extends JavaPlugin implements Listener, Comm
     private static final int EXPECTED_OBSERVERS = 128;
     private static final int EXPECTED_HOPPERS = 128;
     private static final int EXPECTED_FURNACES = 64;
+    private static final int EXPECTED_STALLED_FURNACES = 16;
     private static final int EXPECTED_EMERALDS = 3584; // 16*3*64 (3072 ring) + 16*32 (512 full-target)
     private static final int EXPECTED_COBBLESTONE = 27648; // 16*27*64
     private static final int EXPECTED_IRON_TOTAL = 4096; // 64*64
+    private static final int EXPECTED_STALLED_ITEMS = 2056; // 8*(64+64+64) + 8*(64+1)
 
     private static final List<String> SUBCOMMANDS = List.of(
         "status", "open_arena", "close_arena", "reset_bots",
@@ -95,6 +97,7 @@ public final class BenchProbePlugin extends JavaPlugin implements Listener, Comm
     private final List<BlockPosKey> hopperBlocks = new ArrayList<>(EXPECTED_HOPPERS);
     private final List<BlockPosKey> barrelBlocks = new ArrayList<>(48);
     private final List<BlockPosKey> furnaceBlocks = new ArrayList<>(EXPECTED_FURNACES);
+    private final List<BlockPosKey> stalledFurnaceBlocks = new ArrayList<>(EXPECTED_STALLED_FURNACES);
 
     // Active tick-synchronized measurement window state (accessed on main tick thread)
     private boolean windowActive;
@@ -184,21 +187,31 @@ public final class BenchProbePlugin extends JavaPlugin implements Listener, Comm
         setArenaWalls(true);
         this.world.setSpawnLocation(8, this.floorY + 1, 8);
 
-        // 2. Buried ore & container vault beneath chunk (0, 0) for Anti-Xray & BlockEntity shield
+        // 2. Buried ore, 6-face enclosed container vault, and occluded cave chamber beneath chunk (0, 0)
+        //    Exercises Paper Anti-Xray (S21/S25), BlockEntityShield (S22), and LineOfSightHider 3D DDA (S23)
         int vaultY = Math.max(this.world.getMinHeight() + 1, this.floorY - 4);
-        for (int x = 3; x <= 12; x++) {
-            for (int z = 3; z <= 12; z++) {
-                for (int dy = -1; dy <= 1; dy++) {
+        for (int x = 3; x <= 14; x++) {
+            for (int z = 3; z <= 13; z++) {
+                for (int dy = -1; dy <= 2; dy++) {
                     this.world.getBlockAt(x, vaultY + dy, z).setType(Material.STONE, false);
                 }
             }
         }
+        // 2a. 6-face buried 4-ore vault signature at z = 5
         this.world.getBlockAt(5, vaultY, 5).setType(Material.DIAMOND_ORE, false);
         this.world.getBlockAt(6, vaultY, 5).setType(Material.DEEPSLATE_DIAMOND_ORE, false);
         this.world.getBlockAt(7, vaultY, 5).setType(Material.GOLD_ORE, false);
         this.world.getBlockAt(8, vaultY, 5).setType(Material.IRON_ORE, false);
-        this.world.getBlockAt(9, vaultY, 5).setType(Material.CHEST, false);
-        this.world.getBlockAt(10, vaultY, 5).setType(Material.ENDER_CHEST, false);
+        // 2b. 6-face solid-stone-enclosed CHEST & ENDER_CHEST separated by STONE at x = 9, 11, 13 (BlockEntityShield)
+        this.world.getBlockAt(10, vaultY, 5).setType(Material.CHEST, false);
+        this.world.getBlockAt(12, vaultY, 5).setType(Material.ENDER_CHEST, false);
+        // 2c. Sealed underground cave pocket at z = 10 (separated by 3 stone layers z = 6..8) for LineOfSightHider
+        this.world.getBlockAt(6, vaultY, 10).setType(Material.CAVE_AIR, false);
+        this.world.getBlockAt(7, vaultY, 10).setType(Material.CAVE_AIR, false);
+        this.world.getBlockAt(8, vaultY, 10).setType(Material.CAVE_AIR, false);
+        this.world.getBlockAt(5, vaultY, 10).setType(Material.DIAMOND_ORE, false);
+        this.world.getBlockAt(9, vaultY, 10).setType(Material.EMERALD_ORE, false);
+        this.world.getBlockAt(7, vaultY, 9).setType(Material.GOLD_ORE, false);
 
         // 3. Elevated Heavy Piston + Observer Farm: 8 x 16 = 128 sticky pistons + 128 observers
         this.driverBlocks.clear();
@@ -375,6 +388,34 @@ public final class BenchProbePlugin extends JavaPlugin implements Listener, Comm
             }
         }
 
+        // 5b. Elevated 16 Stalled/Idle Furnaces exercising performance.idle-furnace-backoff (S26):
+        //     8 full-output stalled furnaces (64 RAW_COPPER + 64 COAL + 64 COPPER_INGOT) +
+        //     8 zero-burn empty-bucket stalled furnaces (64 RAW_GOLD + 1 BUCKET)
+        this.stalledFurnaceBlocks.clear();
+        for (int k = 0; k < EXPECTED_STALLED_FURNACES; k++) {
+            int fx = -42 + (k % 8) * 3;
+            int fz = 33 + (k / 8) * 3;
+            this.world.getBlockAt(fx, this.platformY, fz).setType(Material.SMOOTH_STONE, false);
+            Block fb = this.world.getBlockAt(fx, fy, fz);
+            fb.setType(Material.FURNACE, false);
+            Directional fd = (Directional) fb.getBlockData();
+            fd.setFacing(BlockFace.SOUTH);
+            fb.setBlockData(fd, false);
+
+            Furnace furnaceState = (Furnace) fb.getState(false);
+            FurnaceInventory finv = furnaceState.getInventory();
+            finv.clear();
+            if (k < 8) {
+                finv.setSmelting(new ItemStack(Material.RAW_COPPER, 64));
+                finv.setFuel(new ItemStack(Material.COAL, 64));
+                finv.setResult(new ItemStack(Material.COPPER_INGOT, 64));
+            } else {
+                finv.setSmelting(new ItemStack(Material.RAW_GOLD, 64));
+                finv.setFuel(new ItemStack(Material.BUCKET, 1));
+            }
+            this.stalledFurnaceBlocks.add(new BlockPosKey(fx, fy, fz));
+        }
+
         // 6. Elevated Distant Sheep Pens for AdaptiveWork (36m and 50m tiers) + Async Tracker
         spawnAnimalPen(8, this.platformY, 44, 8);  // ~36.7m from (8, floorY+1, 8)
         spawnAnimalPen(8, this.platformY, -41, 8); // ~49.5m from (8, floorY+1, 8)
@@ -395,6 +436,7 @@ public final class BenchProbePlugin extends JavaPlugin implements Listener, Comm
                     + "\"observers\":" + this.observerBlocks.size() + ","
                     + "\"hoppers\":" + this.hopperBlocks.size() + ","
                     + "\"furnaces\":" + this.furnaceBlocks.size() + ","
+                    + "\"stalledFurnaces\":" + this.stalledFurnaceBlocks.size() + ","
                     + "\"expectedEmeralds\":" + EXPECTED_EMERALDS + ","
                     + "\"expectedCobblestone\":" + EXPECTED_COBBLESTONE + ","
                     + "\"expectedIronTotal\":" + EXPECTED_IRON_TOTAL
@@ -696,7 +738,8 @@ public final class BenchProbePlugin extends JavaPlugin implements Listener, Comm
         int conservedCobblestone,
         int conservedIronTotal,
         int producedIronIngots,
-        int litFurnaces
+        int litFurnaces,
+        int conservedStalledFurnaceItems
     ) {
         String toJsonFields() {
             return "\"displacedPistonBlocks\":" + this.displacedPistonBlocks + ","
@@ -709,7 +752,9 @@ public final class BenchProbePlugin extends JavaPlugin implements Listener, Comm
                 + "\"conservedIronTotal\":" + this.conservedIronTotal + ","
                 + "\"expectedIronTotal\":" + EXPECTED_IRON_TOTAL + ","
                 + "\"producedIronIngots\":" + this.producedIronIngots + ","
-                + "\"litFurnaces\":" + this.litFurnaces;
+                + "\"litFurnaces\":" + this.litFurnaces + ","
+                + "\"conservedStalledFurnaceItems\":" + this.conservedStalledFurnaceItems + ","
+                + "\"expectedStalledFurnaceItems\":" + EXPECTED_STALLED_ITEMS;
         }
     }
 
@@ -793,8 +838,21 @@ public final class BenchProbePlugin extends JavaPlugin implements Listener, Comm
             }
         }
 
+        int stalledItems = 0;
+        for (BlockPosKey key : this.stalledFurnaceBlocks) {
+            Block b = key.toBlock(this.world);
+            BlockState st = b.getState(false);
+            if (st instanceof Furnace f) {
+                for (ItemStack item : f.getInventory().getContents()) {
+                    if (item != null && !item.getType().isAir()) {
+                        stalledItems += item.getAmount();
+                    }
+                }
+            }
+        }
+
         return new InvariantSnapshot(
-            displaced, stuckPistons, stuckObs, emeralds, cobble, rawIron + ironIngots, ironIngots, lit
+            displaced, stuckPistons, stuckObs, emeralds, cobble, rawIron + ironIngots, ironIngots, lit, stalledItems
         );
     }
 
