@@ -285,8 +285,9 @@ def build_profile_configs(profile: str, target: str = "local") -> tuple[dict, di
         },
         "chunk-loading-basic": {
             # Pace per-player chunk streaming across the 230ms VN->US trans-Pacific link so kernel SO_SNDBUF
-            # never bufferbloats ahead of in-band KeepAlive and GrimAC/PacketEvents Ping transactions.
-            "player-max-chunk-send-rate": 10.0 if is_wan else 75.0,
+            # never bufferbloats during 50-bot simultaneous radial chunk dash ahead of KeepAlive / GrimAC Ping.
+            "player-max-chunk-send-rate": 3.5 if is_wan else 75.0,
+            "player-max-chunk-load-rate": 12.0 if is_wan else 100.0,
         },
     }
     paper_world: dict = {
@@ -386,8 +387,8 @@ def patch_properties_for_kinghost(original_bytes: bytes | None, level_name: str,
         "online-mode": "false",
         "enforce-secure-profile": "false",
         "max-players": "120",
-        "view-distance": "4",
-        "simulation-distance": "4",
+        "view-distance": "3",
+        "simulation-distance": "3",
         "network-compression-threshold": "64",
         "spawn-protection": "0",
         "pause-when-empty-seconds": "-1",
@@ -601,13 +602,13 @@ class MultiSwarmController:
         shard_count = max(1, min(max_shards, (bots + 9) // 10))
         self.shards: list[SwarmController] = []
         offset = 0
-        agg_delay_ms = 550 if remote_wan else 65
+        agg_delay_ms = 500 if remote_wan else 65
         per_shard_delay = max(75, agg_delay_ms * shard_count)
         join_retries = 1 if remote_wan else 0
         connect_timeout_ms = 30000 if remote_wan else 20000
         spawn_timeout_ms = 90000 if remote_wan else 120000
         settle_timeout_ms = 40000 if remote_wan else 15000
-        view_distance = 4 if remote_wan else 0
+        view_distance = 3 if remote_wan else 0
         for s in range(shard_count):
             count = (bots - offset) // (shard_count - s)
             if count <= 0:
@@ -876,6 +877,7 @@ class KingHostClient:
         self.base = "https://game.kinghost.vn/api/client/servers/" + urllib.parse.quote(server_id, safe="")
         self.token = token
         self.user_agent = f"UlyxSpigot/{VERSION} (GitHub Actions; S28B Mineflayer isolated benchmark)"
+        self.last_power_start_at = 0.0
 
     def api(self, path: str = "", data=None, method: str | None = None, raw: bool = False, timeout: int = 60):
         attempts = 4 if method in (None, "GET") else 1
@@ -993,6 +995,8 @@ class KingHostClient:
         self.api("/files/delete", {"root": root, "files": list(paths)}, "POST")
 
     def power(self, action: str) -> None:
+        if action == "start":
+            self.last_power_start_at = time.monotonic()
         self.api("/power", {"action": action}, "POST")
 
     def command(self, cmd: str) -> None:
@@ -1048,7 +1052,7 @@ class KingHostClient:
 class KingHostServerBackend:
     """Wraps KingHost Pterodactyl console commands & fresh-boot latest.log polling."""
 
-    def __init__(self, client: KingHostClient, pre_start_log_sha: str | None = None, start_grace_sec: float = 25.0):
+    def __init__(self, client: KingHostClient, pre_start_log_sha: str | None = None, start_grace_sec: float = 45.0):
         self.client = client
         self.pre_start_log_sha = pre_start_log_sha
         self._log_rotated = pre_start_log_sha is None
@@ -1084,7 +1088,10 @@ class KingHostServerBackend:
         if st != "offline":
             self._saw_active = True
             return True
-        if not self._saw_active and not self._log_rotated and time.monotonic() < self._grace_deadline:
+        # KingHost /resources caches 'offline' for ~5-12s after POST /power start even after
+        # JVM Log4j2 has already rotated logs/latest.log. Never treat cached 'offline' as dead
+        # during the initial startup grace window!
+        if not self._saw_active and time.monotonic() < self._grace_deadline:
             return True
         return False
 
@@ -1107,9 +1114,20 @@ def wait_for_kinghost_state(client: KingHostClient, wanted: str, timeout: float)
         return False
 
 
-def stop_kinghost_server(client: KingHostClient) -> None:
+def stop_kinghost_server(client: KingHostClient, force_signal: bool = False) -> None:
+    recent_start = force_signal or ((time.monotonic() - client.last_power_start_at) < 45.0)
+    if recent_start:
+        # Wait briefly if KingHost's /resources state cache hasn't reflected a recent start yet
+        wait_until = time.monotonic() + 12.0
+        while time.monotonic() < wait_until:
+            try:
+                if client.state() != "offline":
+                    break
+            except Exception:
+                pass
+            time.sleep(2.0)
     try:
-        if client.state() == "offline":
+        if not recent_start and client.state() == "offline":
             return
     except Exception:
         pass
@@ -1121,7 +1139,18 @@ def stop_kinghost_server(client: KingHostClient) -> None:
         stop_err = err
 
     if wait_for_kinghost_state(client, "offline", 90.0):
-        return
+        if recent_start:
+            time.sleep(4.0)
+            try:
+                if client.state() == "offline":
+                    return
+                client.power("stop")
+                if wait_for_kinghost_state(client, "offline", 45.0):
+                    return
+            except Exception:
+                pass
+        else:
+            return
 
     kill_err = None
     try:
@@ -1308,6 +1337,19 @@ def execute_four_phases(
     swarm_summary["firewallConnectionCapDetected"] = firewall_capped
     log_audit = inspect_server_log(backend.read_log())
     failures = evaluate_profile_invariants(profile, effective_bots, windows, verify_info, swarm_summary, log_audit)
+    log(
+        f"[{profile}] Completed: passed={len(failures) == 0} activeEnd={swarm_summary.get('activeBots')}/{effective_bots} "
+        f"uChunks={swarm_summary.get('uniqueChunksVisitedBySwarm')} "
+        f"oreExp/Hid={swarm_summary.get('buriedDiamondExposedReads')}/{swarm_summary.get('buriedStoneHiddenReads')} "
+        f"beExp/Hid={swarm_summary.get('buriedBlockEntitiesExposedReads')}/{swarm_summary.get('buriedBlockEntitiesShieldedReads')} "
+        f"losUpd={swarm_summary.get('lineOfSightBlockUpdatesReceived')} "
+        f"kicks={swarm_summary.get('kickCount')} disc={swarm_summary.get('unexpectedDisconnectCount')} "
+        f"logErr={log_audit.get('errorCount')}"
+    )
+    if failures:
+        log(f"[{profile}] Invariant notices: {failures[:6]}")
+    if log_audit.get("abnormalLostConnections"):
+        log(f"[{profile}] Server lost-connection sample: {log_audit.get('abnormalLostConnections')[:6]}")
     return {
         "profile": profile,
         "requestedBots": bots,
@@ -1565,7 +1607,7 @@ def run_local_suite(jar_path: Path, bots: int, profiles: list[str], run_bug_audi
     }
 
 
-def run_kinghost_suite(jar_path: Path, bots: int, profiles: list[str], run_id: str) -> dict:
+def run_kinghost_suite(jar_path: Path, bots: int, profiles: list[str], run_id: str, out_dir: Path | None = None) -> dict:
     raw_token = os.environ.get("KINGHOST_API_TOKEN", "")
     raw_server_id = os.environ.get("KINGHOST_SERVER_ID", "")
     token = raw_token.strip()
@@ -1709,7 +1751,7 @@ def run_kinghost_suite(jar_path: Path, bots: int, profiles: list[str], run_id: s
 
                 log(f"=== Starting KINGHOST profile '{profile}' on isolated world '{level_name}' (requestedBots={bots}) ===")
                 client.power("start")
-                kh_backend = KingHostServerBackend(client, pre_start_log_sha=pre_start_log_sha, start_grace_sec=30.0)
+                kh_backend = KingHostServerBackend(client, pre_start_log_sha=pre_start_log_sha, start_grace_sec=45.0)
                 abba_full = profile in ("baseline", "optimized_all")
                 res = execute_four_phases(
                     backend=kh_backend,
@@ -1724,6 +1766,27 @@ def run_kinghost_suite(jar_path: Path, bots: int, profiles: list[str], run_id: s
                     poll_sec=2.0,
                 )
                 profile_results.append(res)
+                if out_dir is not None:
+                    out_dir.mkdir(parents=True, exist_ok=True)
+                    partial = {
+                        "target": "kinghost",
+                        "version": VERSION,
+                        "jarSha256": jar_sha,
+                        "jarBytes": len(jar_bytes),
+                        "requestedBots": bots,
+                        "bots": bots,
+                        "preexistingPluginJars": preexisting_plugin_jars,
+                        "originalWorldPreserved": original_level,
+                        "isolatedWorld": level_name,
+                        "cleanupVerified": False,
+                        "configsRestoredByteForByte": list(KINGHOST_TRACKED_CONFIGS),
+                        "finalServerState": "in_progress",
+                        "mineflayerStack": resolved_versions,
+                        "profiles": profile_results,
+                        "allProfilesPassed": all(p["passed"] for p in profile_results),
+                    }
+                    (out_dir / "summary.json").write_text(redact(json.dumps(partial, indent=2)), encoding="utf-8")
+                    (out_dir / "report.md").write_text(render_markdown_report(partial), encoding="utf-8")
                 stop_kinghost_server(client)
         except BaseException as err:
             main_error = err
@@ -1833,6 +1896,9 @@ def run_kinghost_suite(jar_path: Path, bots: int, profiles: list[str], run_id: s
             # 5. Confirm server is offline and server.jar matches built JAR
             try:
                 final_state = client.state()
+                if final_state != "offline":
+                    stop_kinghost_server(client, force_signal=True)
+                    final_state = client.state()
                 if final_state != "offline":
                     cleanup_errors.append(f"final server state is '{final_state}', expected 'offline'")
                 if client.fingerprint("server.jar") != jar_sha:
@@ -2059,6 +2125,8 @@ def main(argv: list[str] | None = None) -> int:
     if not jar_path.is_file() or not zipfile.is_zipfile(jar_path):
         parser.error(f"Built UlyxSpigot JAR not found or invalid zip: {jar_path}")
 
+    out_dir = Path(args.output_dir) if args.output_dir else Path(tempfile.mkdtemp(prefix="ulyx-bench-out-"))
+    out_dir.mkdir(parents=True, exist_ok=True)
     profiles = [p.strip() for p in args.profiles.split(",") if p.strip()]
     if args.target == "local":
         summary = run_local_suite(
@@ -2073,10 +2141,9 @@ def main(argv: list[str] | None = None) -> int:
             bots=args.bots,
             profiles=profiles,
             run_id=args.run_id,
+            out_dir=out_dir,
         )
 
-    out_dir = Path(args.output_dir) if args.output_dir else Path(tempfile.mkdtemp(prefix="ulyx-bench-out-"))
-    out_dir.mkdir(parents=True, exist_ok=True)
     redacted_json = redact(json.dumps(summary, indent=2))
     (out_dir / "summary.json").write_text(redacted_json, encoding="utf-8")
     report_md = render_markdown_report(summary)

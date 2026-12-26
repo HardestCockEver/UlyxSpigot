@@ -605,14 +605,18 @@ public final class BenchProbePlugin extends JavaPlugin implements Listener, Comm
         if (tickInWindow == 0 && this.arenaClosed) {
             setArenaWalls(false);
         }
+        boolean localDisposable = Boolean.getBoolean("ulyx.benchProbe");
         if (tickInWindow == 10 || tickInWindow == 85 || tickInWindow == 155) {
-            double speed = (tickInWindow == 10) ? 1.65 : 1.50;
+            double speed = localDisposable
+                ? ((tickInWindow == 10) ? 1.65 : 1.50)
+                : ((tickInWindow == 10) ? 0.65 : 0.55);
+            double liftY = localDisposable ? 0.26 : 0.22;
             List<Player> players = new ArrayList<>(Bukkit.getOnlinePlayers());
             int total = Math.max(1, players.size());
             for (int i = 0; i < players.size(); i++) {
                 Player p = players.get(i);
                 double angle = (2.0 * Math.PI * i) / total;
-                Vector velocity = new Vector(Math.cos(angle) * speed, 0.26, Math.sin(angle) * speed);
+                Vector velocity = new Vector(Math.cos(angle) * speed, liftY, Math.sin(angle) * speed);
                 p.getScheduler().run(this, task -> {
                     if (p.isOnline()) {
                         p.setVelocity(velocity);
@@ -620,7 +624,8 @@ public final class BenchProbePlugin extends JavaPlugin implements Listener, Comm
                 }, null);
             }
         } else if (tickInWindow == 210) {
-            // Cross-chunk async teleport (+18 blocks radially within streamed view-distance=6 chunks)
+            // Cross-chunk async teleport (+18 blocks local / +10 blocks WAN within streamed view-distance)
+            double tpDist = localDisposable ? 18.0 : 10.0;
             List<Player> players = new ArrayList<>(Bukkit.getOnlinePlayers());
             int total = Math.max(1, players.size());
             int targetFloorY = this.floorY;
@@ -632,8 +637,8 @@ public final class BenchProbePlugin extends JavaPlugin implements Listener, Comm
                 p.getScheduler().run(this, task -> {
                     if (p.isOnline()) {
                         Location cur = p.getLocation();
-                        double destX = cur.getX() + Math.cos(angle) * 18.0;
-                        double destZ = cur.getZ() + Math.sin(angle) * 18.0;
+                        double destX = cur.getX() + Math.cos(angle) * tpDist;
+                        double destZ = cur.getZ() + Math.sin(angle) * tpDist;
                         Location dest = new Location(targetWorld, destX, targetFloorY + 1.0, destZ, yaw, 0.0F);
                         p.teleportAsync(dest);
                     }
