@@ -1,0 +1,33 @@
+--- a/net/minecraft/world/entity/animal/axolotl/Axolotl.java
++++ b/net/minecraft/world/entity/animal/axolotl/Axolotl.java
+@@ -83,5 +83,5 @@
+         SensorType.NEAREST_LIVING_ENTITIES, SensorType.NEAREST_ADULT, SensorType.HURT_BY, SensorType.AXOLOTL_ATTACKABLES, SensorType.FOOD_TEMPTATIONS
+     );
+-    protected static final ImmutableList<? extends MemoryModuleType<?>> MEMORY_TYPES = ImmutableList.of(
++    protected static final ImmutableList<? extends MemoryModuleType<?>> MEMORY_TYPES = ImmutableList.<MemoryModuleType<?>>of(
+         MemoryModuleType.BREED_TARGET,
+         MemoryModuleType.NEAREST_LIVING_ENTITIES,
+@@ -122,4 +122,5 @@
+     public final BinaryAnimator movingAnimator = new BinaryAnimator(10, EasingType.IN_OUT_SINE);
+     private static final int REGEN_BUFF_BASE_DURATION = 100;
++    private int behaviorTick = 0;
+ 
+     public Axolotl(EntityType<? extends Axolotl> type, Level level) {
+@@ -347,5 +348,7 @@
+         ProfilerFiller profilerFiller = Profiler.get();
+         profilerFiller.push("axolotlBrain");
+-        if (this.getRider() == null || !this.isControllable()) {
++        if ((this.getRider() == null || !this.isControllable())
++            && this.isBrainTickEnabled()
++            && this.behaviorTick++ % Math.max(1, super.activatedPriority) == 0) {
+             this.getBrain().tick(level, this);
+         }
+@@ -497,6 +500,7 @@
+     }
+ 
++    @SuppressWarnings("unchecked")
+     public Brain<Axolotl> getBrain() {
+-        return super.getBrain();
++        return (Brain<Axolotl>)super.getBrain();
+     }
+ 

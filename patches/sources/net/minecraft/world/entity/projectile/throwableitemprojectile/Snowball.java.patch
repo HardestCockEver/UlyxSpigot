@@ -1,0 +1,16 @@
+--- a/net/minecraft/world/entity/projectile/throwableitemprojectile/Snowball.java
++++ b/net/minecraft/world/entity/projectile/throwableitemprojectile/Snowball.java
+@@ -22,4 +22,5 @@
+ import org.bukkit.craftbukkit.event.CraftEventFactory;
+ import org.bukkit.event.entity.EntityRemoveEvent.Cause;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class Snowball extends ThrowableItemProjectile {
+@@ -93,3 +94,7 @@
+         }
+     }
++
++    public boolean shouldBeSaved() {
++        return !UlyxConfig.isFixesDisableSavingSnowballs() && super.shouldBeSaved();
++    }
+ }

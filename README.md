@@ -1,122 +1,120 @@
-# UlyxSpigot
+# UlyxSpigot (`ver/1.21.11`)
 
-Multi-version Minecraft Java server fork based on Paper:
+Single-version Minecraft Java `1.21.11` server fork based on **Purpur** (MIT License, [`PurpurMC/Purpur@ver/1.21.11`](https://github.com/PurpurMC/Purpur/tree/ver/1.21.11)):
 
-| Minecraft | Folder | Paper build | Paper commit | Java | Output JAR |
-| --- | --- | --- | --- | --- | --- |
-| `1.21.11` | [`1.21.11/`](1.21.11/) | `#133` (`STABLE`) | `55000b168182ade302b22cdcd118e8d11547fb89` | JDK `21` | `UlyxSpigot-1.21.11-0.1.0.jar` |
-| `26.2` | [`26.2/`](26.2/) | `#135` (`STABLE`) | `e4d6dfd1597968e78a3d405dce73d1d1f14a4b81` | JDK `25` | `UlyxSpigot-26.2-0.1.0.jar` |
+| Field | Value |
+| --- | --- |
+| Branch | **`ver/1.21.11`** ([sibling `ver/26.2`](https://github.com/HardestCockEver/UlyxSpigot/tree/ver/26.2) · [navigation `main`](https://github.com/HardestCockEver/UlyxSpigot/tree/main)) |
+| Minecraft / Protocol | `1.21.11` (protocol `774`) |
+| Upstream Purpur | `#2568` (MIT) · commit `f57bd8659b5c3cbaf03984ee5a8ecdcc0849040a` |
+| Underlying Paper base | `#133` (`STABLE`) · commit `55000b168182ade302b22cdcd118e8d11547fb89` |
+| Java | JDK `21` |
+| Output JAR | `UlyxSpigot-1.21.11-0.1.0.jar` |
+| Release tag format | `ulyxspigot-1.21.11-0.1.0-<shortsha>` (3 assets: JAR, `.sha256`, `build-info.txt`) |
 
-The UlyxSpigot version stays fixed at [`0.1.0`](VERSION). Use the Git commit to identify individual builds.
+The UlyxSpigot version stays fixed at [`0.1.0`](VERSION). Use the Git commit (and release tag) to identify individual builds.
 
-The bootstrap, Bukkit version, `--version` and `/version` report the fork version. `tools-sv/BrandOutput.java` updates the inner manifest and selected display strings when packaging. Upstream build metadata, compatibility identifiers, plugin namespaces and saved data keys are retained. The version command points to this repository instead of comparing fork builds to upstream releases.
+The bootstrap, Bukkit version, `--version`, and `/version` report the fork version. `tools-sv/BrandOutput.java` updates the inner manifest and selected display strings when packaging. `src/main/java/org/purpurmc/purpur/PurpurVersionFetcher.java` retains Purpur's `VersionFetcher` contract while returning `distance() == -2` and pointing update checks to this repository instead of upstream Purpur builds. Upstream compatibility identifiers, plugin namespaces, and saved data keys are retained.
 
-## Repository layout
+## Branch & single-version layout
 
-- `1.21.11/` & `26.2/`: per-version `version.json`, `lists/{paper.list, extra.list, sources.txt}`, `patches/sources/` (`122` patches each), `src/main/java/` (`41` custom server files each), `src/main/resources/configurations/{ulyxspigot.yml, pufferfish.yml}`, `api-src/main/java/` (`5` SIMD/map API files each), and optional `test-src/` version-specific regression overrides.
-- `tools-sv/`: shared multi-version build, packaging, branding, verification, regression (`23` suites), update-discovery (`jdk_util.py`, `materialize.py`, `package.py`, `BrandOutput.java`, `ApiCheck.java`, `Verify.java`), integration probes, and benchmark tooling.
-- `build.py` / `source-build.py` / `test.py` / `update-paper.py`: unified cross-platform CLI entry points (`--mc 1.21.11|26.2|all`).
-- Zero `.jar` files are tracked in Git (`gradle/wrapper/gradle-wrapper.jar`, `sv-source/`, `fork/`, and unused upstream Paper source trees were removed on 2026-12-27; see [PROVENANCE.md](PROVENANCE.md)).
+UlyxSpigot uses a PurpurMC-style per-version branch layout. This branch (`ver/1.21.11`) contains only `1.21.11` directly at the repository root:
+
+- `version.json`: pinned Purpur `#2568` metadata (commit, API v2 URL, SHA-256, MD5, extracted server JAR hash, JDK `21`, Vineflower `1.11.2`).
+- `lists/`: `paper.list` (`124` entries), `extra.list` (`5` entries), and `sources.txt` (`170` server sources).
+- `patches/sources/`: `122` per-file unified diffs applied with `--fuzz=0`.
+- `src/`: `42` Java files (`41` custom UlyxSpigot server files + `src/main/java/org/purpurmc/purpur/PurpurVersionFetcher.java`) and `src/main/resources/configurations/{ulyxspigot.yml, pufferfish.yml}`.
+- `api-src/`: `5` SIMD/map API override files.
+- `tools-sv/`: build, packaging, branding, verification, regression test suites, integration probes, and benchmark helpers.
+- `build.py` / `source-build.py` / `test.py` / `update-purpur.py`: cross-platform single-version CLI entry points.
+- Zero `.jar` files are tracked in Git (see [PROVENANCE.md](PROVENANCE.md)).
+
+Other branches: [`ver/26.2`](https://github.com/HardestCockEver/UlyxSpigot/tree/ver/26.2) (MC `26.2`, Purpur `#2633`, JDK `25`) and [`main`](https://github.com/HardestCockEver/UlyxSpigot/tree/main) (navigation hub, shared docs, roadmap, and audits).
 
 ## Build from a clean clone
 
-Install Python 3.10+, `curl`, GNU `patch`, JDK 21 (for `1.21.11`) and/or JDK 25 (for `26.2`). Run:
+Install Python 3.10+, `curl`, GNU `patch`, and JDK `21`:
 
 ```bash
-python3 build.py --mc 1.21.11   # outputs UlyxSpigot-1.21.11-0.1.0.jar
-python3 build.py --mc 26.2      # outputs UlyxSpigot-26.2-0.1.0.jar
-python3 build.py --mc all       # builds every version folder
+git clone -b ver/1.21.11 https://github.com/HardestCockEver/UlyxSpigot.git
+cd UlyxSpigot
+python3 build.py   # outputs UlyxSpigot-1.21.11-0.1.0.jar
 ```
 
-Pass `--java-home <path>` to override JDK auto-discovery (`tools-sv/jdk_util.py` checks `ULYX_JAVA_<N>_HOME`, `JAVA_HOME_<N>_X64`, `JAVA_HOME`, and standard install paths). The first build downloads pinned Paper/Vineflower/dependency artifacts and verifies SHA-256 hashes.
+Pass `--java-home <path>` to override JDK auto-discovery (`tools-sv/jdk_util.py` checks `ULYX_JAVA_21_HOME`, `JAVA_HOME_21_X64`, `JAVA_HOME`, and standard install paths). The first build downloads pinned Purpur `#2568`, Vineflower `1.11.2`, and Maven dependencies and verifies SHA-256 hashes.
 
-The build reconstructs the official Paper server inside `work/<mc>/`, runs Vineflower (`1.11.2` for `1.21.11`, `1.12.0` for `26.2`) on the affected classes, and applies per-file unified diffs from `<mc>/patches/sources/` with `--fuzz=0`. Inspect generated sources in `work/<mc>/generated/`. Edit patches or regenerate them from `work/<mc>/base-paper` and `work/<mc>/base-extra`; changes made only in the generated tree are overwritten.
+The build extracts the official Purpur server inside `work/1.21.11/`, decompiles affected classes with Vineflower `1.11.2`, applies `patches/sources/*.patch` with `--fuzz=0`, compiles `lists/sources.txt` + `api-src/`, verifies API symbols and JVM bytecode (`-Xverify:all`), embeds `bstats-base` `3.2.1` + MIT license, and packages `UlyxSpigot-1.21.11-0.1.0.jar`. Edit patches or regenerate them from `work/1.21.11/base-paper` and `work/1.21.11/base-extra`; changes made only inside `work/1.21.11/generated/` are overwritten.
 
-## Updating Paper builds (`update-paper.py`)
+## Updating Purpur builds (`update-purpur.py`)
 
-Paper updates are queried from PaperMC Fill v3 (`https://fill.papermc.io/v3/projects/paper/...`; legacy v2 returns `410 Gone`):
+Purpur updates are queried from the Purpur API v2 (`https://api.purpurmc.org/v2/purpur/1.21.11/...`):
 
 ```bash
-python3 update-paper.py --discover --mc all   # list newest PaperMC MC versions
-python3 update-paper.py --check --mc all      # check 1.21.11 and 26.2 pinned builds
-python3 update-paper.py --apply --mc 26.2     # update 26.2/version.json (add --verify-build to rebuild+test)
+python3 update-purpur.py --check      # check pinned Purpur build against latest 1.21.11 build
+python3 update-purpur.py --discover   # list available Purpur Minecraft versions
+python3 update-purpur.py --apply      # update version.json to the latest 1.21.11 build
 ```
 
-`.github/workflows/update-paper.yml` runs on a weekly cron or manual dispatch (`mode=check|discover|apply`).
+## Run and configuration
 
-## Run and tune
-
-See [the UniverseSpigot comparison and port status](UNIVERSE.md) and [parallel world ticking architecture](WORLD-TICKING.md). Asynchronous tracking, mob counting, and experimental parallel world ticking default to **off**. Use a restart when changing worker or thread options. `behavior.disableBlockTicking`, `disableFluidTicking` and `disableBlockEvents` can stall farms and accumulate queued work; leave them off for survival.
-
-Run the built JAR in a dedicated directory with:
+Run the built JAR in a dedicated directory with JDK 21+:
 
 ```bash
 java --add-modules jdk.incubator.vector -jar UlyxSpigot-1.21.11-0.1.0.jar --nogui
-# or (requires Java 25+)
-java --add-modules jdk.incubator.vector -jar UlyxSpigot-26.2-0.1.0.jar --nogui
 ```
 
-Follow the Minecraft EULA instructions on first launch. See [`1.21.11/src/main/resources/configurations/ulyxspigot.yml`](1.21.11/src/main/resources/configurations/ulyxspigot.yml) and [`26.2/src/main/resources/configurations/ulyxspigot.yml`](26.2/src/main/resources/configurations/ulyxspigot.yml) for defaults. Back up existing configurations and worlds when migrating.
+Follow the Minecraft EULA instructions on first launch and back up existing configs and worlds when migrating.
 
-### Metrics (bStats)
+### `purpur.yml` and coexisting configs
 
-UlyxSpigot registers anonymous [bStats](https://bstats.org) metrics as service `36282` so usage can be counted in aggregate. Data is sent every 30 minutes from a background daemon thread — never from the tick thread — and contains only platform fields (player count, online mode, versions, Java/OS, core count) plus the fixed fork version. Opt out with `metrics.enabled: false` in `ulyxspigot/ulyxspigot.yml`; the global `enabled: false` in `plugins/bStats/config.yml` is also respected. Setting `-Dulyxspigot.metrics.test=true` disables metrics entirely. The embedded bStats library is `bstats-base` 3.2.1 under the MIT license in [`licenses/BSTATS-LICENSE.txt`](licenses/BSTATS-LICENSE.txt).
+Because UlyxSpigot is rebased on Purpur `#2568`, **`purpur.yml`** is generated at the main server root with full Purpur global and per-world configuration (`PurpurConfig` `config-version: 47` and `PurpurWorldConfig`):
 
-### GitHub Actions, releases and KingHost
+- `settings.server-mod-name` defaults to `ServerBuildInfo.buildInfo().brandName()`, which reports **`UlyxSpigot`**.
+- Purpur commands are registered as usual (including `/purpur` and Purpur's `/tpsbar`, plus `/rambar`, `/ping`, `/ram`, `/uptime`, `/compass`, `/credits`, and `/demo`).
+- `purpur.yml` coexists cleanly with:
+  - `ulyxspigot/ulyxspigot.yml` (defaults packaged from [`src/main/resources/configurations/ulyxspigot.yml`](src/main/resources/configurations/ulyxspigot.yml))
+  - `pufferfish.yml` (defaults packaged from [`src/main/resources/configurations/pufferfish.yml`](src/main/resources/configurations/pufferfish.yml))
+  - `spigot.yml` (S20 movement defaults `Double.MAX_VALUE`, preserves `config-version: 12`)
+  - `config/paper-world-defaults.yml` (Anti-Xray preset, `enabled: false` by default)
 
-Pushes to `main`, pull requests, and manual `workflow_dispatch` runs build and test both versions in parallel (`1.21.11` on JDK 21, `26.2` on JDK 25) via `.github/workflows/ci.yml`. Pushes to `main` (or manual dispatch from `main`) trigger `.github/workflows/release.yml` to publish a GitHub Release tagged `ulyxspigot-0.1.0-<shortcommit>` with **5 assets**:
+### Features & defaults
 
-- `UlyxSpigot-1.21.11-0.1.0.jar` and `.sha256`
-- `UlyxSpigot-26.2-0.1.0.jar` and `.sha256`
+See [UNIVERSE.md](UNIVERSE.md), [PERFORMANCE.md](PERFORMANCE.md), and [WORLD-TICKING.md](WORLD-TICKING.md). Asynchronous tracking, mob counting, and experimental parallel world ticking default to **off**. Restart the server when changing worker or thread settings. Leave `behavior.disableBlockTicking`, `disableFluidTicking`, and `disableBlockEvents` off for survival.
+
+- **Parallel World Ticking (`experimental.parallel-world-ticking`):** Opt-in Dynamic Per-Tick World Lease ticker (`UlyxParallelWorldTicker`, `UlyxWorldTickThread`, `CrossWorldBarrierQueue`) with per-world scratch isolation (`HopperBlockEntity`, `BlockEntity`, `ActivationRange`, `CraftBlockEntityState`, `CraftEventFactory`, `ChunkTaskScheduler`, `RandomSequences`, `ServerLevel.currentlyTickingEntity`). Defaults to `enabled: false`; inspect with `/ulyx mspt world`. See [WORLD-TICKING.md](WORLD-TICKING.md).
+- **S20 Movement checks:** `settings.moved-wrongly-threshold` and `settings.moved-too-quickly-multiplier` in `spigot.yml` default to `Double.MAX_VALUE` (`1.7976931348623157E308`), applied once via `ulyxspigot-migrations.*` markers with right-associative `(i * speed)` evaluation to avoid `0.0 * Infinity` `NaN` edge cases. Enforcement is delegated to packet-level anticheats such as GrimAC; lower back to `0.0625` / `10.0` at any time.
+- **Anti-Xray:** Paper's `ChunkPacketBlockControllerAntiXray` engine is optimized with bit-identical packet output and RNG parity (`3.56x–5.10x` faster in `HIDE`, `1.81x–2.30x` in `OBFUSCATE` / `OBFUSCATE_LAYER`, `0 B` heap allocation inside `obfuscate`). The `config/paper-world-defaults.yml` preset defines `32` `hidden-blocks` and `12` `replacement-blocks` (`enabled: false` by default). Three opt-in extensions in `ulyxspigot/ulyxspigot.yml` (all `enabled: false`): `anti-xray.block-entities`, `anti-xray.line-of-sight`, and `anti-xray.mining-alerts` (`/ulyx antixray [status|inspect|reset]`).
+- **S26 `idle-furnace-backoff`:** Exponential backoff up to `max-ticks: 40` for idle/stuck furnaces with 12 `0-tick` wake-up gates (`performance.idle-furnace-backoff.enabled: false` by default).
+- **Async systems:** `asynchronous.data-saving` is **on** by default (ordered UUID snapshots off the tick thread); `tracker`, `mob-spawning`, `packet-sending`, `chunks-sending`, `pathfinding`, `inventory-updates`, and legacy `world-ticking` default to **off**.
+- **Metrics (bStats `36282`):** Anonymous aggregate metrics sent every 30 minutes from bStats' background daemon thread (never the tick thread). Opt out via `metrics.enabled: false` in `ulyxspigot/ulyxspigot.yml`, `enabled: false` in `plugins/bStats/config.yml`, or `-Dulyxspigot.metrics.test=true`. Embeds `bstats-base` `3.2.1` under MIT ([`licenses/BSTATS-LICENSE.txt`](licenses/BSTATS-LICENSE.txt)).
+
+## Regression checks (`24` suites)
+
+Run after building:
+
+```bash
+python3 test.py
+```
+
+`test.py` executes **24 regression suites**, including `PurpurIntegrationRegression`, `ParallelWorldScratchRegression`, `WorldOwnershipGuardRegression`, `ConfigUsageAudit` (`241` shipped `ulyxspigot.yml` keys / `232` active `UlyxConfig` fields), `PerformanceConfigRegression`, wire-level chunk / Anti-Xray / BlockEntity / line-of-sight tests, S20 movement defaults, S26 furnace & hopper backoff, redstone/teleport fixes, ordered saves, map palette deduplication, and `MetricsRegression`.
+
+Integration probes (require PyYAML and a disposable accepted EULA file):
+
+- `python3 tools-sv/integration/test_transfers.py /path/to/eula.txt --mc 1.21.11`
+- `python3 tools-sv/integration/test_multiworld_parallel.py /path/to/eula.txt --mc 1.21.11`
+
+## GitHub Actions & releases
+
+Pushes and pull requests targeting `ver/1.21.11` build and test on JDK `21`. Releases created from `ver/1.21.11` use tag format `ulyxspigot-1.21.11-0.1.0-<shortsha>` and publish **3 assets**:
+
+- `UlyxSpigot-1.21.11-0.1.0.jar`
+- `UlyxSpigot-1.21.11-0.1.0.jar.sha256`
 - `build-info.txt`
 
-Existing releases (including `universespigot-1.21.11-hmm` and prior `ulyxspigot-0.1.0-*` tags) are never overwritten, and reruns only upload missing assets without `--clobber`.
+Existing historical releases (including `universespigot-1.21.11-hmm`, `ulyxspigot-0.1.0-c1ab584d9dcf`, and `ulyxspigot-0.1.0-cf9ea71e517e`) are never overwritten, and reruns upload only missing assets without `--clobber`.
 
-The manual KingHost workflow (`.github/workflows/kinghost-test.yml`, secrets `KINGHOST_API_TOKEN` and `KINGHOST_SERVER_ID`) defaults to a read-only `dry_run` and accepts `mc_version` (`1.21.11` default, or `26.2`). `deploy_test` requires the server to be offline first, replaces `server.jar`, boots once in a disposable `ulyxci-<run-id>` world, verifies `Done`, stops the server, deletes only that temporary world, restores the original `level-name` in `server.properties` from an in-memory snapshot, and leaves the panel server `offline`.
+Manual KingHost verification (`kinghost-test.yml`, default `dry_run`) requires the panel server to be `offline` beforehand, boots once in a disposable `ulyxci-<run-id>` world, verifies `Done`, deletes only that temporary world, restores `server.properties` from an in-memory snapshot, and leaves the server `offline`.
 
-Additional verification workflows run on topic/integration branches or manual dispatch:
-* `.github/workflows/bootstrap-evidence.yml`: matrix (`1.21.11`, `26.2`) startup, CLI `--version`/`--help`, EULA first-start, console/in-game `/version`, TCP status ping (protocol `774` / `776`), `minecraft:brand`, port-bind failure logs, and static bytecode brand scans.
-* `.github/workflows/multiworld-parallel.yml`: matrix (`1.21.11`, `26.2`) live 4-world Parallel World Ticking integration probe + restart conservation.
-* `.github/workflows/antixray-check.yml`: ABBA microbenchmarks, bit-for-bit chunk packet equivalence checks, and a disposable live TCP wire probe.
-* `.github/workflows/update-paper.yml`: automated PaperMC Fill v3 update checker/applier.
-* `.github/workflows/mineflayer-stress.yml`: 50-bot Mineflayer physics, heavy redstone/hopper/furnace farm, radial chunk-loading, and Anti-Xray stress suite.
+## Upstream & licensing
 
-### Parallel World Ticking (`experimental.parallel-world-ticking`)
-
-Opt-in multi-world ticking is implemented for both `1.21.11` and `26.2` using a **Dynamic Per-Tick World Lease** model (`UlyxParallelWorldTicker`, `UlyxWorldTickThread`, `CrossWorldBarrierQueue`) with per-world scratch isolation (`HopperBlockEntity`, `BlockEntity`, `ActivationRange`, `CraftBlockEntityState`, `CraftEventFactory`, `ChunkTaskScheduler`, `RandomSequences`, `ServerLevel.currentlyTickingEntity`).
-
-```yaml
-experimental:
-  parallel-world-ticking:
-    enabled: false             # Keep off when running plugins assuming single-threaded cross-world mutation
-    threads: 0                 # 0 = auto (up to min(activeWorlds - 1, availableProcessors - 1))
-    min-active-worlds: 2
-    min-average-mspt: 0.0
-    pinned-coordinator-worlds: []
-```
-
-Inspect runtime stats via `/ulyx mspt world`. See [WORLD-TICKING.md](WORLD-TICKING.md) for measured 4-world probe stats and Bukkit plugin compatibility caveats.
-
-### Movement checks
-
-`settings.moved-wrongly-threshold` and `settings.moved-too-quickly-multiplier` in `spigot.yml` default to `Double.MAX_VALUE` (`1.7976931348623157E308`), applied once with `ulyxspigot-migrations.*` markers so administrator-customized values are never overwritten. Movement enforcement is delegated to dedicated packet-level anticheats such as GrimAC (with right-associative `(i * speed)` evaluation preventing `0.0 * Infinity` `NaN` edge cases). Administrators can lower them back to `0.0625` and `10.0` at any time. (`1.21.11` preserves Spigot `config-version: 12`; `26.2` preserves `config-version: 13`.)
-
-### Anti-Xray
-
-Paper's built-in Anti-Xray engine (`ChunkPacketBlockControllerAntiXray`, `BitStorageReader`, `BitStorageWriter`) is optimized with bit-identical packet output and RNG call parity (`3.56x–5.10x` faster in `HIDE`, `1.81x–2.30x` in `OBFUSCATE` / `OBFUSCATE_LAYER`, and `0 B` heap allocation inside `obfuscate`). The compiled `anticheat.anti-xray` preset in `config/paper-world-defaults.yml` covers `32` `hidden-blocks` and `12` `replacement-blocks` (still `enabled: false` by default). Three opt-in extensions in `ulyxspigot/ulyxspigot.yml` (all `enabled: false` by default): `anti-xray.block-entities`, `anti-xray.line-of-sight`, and `anti-xray.mining-alerts` (`/ulyx antixray [status|inspect|reset]`).
-
-### Core & adaptive `performance` options
-
-See [PERFORMANCE.md](PERFORMANCE.md) for the full option audit covering `map-palette-deduplication`, `staggerItemMergeSearch`, hopper/furnace idle backoff (`idle-furnace-backoff.enabled`), `dirty-inventory-tracking`, `player-autosave-budget`, `collect-world-mspt` (telemetry-only), `asynchronous.data-saving` (on by default), `adaptive-entity-tracking`, `adaptive-mob-ai`, `chunk-send-budget`, `redundant-metadata-suppression`, `particle-broadcast.*`, `fast-packet-filters`, `item-merge-prefilter`, and `skip-exhausted-merge-scans`.
-
-## Checks
-
-Run `python3 test.py --mc 1.21.11`, `python3 test.py --mc 26.2`, or `python3 test.py --mc all` after building. Each version executes **23 regression suites** (including `ParallelWorldScratchRegression`, `WorldOwnershipGuardRegression`, `ConfigUsageAudit` across all `241` shipped `ulyxspigot.yml` keys / `232` active `UlyxConfig` fields, `PerformanceConfigRegression`, wire-level chunk/Anti-Xray/BlockEntity/line-of-sight checks, movement defaults, furnace & hopper backoff, redstone/teleport fixes, ordered saves, map palette deduplication, and `MetricsRegression`).
-
-Integration probes (require PyYAML and an accepted Minecraft EULA passed as a disposable temp file):
-- `python3 tools-sv/integration/test_transfers.py /path/to/eula.txt --mc <1.21.11|26.2>`
-- `python3 tools-sv/integration/test_multiworld_parallel.py /path/to/eula.txt --mc <1.21.11|26.2>`
-
-## Upstream
-
-Based on [Paper](https://github.com/PaperMC/Paper), including Bukkit, CraftBukkit, Spigot and Moonrise. Includes recovered UlyxSpigot and Pufferfish-derived changes. See [licensing](LICENSE.md) and [PROVENANCE.md](PROVENANCE.md). Minecraft and the upstream server binaries are not included.
+Based on [Purpur](https://github.com/PurpurMC/Purpur) (MIT License, [`PurpurMC/Purpur@ver/1.21.11`](https://github.com/PurpurMC/Purpur/tree/ver/1.21.11)), which builds on [Paper](https://github.com/PaperMC/Paper) (including Bukkit, CraftBukkit, Spigot, and Moonrise). Includes recovered UlyxSpigot and [Pufferfish](https://github.com/pufferfish-gg/Pufferfish)-derived changes, plus `bstats-base` `3.2.1` (MIT). See [LICENSE.md](LICENSE.md), [`licenses/MIT.md`](licenses/MIT.md), [`licenses/GPL.md`](licenses/GPL.md), [`licenses/BSTATS-LICENSE.txt`](licenses/BSTATS-LICENSE.txt), and [PROVENANCE.md](PROVENANCE.md). Minecraft and upstream server binaries are not included in Git.

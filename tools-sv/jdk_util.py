@@ -150,7 +150,18 @@ def find_patch_binary() -> str:
 
 
 def discover_versions(repo_root: Path, selector: str = "all") -> list[Path]:
-    """Discover version directories containing version.json, sorted by numeric version."""
+    """Discover single-version root version.json or version subdirectories, sorted numerically."""
+    root_meta = repo_root / "version.json"
+    if root_meta.is_file():
+        import json as _json
+        mc = str(_json.loads(root_meta.read_text(encoding="utf-8"))["mc_version"])
+        if selector in ("all", "."):
+            return [repo_root]
+        wanted = {s.strip() for s in selector.split(",") if s.strip()}
+        if wanted <= {mc, "."}:
+            return [repo_root]
+        missing = wanted - {mc, "."}
+        raise RuntimeError(f"Unknown Minecraft version(s) for single-version branch ({mc}): {', '.join(sorted(missing))}")
     found: list[Path] = []
     for entry in repo_root.iterdir():
         if not entry.is_dir() or entry.name.startswith("."):

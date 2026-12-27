@@ -1,0 +1,23 @@
+{
+  "mc_version": "1.21.11",
+  "upstream": "purpur",
+  "purpur_build": 2568,
+  "purpur_commit": "f57bd8659b5c3cbaf03984ee5a8ecdcc0849040a",
+  "paper_build": 133,
+  "paper_channel": "STABLE",
+  "paper_commit": "55000b168182ade302b22cdcd118e8d11547fb89",
+  "java_version": 21,
+  "clip_name": "purpur-1.21.11-2568.jar",
+  "clip_hash": "ee199511bf0a970ee8459fe3a351703fec37293f00bc2de1c5cb746c7e4acc34",
+  "clip_md5": "b8d5402ef8e38bf60cabc6eeddb3fa18",
+  "clip_url": "https://api.purpurmc.org/v2/purpur/1.21.11/2568/download",
+  "server_jar_rel": "versions/1.21.11/purpur-1.21.11.jar",
+  "server_hash": "34ad0d95aa1210df89def3b344bd57d09a2fe497156876772103baea96d8df21",
+  "bundle_version_entry": "1.21.11/ulyx-1.21.11-2568.jar",
+  "vineflower": {
+    "jar": "vf1112.jar",
+    "maven": "org/vineflower/vineflower/1.11.2/vineflower-1.11.2.jar",
+    "sha256": "e1e2415e7f78b34960402c4beddfc88e033d7842a23ecd132a8ec2eadd54f6bf"
+  },
+  "min_verified_classes": 140
+}

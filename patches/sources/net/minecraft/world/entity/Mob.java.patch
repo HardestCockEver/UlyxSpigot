@@ -1,0 +1,80 @@
+--- a/net/minecraft/world/entity/Mob.java
++++ b/net/minecraft/world/entity/Mob.java
+@@ -119,4 +119,5 @@
+ import org.bukkit.inventory.InventoryHolder;
+ import org.jspecify.annotations.Nullable;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ import org.purpurmc.purpur.PurpurConfig;
+ import org.purpurmc.purpur.controller.LookControllerWASD;
+@@ -185,5 +186,5 @@
+         this.navigation = this.createNavigation(level);
+         this.sensing = new Sensing(this);
+-        if (level instanceof ServerLevel) {
++        if (level instanceof ServerLevel && !UlyxConfig.skipMobSetup(this.getType(), false)) {
+             this.registerGoals();
+         }
+@@ -824,13 +825,5 @@
+     protected final void serverAiStep() {
+         super.noActionTime++;
+-        if (!this.aware) {
+-            if (this.goalFloat != null) {
+-                if (this.goalFloat.canUse()) {
+-                    this.goalFloat.tick();
+-                }
+-
+-                this.getJumpControl().tick();
+-            }
+-        } else {
++        if (!UlyxConfig.isBehaviorDisableEntityAI() && this.aware) {
+             ProfilerFiller profilerFiller = Profiler.get();
+             profilerFiller.push("sensing");
+@@ -838,5 +831,5 @@
+             profilerFiller.pop();
+             int i = super.tickCount + this.getId();
+-            if (i % 2 != 0 && super.tickCount > 1) {
++            if (i % 2 != 0 && super.tickCount > 1 || org.ulyxspigot.ulyxspigot.AdaptiveWork.deferGoalSearch(this, i)) {
+                 profilerFiller.push("targetSelector");
+                 this.targetSelector.tickRunningGoals(false);
+@@ -869,5 +862,18 @@
+             profilerFiller.pop();
+             profilerFiller.pop();
+-        }
++        } else {
++            if (this.goalFloat != null) {
++                if (this.goalFloat.canUse()) {
++                    this.goalFloat.tick();
++                }
++
++                this.getJumpControl().tick();
++            }
++        }
++    }
++
++    // Gate Brain.tick at the call site: customServerAiStep also runs non-brain work such as trade timers.
++    protected final boolean isBrainTickEnabled() {
++        return !UlyxConfig.isBehaviorDisableEntityBrain();
+     }
+ 
+@@ -1128,4 +1134,5 @@
+ 
+     protected void populateDefaultEquipmentSlots(RandomSource random, DifficultyInstance difficulty) {
++        if (UlyxConfig.skipMobSetup(this.getType(), true)) return;
+         if (random.nextFloat() < 0.15F * difficulty.getSpecialMultiplier()) {
+             int randomInt = random.nextInt(3);
+@@ -1324,6 +1331,8 @@
+         if (itemInHand.getItem() instanceof SpawnEggItem spawnEggItem) {
+             if (this.level() instanceof ServerLevel) {
++                @SuppressWarnings("unchecked")
++                EntityType<? extends Mob> mobType = (EntityType<? extends Mob>)this.getType();
+                 Optional<Mob> optional = spawnEggItem.spawnOffspringFromSpawnEgg(
+-                    player, this, this.getType(), (ServerLevel)this.level(), this.position(), itemInHand
++                    player, this, mobType, (ServerLevel)this.level(), this.position(), itemInHand
+                 );
+                 optional.ifPresent(mob -> this.onOffspringSpawnedFromEgg(player, mob));
+@@ -1494,5 +1503,5 @@
+ 
+     public void leashTooFarBehaviour() {
+-        super.leashTooFarBehaviour();
++        Leashable.super.leashTooFarBehaviour();
+         this.goalSelector.disableControlFlag(Flag.MOVE);
+     }

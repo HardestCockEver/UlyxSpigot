@@ -35,7 +35,12 @@ ROOT = Path(__file__).resolve().parents[3]
 BENCH_DIR = Path(__file__).resolve().parent
 VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
 SERVER_JAR = ROOT / f"UlyxSpigot-1.21.11-{VERSION}.jar"
-TEMPLATE_YML = ROOT / "1.21.11/src/main/resources/configurations/ulyxspigot.yml"
+_ROOT_TEMPLATE_YML = ROOT / "src/main/resources/configurations/ulyxspigot.yml"
+TEMPLATE_YML = (
+    _ROOT_TEMPLATE_YML
+    if _ROOT_TEMPLATE_YML.is_file()
+    else ROOT / "1.21.11/src/main/resources/configurations/ulyxspigot.yml"
+)
 INTEGRATION_SCRIPT = ROOT / "tools-sv/integration/test_transfers.py"
 
 MATRIX = [
@@ -111,7 +116,11 @@ def compile_probe_plugin(work_dir: Path) -> Path:
         ROOT / "work/1.21.11/source.jar",
         ROOT / "tools-sv/annotations.jar",
         ROOT / "tools-sv/checker.jar",
-        *sorted(p for p in (ROOT / "smoke/1.21.11/libraries").rglob("*.jar") if "paper-api-" not in p.name),
+        *sorted(
+            p
+            for p in (ROOT / "smoke/1.21.11/libraries").rglob("*.jar")
+            if "paper-api-" not in p.name and "purpur-api-" not in p.name
+        ),
     ]
     cp = os.pathsep.join(str(p) for p in libs if p.exists())
     subprocess.run(

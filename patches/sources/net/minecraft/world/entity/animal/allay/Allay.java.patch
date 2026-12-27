@@ -1,0 +1,26 @@
+--- a/net/minecraft/world/entity/animal/allay/Allay.java
++++ b/net/minecraft/world/entity/animal/allay/Allay.java
+@@ -124,4 +124,5 @@
+     private float spinningAnimationTicks0;
+     public boolean forceDancing = false;
++    private int behaviorTick = 0;
+     private FlyingMoveControllerWASD purpurController = new FlyingMoveControllerWASD(this, 0.1F, 0.5F);
+ 
+@@ -183,6 +184,7 @@
+     }
+ 
++    @SuppressWarnings("unchecked")
+     public Brain<Allay> getBrain() {
+-        return super.getBrain();
++        return (Brain<Allay>)super.getBrain();
+     }
+ 
+@@ -255,5 +257,7 @@
+         ProfilerFiller profilerFiller = Profiler.get();
+         profilerFiller.push("allayBrain");
+-        if (this.getRider() == null || !this.isControllable()) {
++        if ((this.getRider() == null || !this.isControllable())
++            && this.isBrainTickEnabled()
++            && this.behaviorTick++ % Math.max(1, super.activatedPriority) == 0) {
+             this.getBrain().tick(level, this);
+         }

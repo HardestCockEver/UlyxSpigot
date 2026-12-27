@@ -38,6 +38,7 @@ DEFAULT_TESTS = [
     "ParallelWorldScratchRegression",
     "WorldOwnershipGuardRegression",
     "ConfigUsageAudit",
+    "PurpurIntegrationRegression",
 ]
 
 

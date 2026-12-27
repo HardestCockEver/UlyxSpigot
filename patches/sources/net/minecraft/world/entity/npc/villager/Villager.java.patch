@@ -1,0 +1,37 @@
+--- a/net/minecraft/world/entity/npc/villager/Villager.java
++++ b/net/minecraft/world/entity/npc/villager/Villager.java
+@@ -191,12 +191,14 @@
+     public static final Map<MemoryModuleType<GlobalPos>, BiPredicate<Villager, Holder<PoiType>>> POI_MEMORIES = ImmutableMap.of(
+         MemoryModuleType.HOME,
+-        (BiPredicate<Villager, Holder>)(villager, poiType) -> poiType.is(PoiTypes.HOME),
++        (villager, poiType) -> poiType.is(PoiTypes.HOME),
+         MemoryModuleType.JOB_SITE,
+-        (BiPredicate<Villager, Holder>)(villager, poiType) -> ((VillagerProfession)villager.getVillagerData().profession().value()).heldJobSite().test(poiType),
++        (villager, poiType) -> villager.getVillagerData().profession().value().heldJobSite().test(poiType),
+         MemoryModuleType.POTENTIAL_JOB_SITE,
+-        (BiPredicate<Villager, Holder>)(villager, poiType) -> VillagerProfession.ALL_ACQUIRABLE_JOBS.test(poiType),
++        (villager, poiType) -> VillagerProfession.ALL_ACQUIRABLE_JOBS.test(poiType),
+         MemoryModuleType.MEETING_POINT,
+-        (BiPredicate<Villager, Holder>)(villager, poiType) -> poiType.is(PoiTypes.MEETING)
++        (villager, poiType) -> poiType.is(PoiTypes.MEETING)
+     );
++    public long nextGolemPanic = -1L;
++    private int behaviorTick = 0;
+     private boolean isLobotomized = false;
+     private int notLobotomizedCount = 0;
+@@ -303,6 +305,7 @@
+     }
+ 
++    @SuppressWarnings("unchecked")
+     public Brain<Villager> getBrain() {
+-        return super.getBrain();
++        return (Brain<Villager>)super.getBrain();
+     }
+ 
+@@ -405,5 +408,5 @@
+                 this.restock();
+             }
+-        } else {
++        } else if (this.isBrainTickEnabled() && this.behaviorTick++ % Math.max(1, super.activatedPriority) == 0) {
+             this.getBrain().tick(level, this);
+         }

@@ -1,9 +1,0 @@
---- a/net/minecraft/nbt/SnbtGrammar.java
-+++ b/net/minecraft/nbt/SnbtGrammar.java
-@@ -923,5 +923,5 @@
-                 return null;
-             } else {
--                return entry.create(JavaOps.INSTANCE, actualType, state);
-+                return (Number)entry.create(JavaOps.INSTANCE, actualType, state);
-             }
-         }

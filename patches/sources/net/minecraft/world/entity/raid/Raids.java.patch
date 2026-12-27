@@ -1,0 +1,15 @@
+--- a/net/minecraft/world/entity/raid/Raids.java
++++ b/net/minecraft/world/entity/raid/Raids.java
+@@ -36,4 +36,5 @@
+ import org.bukkit.craftbukkit.event.CraftEventFactory;
+ import org.jspecify.annotations.Nullable;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class Raids extends SavedData {
+@@ -166,5 +167,5 @@
+ 
+                     if (!CraftEventFactory.callRaidTriggerEvent(serverLevel, raid, player)) {
+-                        player.removeEffect(MobEffects.RAID_OMEN);
++                        player.removeEffect(UlyxConfig.isAlternativeFarmsRaidsOldBehavior() ? MobEffects.BAD_OMEN : MobEffects.RAID_OMEN);
+                         return null;
+                     }

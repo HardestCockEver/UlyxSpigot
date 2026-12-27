@@ -54,7 +54,12 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 BENCH_DIR = Path(__file__).resolve().parent
 VERSION = (REPO_ROOT / "VERSION").read_text(encoding="utf-8").strip()
 DEFAULT_JAR = REPO_ROOT / f"UlyxSpigot-1.21.11-{VERSION}.jar"
-ULYX_TEMPLATE = REPO_ROOT / "1.21.11/src/main/resources/configurations/ulyxspigot.yml"
+_ROOT_ULYX_TEMPLATE = REPO_ROOT / "src/main/resources/configurations/ulyxspigot.yml"
+ULYX_TEMPLATE = (
+    _ROOT_ULYX_TEMPLATE
+    if _ROOT_ULYX_TEMPLATE.is_file()
+    else REPO_ROOT / "1.21.11/src/main/resources/configurations/ulyxspigot.yml"
+)
 
 TRANSIENT_HTTP_CODES = {429, 502, 503, 504}
 LEVEL_NAME_RE = re.compile(r"^(\s*level-name\s*=)(.*)$")
@@ -208,7 +213,13 @@ def compile_bench_probe(work_dir: Path) -> Path:
     cp_entries = [api_jar]
     if source_jar.is_file():
         cp_entries.append(source_jar)
-    cp_entries.extend(sorted((REPO_ROOT / "smoke/1.21.11/libraries").rglob("*.jar")))
+    cp_entries.extend(
+        sorted(
+            p
+            for p in (REPO_ROOT / "smoke/1.21.11/libraries").rglob("*.jar")
+            if "paper-api-" not in p.name and "purpur-api-" not in p.name
+        )
+    )
     subprocess.run(
         [
             "javac",
@@ -1516,7 +1527,7 @@ def run_local_diagnostic_bug_audit(
                 {
                     "id": "BUG-ULYX-OBSERVER-LIMITER-BRICK",
                     "severity": "HIGH",
-                    "location": "1.21.11/patches/sources/net/minecraft/world/level/block/ObserverBlock.java.patch",
+                    "location": "patches/sources/net/minecraft/world/level/block/ObserverBlock.java.patch",
                     "summary": "ObserverBlock turn-off tick blocked by UlyxRedstoneLimiter left observer permanently POWERED=true.",
                     "liveEvidence": repro_data,
                 }
@@ -1526,7 +1537,7 @@ def run_local_diagnostic_bug_audit(
                 {
                     "id": "BUG-ULYX-PISTON-LIMITER-DESYNC",
                     "severity": "HIGH",
-                    "location": "1.21.11/patches/sources/net/minecraft/world/level/block/piston/PistonBaseBlock.java.patch",
+                    "location": "patches/sources/net/minecraft/world/level/block/piston/PistonBaseBlock.java.patch",
                     "summary": "PistonBaseBlock retract event blocked by UlyxRedstoneLimiter left sticky pistons stuck EXTENDED=true.",
                     "liveEvidence": repro_data,
                 }

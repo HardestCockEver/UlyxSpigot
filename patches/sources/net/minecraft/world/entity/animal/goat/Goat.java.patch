@@ -1,0 +1,26 @@
+--- a/net/minecraft/world/entity/animal/goat/Goat.java
++++ b/net/minecraft/world/entity/animal/goat/Goat.java
+@@ -99,4 +99,5 @@
+     private boolean isLoweringHead;
+     private int lowerHeadTick;
++    private int behaviorTick = 0;
+ 
+     public Goat(EntityType<? extends Goat> type, Level level) {
+@@ -200,6 +201,7 @@
+     }
+ 
++    @SuppressWarnings("unchecked")
+     public Brain<Goat> getBrain() {
+-        return super.getBrain();
++        return (Brain<Goat>)super.getBrain();
+     }
+ 
+@@ -207,5 +209,7 @@
+         ProfilerFiller profilerFiller = Profiler.get();
+         profilerFiller.push("goatBrain");
+-        if (this.getRider() == null || !this.isControllable()) {
++        if ((this.getRider() == null || !this.isControllable())
++            && this.isBrainTickEnabled()
++            && this.behaviorTick++ % Math.max(1, super.activatedPriority) == 0) {
+             this.getBrain().tick(level, this);
+         }

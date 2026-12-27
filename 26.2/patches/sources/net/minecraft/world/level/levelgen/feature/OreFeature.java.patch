@@ -1,9 +1,0 @@
---- a/net/minecraft/world/level/levelgen/feature/OreFeature.java
-+++ b/net/minecraft/world/level/levelgen/feature/OreFeature.java
-@@ -147,4 +147,6 @@
- 
-                                                         for (TargetBlockState targetState : config.targetStates) {
-+                                                            if (org.ulyxspigot.ulyxspigot.UlyxConfig.disableAncientDebris()
-+                                                                && targetState.state.is(net.minecraft.world.level.block.Blocks.ANCIENT_DEBRIS)) continue;
-                                                             if (canPlaceOre(blockState, sectionGetter::getBlockState, random, config, targetState, orePos)) {
-                                                                 section.setBlockState(

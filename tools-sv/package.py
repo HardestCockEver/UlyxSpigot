@@ -16,7 +16,7 @@ patched = Path(new_api_jar).read_bytes()
 
 with ZipFile(clip_jar) as src, ZipFile(output_jar, "w", ZIP_DEFLATED) as out:
     version = src.read("META-INF/versions.list").decode().strip().split("\t")
-    api = next(n for n in src.namelist() if "/paper-api/" in n and n.endswith(".jar"))
+    api = next(n for n in src.namelist() if ("/paper-api/" in n or "/purpur-api/" in n) and n.endswith(".jar"))
     original = src.read(api)
     version[0] = digest
     version[2] = bundle_version_entry

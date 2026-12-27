@@ -1,6 +1,6 @@
-# Parallel World Ticking trong UlyxSpigot (`1.21.11` & `26.2`)
+# Parallel World Ticking trong UlyxSpigot (`ver/1.21.11`)
 
-Cập nhật 27/12/2026. UlyxSpigot đã hoàn tất triển khai **Parallel World Ticking** tùy chọn (mặc định `enabled: false`) trên cả **`1.21.11`** (Paper `#133`, JDK `21`) và **`26.2`** (Paper `#135`, JDK `25`) theo mô hình **Dynamic Per-Tick World Lease + Coordinator End-of-Tick Barrier**.
+Cập nhật 27/12/2026. Nhánh `ver/1.21.11` (Purpur `#2568` / Paper `#133`, JDK `21`) tích hợp **Parallel World Ticking** tùy chọn (mặc định `enabled: false`) theo mô hình **Dynamic Per-Tick World Lease + Coordinator End-of-Tick Barrier**, cùng tồn tại an toàn với cấu hình **`purpur.yml`** (`PurpurConfig` / `PurpurWorldConfig`).
 
 `performance.collect-world-mspt` tiếp tục chỉ bật thu thập số đo thời gian cho `/ulyx mspt world` (không kích hoạt song song hóa). Khóa cũ `asynchronous.world-ticking.{enabled, threads}` vẫn chỉ giữ tương thích/bỏ qua; cấu hình mới nằm tại `experimental.parallel-world-ticking.*`.
 
@@ -30,13 +30,13 @@ Thay đổi `enabled` hoặc `threads` yêu cầu restart server (`getReloadBloc
 | `RandomSequences` | `synchronized` trên toàn bộ 6 phương thức tra cứu/ghi công khai (`get`, `forAllSequences`, `setSeedDefaults`, `clear`, 2 overload `reset`) và 10 phương thức của `DirtyMarkingRandomSource`. |
 | `ServerLevel.currentlyTickingEntity` & `Level.lastPhysicsProblem` | Theo dõi an toàn theo từng world (`ulyx$lastPhysicsProblem` `volatile`, guard trong `tickNonPassenger`/`tickPassenger` và `NeighborUpdater`). |
 | `TickThread.isTickThreadFor(...)` | Dynamic Per-Tick World Lease: `ServerLevel.ulyx$acquireLease(owner)` / `ulyx$releaseLease(coordinator)`. Worker (`UlyxWorldTickThread`) chỉ pass `isTickThreadFor(world)` đối với đúng world đang giữ lease; `this.server == null` fallback về `isTickThread()` cho test standalone. |
-| `Entity.handlePortal`, `unloadWorld`, scoreboard, map data | Khi `UlyxParallelWorldTicker.isInParallelFanOut()`, chuyển đổi liên world (portal transfer, `scheduledEvents`, `unload` viewer, scoreboard/map cleanup) được đẩy vào `CrossWorldBarrierQueue.WorldOutbox` gắn `loadGeneration` và thực thi tuần tự theo thứ tự xác định ở barrier cuối tick trên coordinator thread. Unload world lập tức xóa outbox và tăng/đánh dấu `ulyx$markUnloading(true)` để loại bỏ tác vụ thế hệ cũ. |
+| `Entity.handlePortal`, `unloadWorld`, scoreboard, map data | Khi `UlyxParallelWorldTicker.isInParallelFanOut()`, chuyển đổi liên world (portal transfer, `scheduledEvents`, `unload` viewer, scoreboard/map cleanup) được đẩy vào `CrossWorldBarrierQueue.WorldOutbox` gắn `loadGeneration` và thực thi tuần tự theo thứ tự xác định ở barrier cuối tick trên coordinator thread. Unload world lập tức xóa outbox và đánh dấu `ulyx$markUnloading(true)` để loại bỏ tác vụ thế hệ cũ. |
 | `CraftServer.unloadWorld` | Bảo vệ bằng `TickThread.ensureGlobalCoordinatorThread(...)`: từ chối mọi thread ngoài coordinator (kể cả `UlyxWorldTickThread` và `RogueThread` khi `server == null`) hoặc khi đang trong fan-out. |
 | Worker crash / `managedBlock` treo | Khi worker ném lỗi, `UlyxParallelWorldTicker` gọi `MinecraftServer.setFatalException(fatal)` (và `server.moonrise$setChunkSystemCrash(fatal)` trên `26.2`), `managedBlock` kiểm tra điều kiện thoát tức thì; `shutdown(...)` hoàn toàn idempotent. |
 
 ## Kết quả kiểm thử sống 4 world (`tools-sv/integration/test_multiworld_parallel.py`)
 
-Kiểm thử sống tạo 4 world (`world`, `world_nether`, `world_the_end`, và world tùy biến) với chính sách hopper đối lập (`skipHopperEvents` bật/tắt xen kẽ), sự kiện hủy item move, dịch chuyển liên world qua barrier, chặn `unloadWorld` trong pha fan-out, và kiểm tra bảo toàn item qua restart (`-XX:ActiveProcessorCount=4`, `-Xmx1024m`):
+Số đo gốc ghi nhận trước khi rebase sang Purpur (nền Paper `#133` / `#135`, `-XX:ActiveProcessorCount=4`, `-Xmx1024m`) với 4 world (`world`, `world_nether`, `world_the_end`, và world tùy biến), chính sách hopper đối lập xen kẽ, sự kiện hủy item move, dịch chuyển liên world qua barrier, chặn `unloadWorld` trong pha fan-out, và kiểm tra bảo toàn item qua restart:
 
 | Phiên bản | Chế độ | `parallelTicks` | `seqTicks` | `workerEvents` | `barrierOps` | `lastBarrierUs` | `avgTickMs` | `owCancel` | `owSrc/Dst` | `netherCobble` | `endIron` | `syncBlocked` | `asyncTp` | Restart |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: | ---: | ---: | :---: | :---: | :---: |
@@ -45,7 +45,7 @@ Kiểm thử sống tạo 4 world (`world`, `world_nether`, `world_the_end`, và
 | `26.2` | `parallel_off` | `0` | `88` | `0` | `0` | `0.0` | `69.00` | `7` | `16/0` | `32` | `16` | `false` | `true` | `PASS` |
 | `26.2` | `parallel_on` | `88` | `0` | `18` | `352` | `8.3` | `55.69` | `9` | `16/0` | `32` | `16` | `true` | `true` | `PASS` |
 
-*(Ghi chú: 4 world nhỏ trên máy Windows với tải hopper nhẹ dao động theo GC/lập lịch OS; `avgTickMs` trên `26.2` giảm `69.00 → 55.69 ms`, trong khi trên `1.21.11` pha `parallel_on` cao hơn do chi phí đồng bộ với tải nhỏ. Cần benchmark thực tế với nhiều player và chunk nặng trước khi bật trên server production.)*
+*(Ghi chú: 4 world nhỏ trên máy Windows với tải hopper nhẹ dao động theo GC/lập lịch OS; `avgTickMs` trên `26.2` giảm `69.00 → 55.69 ms`, trong khi trên `1.21.11` pha `parallel_on` cao hơn do chi phí đồng bộ với tải nhỏ. Cần benchmark thực tế với nhiều player và chunk nặng trước khi bật trên server production; chạy lại probe cho bản Purpur bằng `python3 tools-sv/integration/test_multiworld_parallel.py /path/to/eula.txt --mc 1.21.11`.)*
 
 ## Cảnh báo tương thích plugin Bukkit (vì sao giữ `enabled: false` mặc định)
 

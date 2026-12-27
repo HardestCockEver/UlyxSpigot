@@ -56,7 +56,7 @@ def prepare(version_dir: Path, work_dir: Path, java_bin: Path | str = "java", re
     Returns a list of failed patch paths (empty on success). Raises only on fatal setup errors.
     """
     if repo_root is None:
-        repo_root = version_dir.parent
+        repo_root = version_dir if (version_dir / "tools-sv").is_dir() else version_dir.parent
     tools_dir = repo_root / "tools-sv"
     meta = json.loads((version_dir / "version.json").read_text(encoding="utf-8"))
     vf_jar = ensure_shared_deps(tools_dir, meta)

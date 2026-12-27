@@ -1,0 +1,343 @@
+--- a/net/minecraft/world/entity/LivingEntity.java
++++ b/net/minecraft/world/entity/LivingEntity.java
+@@ -16,4 +16,5 @@
+ import com.mojang.serialization.Dynamic;
+ import com.mojang.serialization.JavaOps;
++import gg.pufferfish.pufferfish.PufferfishConfig;
+ import io.papermc.paper.configuration.GlobalConfiguration;
+ import io.papermc.paper.event.entity.EntityAttemptSpinAttackEvent;
+@@ -57,4 +58,5 @@
+ import net.minecraft.core.particles.ParticleOptions;
+ import net.minecraft.core.particles.ParticleTypes;
++import net.minecraft.core.registries.BuiltInRegistries;
+ import net.minecraft.nbt.NbtOps;
+ import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
+@@ -205,4 +207,5 @@
+ import org.slf4j.Logger;
+ import org.spigotmc.SpigotConfig;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public abstract class LivingEntity extends Entity implements Attackable, WaypointTransmitter {
+@@ -269,4 +272,5 @@
+     public final Map<Holder<MobEffect>, MobEffectInstance> activeEffects = Maps.newHashMap();
+     private final Map<EquipmentSlot, ItemStack> lastEquipmentItems = Util.makeEnumMap(EquipmentSlot.class, slot -> ItemStack.EMPTY);
++    private boolean equipmentUpdatePending = true;
+     public boolean swinging;
+     private boolean discardFriction = false;
+@@ -493,9 +497,9 @@
+                 double d1 = Math.min(0.2F + d / 15.0, 2.5);
+                 int i = (int)(150.0 * d1);
+-                if (this instanceof ServerPlayer) {
++                if (!UlyxConfig.isParticlesDisableFallParticles() && this instanceof ServerPlayer) {
+                     serverLevel.sendParticlesSource(
+                         (ServerPlayer)this, new BlockParticleOption(ParticleTypes.BLOCK, state), false, false, x, y1, z, i, 0.0, 0.0, 0.0, 0.15F
+                     );
+-                } else {
++                } else if (!UlyxConfig.isParticlesDisableFallParticles()) {
+                     serverLevel.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, state), x, y1, z, i, 0.0, 0.0, 0.0, 0.15F);
+                 }
+@@ -537,7 +541,7 @@
+         if (this.isAlive() && this.level() instanceof ServerLevel serverLevel1) {
+             boolean flag = this instanceof Player;
+-            if (this.isInWall()) {
++            if (!UlyxConfig.isBehaviorDisableEntitySuffocationCheck() && this.shouldCheckForSuffocation() && this.isInWall()) {
+                 this.hurtServer(serverLevel1, this.damageSources().inWall(), 1.0F);
+-            } else if (flag && !serverLevel1.getWorldBorder().isWithinBounds(this.getBoundingBox())) {
++            } else if (!UlyxConfig.isBehaviorDisableEntityWorldBorderDamageCheck() && flag && !serverLevel1.getWorldBorder().isWithinBounds(this.getBoundingBox())) {
+                 double d = serverLevel1.getWorldBorder().getDistanceToBorder(this) + serverLevel1.getWorldBorder().getSafeZone();
+                 if (d < 0.0) {
+@@ -683,8 +687,26 @@
+     }
+ 
++    public boolean couldPossiblyBeHurt(float amount) {
++        return !(super.invulnerableTime > this.invulnerableDuration / 2.0F) || !(amount <= this.lastHurt);
++    }
++
++    public boolean shouldCheckForSuffocation() {
++        boolean optimized = PufferfishConfig.isEnableSuffocationOptimization();
++        int interval = UlyxConfig.getPerformanceTickingEntityTicksBetweenSuffocation();
++        if (interval <= 1 || !(this instanceof Mob)) {
++            return !optimized || super.tickCount % 10 == 0 && this.couldPossiblyBeHurt(1.0F);
++        }
++
++        // Use one phase: intersecting staggered ticks with tickCount % 10 can starve some mobs.
++        return this.isMobTickDue(optimized ? Math.max(10, interval) : interval) && (!optimized || this.couldPossiblyBeHurt(1.0F));
++    }
++
+     protected void tickDeath() {
+         this.deathTime++;
+         if (this.deathTime >= 20 && !this.level().isClientSide() && !this.isRemoved()) {
+-            this.level().broadcastEntityEvent(this, (byte)60);
++            if (!UlyxConfig.isParticlesDisableDeathParticles()) {
++                this.level().broadcastEntityEvent(this, (byte)60);
++            }
++
+             this.remove(Entity.RemovalReason.KILLED, Cause.DEATH);
+         }
+@@ -804,4 +826,5 @@
+ 
+     public void onEquipItem(EquipmentSlot slot, ItemStack oldItem, ItemStack newItem, boolean silent) {
++        this.equipmentUpdatePending = true;
+         if (!this.level().isClientSide() && !this.isSpectator() && !ItemStack.isSameItemSameComponents(oldItem, newItem) && !super.firstTick) {
+             Equippable equippable = (Equippable)newItem.get(DataComponents.EQUIPPABLE);
+@@ -1007,4 +1030,5 @@
+         this.lastHurtByMobTimestamp = input.getIntOr("ticks_since_last_hurt_by_mob", 0) + super.tickCount;
+         this.equipment.setAll((EntityEquipment)input.read("equipment", EntityEquipment.CODEC).orElseGet(EntityEquipment::new));
++        this.equipmentUpdatePending = true;
+         this.locatorBarIcon = (Icon)input.read("locator_bar_icon", Icon.CODEC).orElseGet(Icon::new);
+     }
+@@ -1519,5 +1543,5 @@
+             ItemStack useItem = this.getUseItem();
+             float originAmount = amount;
+-            float f1 = this.applyItemBlocking(level, damageSource, amount, true);
++            float f1 = UlyxConfig.isCombatDisableShieldEffectiveness() ? 0.0F : this.applyItemBlocking(level, damageSource, amount, true);
+             boolean flag = f1 > 0.0F;
+             if (Float.isNaN(amount) || Float.isInfinite(amount)) {
+@@ -1696,4 +1720,6 @@
+         if (damageAmount <= 0.0F) {
+             return false;
++        } else if (this.isLegacySwordBlocking()) {
++            return true;
+         } else {
+             ItemStack itemBlockingWith = this.getItemBlockingWith();
+@@ -1709,21 +1735,54 @@
+     }
+ 
++    private boolean isLegacySwordBlocking() {
++        if (!UlyxConfig.isCombatImitateSwordBlocking()) {
++            return false;
++        } else {
++            ItemStack stack = ItemStack.EMPTY;
++            if (this.isUsingItem()) {
++                stack = this.getUseItem();
++            } else if (this instanceof Player player && player.isShiftKeyDown()) {
++                stack = this.getMainHandItem();
++            }
++
++            if (stack.isEmpty()) {
++                return false;
++            } else {
++                String path = BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath();
++                return path.endsWith("_sword");
++            }
++        }
++    }
++
+     public float resolveBlockedDamage(DamageSource damageSource, float damageAmount) {
+-        Vec3 sourcePosition = damageSource.getSourcePosition();
+-        double acos;
+-        if (sourcePosition != null) {
+-            Vec3 vec3 = this.calculateViewVector(0.0F, this.getYHeadRot());
+-            Vec3 vec31 = sourcePosition.subtract(this.position());
+-            vec31 = new Vec3(vec31.x, 0.0, vec31.z).normalize();
+-            acos = Math.acos(vec31.dot(vec3));
+-        } else {
+-            acos = (float) Math.PI;
+-        }
+-
+-        BlocksAttacks blocksAttacks = (BlocksAttacks)this.getItemBlockingWith().get(DataComponents.BLOCKS_ATTACKS);
+-        return blocksAttacks.resolveBlockedDamage(damageSource, damageAmount, acos);
++        if (this.isLegacySwordBlocking()) {
++            return damageAmount * 0.5F;
++        } else {
++            Vec3 sourcePosition = damageSource.getSourcePosition();
++            double acos;
++            if (sourcePosition != null) {
++                Vec3 vec3 = this.calculateViewVector(0.0F, this.getYHeadRot());
++                Vec3 vec31 = sourcePosition.subtract(this.position());
++                vec31 = new Vec3(vec31.x, 0.0, vec31.z).normalize();
++                acos = Math.acos(vec31.dot(vec3));
++            } else {
++                acos = (float) Math.PI;
++            }
++
++            ItemStack itemBlockingWith = this.getItemBlockingWith();
++            if (itemBlockingWith == null) {
++                return 0.0F;
++            } else {
++                BlocksAttacks blocksAttacks = (BlocksAttacks)itemBlockingWith.get(DataComponents.BLOCKS_ATTACKS);
++                return blocksAttacks == null ? 0.0F : blocksAttacks.resolveBlockedDamage(damageSource, damageAmount, acos);
++            }
++        }
+     }
+ 
+     public void blockingItemEffects(ServerLevel level, DamageSource damageSource, float f) {
++        if (this.isLegacySwordBlocking()) {
++            return;
++        }
++
+         ItemStack itemBlockingWith = this.getItemBlockingWith();
+         if (itemBlockingWith != null) {
+@@ -1758,9 +1817,12 @@
+     protected @Nullable Player resolvePlayerResponsibleForDamage(DamageSource damageSource) {
+         Entity entity = damageSource.getEntity();
++        int lastHurtByPlayerTime = UlyxConfig.ticksBeforeKillerReset != 100
++            ? UlyxConfig.ticksBeforeKillerReset
++            : this.level().purpurConfig.mobLastHurtByPlayerTime;
+         if (entity instanceof Player player) {
+-            this.setLastHurtByPlayer(player, this.level().purpurConfig.mobLastHurtByPlayerTime);
++            this.setLastHurtByPlayer(player, lastHurtByPlayerTime);
+         } else if (entity instanceof Wolf wolf && wolf.isTame()) {
+             if (wolf.getOwnerReference() != null) {
+-                this.setLastHurtByPlayer(wolf.getOwnerReference().getUUID(), this.level().purpurConfig.mobLastHurtByPlayerTime);
++                this.setLastHurtByPlayer(wolf.getOwnerReference().getUUID(), lastHurtByPlayerTime);
+             } else {
+                 this.lastHurtByPlayer = null;
+@@ -2136,5 +2198,16 @@
+ 
+     public void knockback(double strength, double x, double z, @Nullable Entity attacker, io.papermc.paper.event.entity.EntityKnockbackEvent.Cause eventCause) {
+-        strength *= 1.0 - this.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE);
++        double knockbackResistance = this.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE);
++        if (UlyxConfig.isCombatDisableNetheriteKnockbackResistance()
++            && (
++                this.getItemBySlot(EquipmentSlot.HEAD).is(Items.NETHERITE_HELMET)
++                    || this.getItemBySlot(EquipmentSlot.CHEST).is(Items.NETHERITE_CHESTPLATE)
++                    || this.getItemBySlot(EquipmentSlot.LEGS).is(Items.NETHERITE_LEGGINGS)
++                    || this.getItemBySlot(EquipmentSlot.FEET).is(Items.NETHERITE_BOOTS)
++            )) {
++            knockbackResistance = 0.0;
++        }
++
++        strength *= 1.0 - knockbackResistance;
+         Vec3 deltaMovement = this.getDeltaMovement();
+ 
+@@ -2403,10 +2476,24 @@
+         float hardHatModifier = ((Double)hardHat.apply((double)var22)).floatValue();
+         float var23 = var22 + hardHatModifier;
+-        com.google.common.base.Function<Double, Double> blocking = mod -> !this.canBlockAttack(damagesource, mod.floatValue())
+-            ? 0.0
+-            : (double)(-this.resolveBlockedDamage(damagesource, mod.floatValue()));
++        com.google.common.base.Function<Double, Double> blocking = mod -> {
++            if (UlyxConfig.isCombatDisableShieldEffectiveness()) {
++                return 0.0;
++            } else {
++                return !this.canBlockAttack(damagesource, mod.floatValue()) ? 0.0 : (double)(-this.resolveBlockedDamage(damagesource, mod.floatValue()));
++            }
++        };
+         float blockingModifier = ((Double)blocking.apply((double)var23)).floatValue();
+         float var24 = var23 + blockingModifier;
+-        com.google.common.base.Function<Double, Double> armor = mod -> -(mod - this.getDamageAfterArmorAbsorb(damagesource, mod.floatValue()));
++        com.google.common.base.Function<Double, Double> armor = mod -> {
++            if (damagesource.is(DamageTypeTags.BYPASSES_ARMOR)) {
++                return -0.0;
++            } else if (UlyxConfig.isCombatRevertArmorProtection()) {
++                float armorValue = Math.max(0.0F, Math.min(20.0F, (float)this.getArmorValue()));
++                float remaining = mod.floatValue() * (1.0F - armorValue * 0.04F);
++                return -(mod - Math.max(remaining, 0.0F));
++            } else {
++                return -(mod - this.getDamageAfterArmorAbsorb(damagesource, mod.floatValue()));
++            }
++        };
+         float armorModifier = ((Double)armor.apply((double)var24)).floatValue();
+         float var25 = var24 + armorModifier;
+@@ -2425,5 +2512,13 @@
+         float resistanceModifier = ((Double)resistance.apply((double)var25)).floatValue();
+         float var26 = var25 + resistanceModifier;
+-        com.google.common.base.Function<Double, Double> magic = mod -> -(mod - this.getDamageAfterMagicAbsorb(damagesource, mod.floatValue()));
++        com.google.common.base.Function<Double, Double> magic = mod -> {
++            float afterMagic = this.getDamageAfterMagicAbsorb(damagesource, mod.floatValue());
++            if (UlyxConfig.isCombatLegacyBlastProtection() && damagesource.is(DamageTypeTags.IS_EXPLOSION)) {
++                float floor = mod.floatValue() * 0.2F;
++                return -(mod - Math.max(afterMagic, floor));
++            } else {
++                return -(mod - afterMagic);
++            }
++        };
+         float magicModifier = ((Double)magic.apply((double)var26)).floatValue();
+         float var27 = var26 + magicModifier;
+@@ -2460,7 +2555,8 @@
+                 return false;
+             } else {
+-                if (damageSource.getEntity() instanceof Player) {
+-                    if (damageSource.getEntity() instanceof ServerPlayer) {
+-                        ServerPlayer player = (ServerPlayer)damageSource.getEntity();
++                if (damageSource.getEntity() instanceof Player attackingPlayer
++                    && (!attackingPlayer.isUsingItem() || !attackingPlayer.getUseItem().has(DataComponents.KINETIC_WEAPON))
++                    && !UlyxConfig.isCombatDisableHitDelay()) {
++                    if (attackingPlayer instanceof ServerPlayer player) {
+                         if (new PlayerAttackEntityCooldownResetEvent(player.getBukkitEntity(), this.getBukkitEntity(), player.getAttackStrengthScale(0.0F))
+                             .callEvent()) {
+@@ -2468,5 +2564,5 @@
+                         }
+                     } else {
+-                        ((Player)damageSource.getEntity()).resetOnlyAttackStrengthTicker();
++                        attackingPlayer.resetOnlyAttackStrengthTicker();
+                     }
+                 }
+@@ -3378,5 +3474,7 @@
+             }
+ 
+-            this.detectEquipmentUpdates();
++            if (this.equipmentUpdatePending || this.isMobTickDue(UlyxConfig.getPerformanceTickingEntityTicksBetweenEquipmentUpdate())) {
++                this.detectEquipmentUpdates();
++            }
+             if (super.tickCount % 20 == 0) {
+                 this.getCombatTracker().recheckStatus();
+@@ -3490,5 +3588,11 @@
+     }
+ 
++    private boolean isMobTickDue(int interval) {
++        return interval <= 1 || !(this instanceof Mob) || ((long)super.tickCount + this.getId()) % interval == 0;
++    }
++
+     public void detectEquipmentUpdates() {
++        // Clear before callbacks so equipment changes made by listeners stay pending.
++        this.equipmentUpdatePending = false;
+         Map<EquipmentSlot, ItemStack> map = this.collectEquipmentChanges();
+         if (map != null) {
+@@ -3740,5 +3844,7 @@
+         }
+ 
+-        this.pushEntities();
++        if (this.isMobTickDue(UlyxConfig.getPerformanceTickingEntityTicksBetweenCollisions())) {
++            this.pushEntities();
++        }
+         profilerFiller.pop();
+         if (super.xo != this.getX() || super.yo != this.getY() || super.zo != this.getZ() || super.yRotO != this.getYRot() || super.xRotO != this.getXRot()) {
+@@ -3771,5 +3877,8 @@
+         }
+ 
+-        if (this.level() instanceof ServerLevel serverLevel && this.isSensitiveToWater() && this.isInWaterOrRain()) {
++        if (this.level() instanceof ServerLevel serverLevel
++            && !(UlyxConfig.disableMobWaterSensitivity && this instanceof Mob)
++            && (this.isSensitiveToWater() || UlyxConfig.isWaterSensitiveEntity(BuiltInRegistries.ENTITY_TYPE.getKey(this.getType()).getPath()))
++            && this.isInWaterOrRain()) {
+             this.hurtServer(serverLevel, this.damageSources().drown(), 1.0F);
+         }
+@@ -3871,5 +3980,5 @@
+ 
+     protected void pushEntities() {
+-        if (this.isPushable()) {
++        if (!UlyxConfig.isBehaviorDisableEntityCollisions() && this.isPushable()) {
+             Team team = this.getTeam();
+             if (team == null || team.getCollisionRule() != CollisionRule.NEVER) {
+@@ -4009,7 +4118,26 @@
+             Vec3 vec3 = new Vec3(this.getX(), this.getEyeY(), this.getZ());
+             Vec3 vec31 = new Vec3(entity.getX(), y, entity.getZ());
+-            return !(vec31.distanceToSqr(vec3) > 16384.0)
+-                && this.level().clip(new ClipContext(vec3, vec31, block, fluid, this)).getType() == net.minecraft.world.phys.HitResult.Type.MISS;
+-        }
++            double distanceSquared = vec31.distanceToSqr(vec3);
++            if (distanceSquared > 16384.0) {
++                return false;
++            }
++            if (distanceSquared <= 16.0 && block == Block.COLLIDER && fluid == net.minecraft.world.level.ClipContext.Fluid.NONE && this instanceof Mob
++                && !this.isMobTickDue(UlyxConfig.getPerformanceTickingEntityTicksBetweenLineOfSightUpdate())
++                && this.hasClearAirBetween(vec3, vec31)) {
++                return true;
++            }
++            return this.level().clip(new ClipContext(vec3, vec31, block, fluid, this)).getType() == net.minecraft.world.phys.HitResult.Type.MISS;
++        }
++    }
++
++    // For short rays, checking a small live air volume avoids constructing a collision context
++    // and tracing shapes. Include the 1e-7 endpoint extensions used by Level.fastClip.
++    private boolean hasClearAirBetween(Vec3 from, Vec3 to) {
++        double margin = 1.0E-5;
++        int minX = Mth.floor(Math.min(from.x, to.x) - margin), maxX = Mth.floor(Math.max(from.x, to.x) + margin);
++        int minY = Mth.floor(Math.min(from.y, to.y) - margin), maxY = Mth.floor(Math.max(from.y, to.y) + margin);
++        int minZ = Mth.floor(Math.min(from.z, to.z) - margin), maxZ = Mth.floor(Math.max(from.z, to.z) + margin);
++        return (maxX - minX + 1) * (maxY - minY + 1) * (maxZ - minZ + 1) <= 12
++            && this.isClearVolume(minX, minY, minZ, maxX, maxY, maxZ, true);
+     }
+ 

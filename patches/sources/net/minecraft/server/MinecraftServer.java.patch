@@ -1,0 +1,149 @@
+--- a/net/minecraft/server/MinecraftServer.java
++++ b/net/minecraft/server/MinecraftServer.java
+@@ -25,4 +25,5 @@
+ import com.mojang.logging.LogUtils;
+ import dev.omega24.upnp4j.UPnP4J;
++import gg.pufferfish.pufferfish.PufferfishConfig;
+ import dev.omega24.upnp4j.util.Protocol;
+ import io.papermc.paper.adventure.ImprovedChatDecorator;
+@@ -285,4 +286,6 @@
+ import org.spigotmc.SpigotConfig;
+ import org.spigotmc.WatchdogThread;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
++import org.ulyxspigot.ulyxspigot.async.UlyxAsyncWorldTicking;
+ 
+ public abstract class MinecraftServer
+@@ -433,10 +436,14 @@
+     private final Object stopLock = new Object();
+     public final EntitySchedulerTickList entitySchedulerTickList = new EntitySchedulerTickList();
++    // Paper configures core/max sizes by casting this executor to ThreadPoolExecutor.
+     public final ExecutorService chatExecutor = Executors.newCachedThreadPool(
+-        new ThreadFactoryBuilder()
+-            .setDaemon(true)
+-            .setNameFormat("Async Chat Thread - #%d")
+-            .setUncaughtExceptionHandler(new DefaultUncaughtExceptionHandlerWithName(LOGGER))
+-            .build()
++        UlyxConfig.isPerformanceVirtualThreadsEnabled() && UlyxConfig.isVirtualChatScheduler()
++            ? Thread.ofVirtual().name("Async Chat Thread - #", 0L)
++                .uncaughtExceptionHandler(new DefaultUncaughtExceptionHandlerWithName(LOGGER)).factory()
++            : new ThreadFactoryBuilder()
++                .setDaemon(true)
++                .setNameFormat("Async Chat Thread - #%d")
++                .setUncaughtExceptionHandler(new DefaultUncaughtExceptionHandlerWithName(LOGGER))
++                .build()
+     );
+     public final ChatDecorator improvedChatDecorator = new ImprovedChatDecorator(this);
+@@ -668,5 +675,5 @@
+         ServerScoreboard scoreboard = this.getScoreboard();
+ 
+-        for (String teamName : (Collection)scoreboard.getPlayerTeams()
++        for (String teamName : scoreboard.getPlayerTeams()
+             .stream()
+             .filter(team -> team.getName().startsWith("collideRule_"))
+@@ -789,5 +796,8 @@
+         if (!serverLevelData.isInitialized()) {
+             try {
+-                setInitialSpawn(serverLevel, serverLevelData, worldOptions.generateBonusChest(), isDebugWorld, serverLevel.levelLoadListener);
++                if (!UlyxConfig.isBehaviorDisableInitialWorldSpawn()) {
++                    setInitialSpawn(serverLevel, serverLevelData, worldOptions.generateBonusChest(), isDebugWorld, serverLevel.levelLoadListener);
++                }
++
+                 serverLevelData.setInitialized(true);
+                 if (isDebugWorld) {
+@@ -1038,4 +1048,5 @@
+         this.shutdownThread = Thread.currentThread();
+         WatchdogThread.doStop();
++        org.ulyxspigot.ulyxspigot.async.UlyxParallelWorldTicker.shutdown(this.getAllLevels());
+         this.packetProcessor.close();
+         if (this.metricsRecorder.isRecording()) {
+@@ -1069,4 +1080,8 @@
+             this.playerList.saveAll();
+             this.playerList.removeAll(this.isRestarting);
++            org.ulyxspigot.ulyxspigot.async.UlyxAsyncDataSaving.shutdown();
++            org.ulyxspigot.ulyxspigot.async.UlyxAsyncMobSpawning.shutdown();
++            org.ulyxspigot.ulyxspigot.async.UlyxAsyncTracker.shutdown();
++            org.ulyxspigot.ulyxspigot.metrics.UlyxMetrics.shutdown();
+ 
+             try {
+@@ -1270,4 +1285,5 @@
+             long actualDoneTimeMs = System.currentTimeMillis() - Main.BOOT_TIME.toEpochMilli();
+             LOGGER.info("Done ({})! For help, type \"help\"", String.format(Locale.ROOT, "%.3fs", actualDoneTimeMs / 1000.0));
++            org.ulyxspigot.ulyxspigot.metrics.UlyxMetrics.start();
+             WatchdogThread.tick();
+             WatchdogThread.hasStarted = true;
+@@ -1306,5 +1322,5 @@
+                     l = this.tickRateManager.nanosecondsPerTick();
+                     long ticksBehind = Math.max(1L, this.tickSchedule.getPeriodsAhead(l, tickStart));
+-                    long catchup = Math.max(1, PurpurConfig.tpsCatchup ? 5 : 1);
++                    long catchup = Math.max(1, (PurpurConfig.tpsCatchup && PufferfishConfig.isTpsCatchup()) ? 5 : 1);
+                     this.lagging = this.getTPS()[0] < PurpurConfig.laggingThreshold;
+                     if (ticksBehind > catchup) {
+@@ -1512,8 +1528,13 @@
+             return true;
+         } else {
++            boolean ulyxReduceChunkMidTick = UlyxConfig.isExperimentalReduceChunkMidTickTaskExecution();
+             boolean ret = false;
+             if (this.tickRateManager.isSprinting() || this.shouldRunAllTasks() || this.haveTime()) {
+                 for (ServerLevel serverLevel : this.getAllLevels()) {
+                     if (serverLevel.getChunkSource().pollTask()) {
++                        if (ulyxReduceChunkMidTick) {
++                            return true;
++                        }
++
+                         ret = true;
+                     }
+@@ -1794,26 +1815,9 @@
+         this.isIteratingOverLevels = true;
+ 
+-        for (ServerLevel serverLevel : this.getAllLevels()) {
+-            serverLevel.hasPhysicsEvent = BlockPhysicsEvent.getHandlerList().getRegisteredListeners().length > 0;
+-            serverLevel.hasEntityMoveEvent = EntityMoveEvent.getHandlerList().getRegisteredListeners().length > 0;
+-            serverLevel.updateLagCompensationTick();
+-            HopperBlockEntity.skipHopperEvents = serverLevel.paperConfig().hopper.disableMoveEvent
+-                || InventoryMoveItemEvent.getHandlerList().getRegisteredListeners().length == 0;
+-            serverLevel.hasRidableMoveEvent = RidableMoveEvent.getHandlerList().getRegisteredListeners().length > 0;
+-            profilerFiller.push(() -> serverLevel + " " + serverLevel.dimension().identifier());
+-            profilerFiller.push("tick");
+-
+-            try {
+-                serverLevel.tick(hasTimeLeft);
+-            } catch (Throwable var18) {
+-                CrashReport crashReport = CrashReport.forThrowable(var18, "Exception ticking world");
+-                serverLevel.fillReportDetails(crashReport);
+-                throw new ReportedException(crashReport);
+-            }
+-
+-            profilerFiller.pop();
+-            profilerFiller.pop();
+-            serverLevel.explosionDensityCache.clear();
+-        }
++        boolean ulyxHasRidableMoveEvent = RidableMoveEvent.getHandlerList().getRegisteredListeners().length > 0;
++        for (ServerLevel ulyxLevel : this.getAllLevels()) {
++            ulyxLevel.hasRidableMoveEvent = ulyxHasRidableMoveEvent;
++        }
++        org.ulyxspigot.ulyxspigot.async.UlyxParallelWorldTicker.tickWorlds(this, this.getAllLevels(), hasTimeLeft);
+ 
+         this.isIteratingOverLevels = false;
+@@ -1936,4 +1940,8 @@
+     @DontObfuscate
+     public String getServerModName() {
++        String ulyxBrand = UlyxConfig.getServerBrandNameDisplay();
++        if (ulyxBrand != null && !ulyxBrand.isEmpty() && !ulyxBrand.equals("UlyxSpigot")) {
++            return ulyxBrand;
++        }
+         return PurpurConfig.serverModName;
+     }
+@@ -2667,5 +2675,5 @@
+ 
+     public boolean isDebugging() {
+-        return false;
++        return !UlyxConfig.isPerformanceDisableServerDebug() && LOGGER.isDebugEnabled();
+     }
+ 
+@@ -2963,5 +2971,5 @@
+     }
+ 
+-    public record ServerResourcePackInfo(UUID id, String url, String hash, boolean isRequired, @Nullable Component prompt) {
++    public record ServerResourcePackInfo(UUID id, String url, String hash, boolean isRequired, net.minecraft.network.chat.@Nullable Component prompt) {
+     }
+ 

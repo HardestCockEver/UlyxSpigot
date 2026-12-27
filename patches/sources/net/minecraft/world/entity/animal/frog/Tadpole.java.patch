@@ -1,0 +1,26 @@
+--- a/net/minecraft/world/entity/animal/frog/Tadpole.java
++++ b/net/minecraft/world/entity/animal/frog/Tadpole.java
+@@ -71,4 +71,5 @@
+     );
+     public boolean ageLocked;
++    private int behaviorTick = 0;
+     private WaterMoveControllerWASD purpurController = new WaterMoveControllerWASD(this, 0.5);
+ 
+@@ -117,6 +118,7 @@
+     }
+ 
++    @SuppressWarnings("unchecked")
+     public Brain<Tadpole> getBrain() {
+-        return super.getBrain();
++        return (Brain<Tadpole>)super.getBrain();
+     }
+ 
+@@ -128,5 +130,7 @@
+         ProfilerFiller profilerFiller = Profiler.get();
+         profilerFiller.push("tadpoleBrain");
+-        if (this.getRider() == null || !this.isControllable()) {
++        if ((this.getRider() == null || !this.isControllable())
++            && this.isBrainTickEnabled()
++            && this.behaviorTick++ % Math.max(1, super.activatedPriority) == 0) {
+             this.getBrain().tick(level, this);
+         }

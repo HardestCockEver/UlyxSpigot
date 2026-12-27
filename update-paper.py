@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Check and apply upstream Paper updates via PaperMC Fill v3 API.
 
-Uses Python standard library only. api.papermc.io/v2 is 410 Gone, so all
-queries go through https://fill.papermc.io/v3 with an explicit User-Agent.
+If the target version.json sets "upstream": "purpur", --discover/--check/--apply
+delegate cleanly to update-purpur.py (Purpur API v2). Legacy Paper Fill v3
+behavior is preserved for non-Purpur version.json entries.
 """
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 import zipfile
@@ -25,6 +27,37 @@ from materialize import prepare
 
 FILL_BASE = "https://fill.papermc.io/v3/projects/paper"
 USER_AGENT = "UlyxSpigot/0.1.0 (https://github.com/HardestCockEver/UlyxSpigot)"
+PURPUR_UPDATER = REPO_ROOT / "update-purpur.py"
+
+
+def _is_purpur_upstream(version_dir: Path) -> bool:
+    meta_path = version_dir / "version.json"
+    if not meta_path.is_file():
+        return False
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    return str(meta.get("upstream", "")).strip().lower() == "purpur"
+
+
+def _delegate_purpur(
+    mode_flag: str,
+    mc: str | None = None,
+    explicit_build: int | None = None,
+    verify_build: bool = False,
+    explicit_java_home: str | None = None,
+    json_out: str | None = None,
+) -> int:
+    cmd = [sys.executable, str(PURPUR_UPDATER), mode_flag]
+    if mc is not None:
+        cmd.extend(["--mc", mc])
+    if explicit_build is not None:
+        cmd.extend(["--build", str(explicit_build)])
+    if verify_build:
+        cmd.append("--verify-build")
+    if explicit_java_home:
+        cmd.extend(["--java-home", explicit_java_home])
+    if json_out:
+        cmd.extend(["--json", json_out])
+    return subprocess.run(cmd, cwd=REPO_ROOT).returncode
 
 
 def fetch_json(url: str, timeout: int = 30) -> dict:
@@ -200,20 +233,22 @@ def apply_one(version_dir: Path, allow_non_stable: bool, explicit_build: int | N
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Check or apply upstream Paper updates via Fill v3 API.")
+    parser = argparse.ArgumentParser(description="Check or apply upstream Paper updates (delegates to update-purpur.py for Purpur upstreams).")
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--discover", action="store_true", help="List recent PaperMC versions and latest builds")
-    mode.add_argument("--check", action="store_true", help="Check pinned <mc>/version.json against Fill v3")
-    mode.add_argument("--apply", action="store_true", help="Download, verify --fuzz=0 patches, and update <mc>/version.json")
+    mode.add_argument("--discover", action="store_true", help="List recent upstream versions and latest builds")
+    mode.add_argument("--check", action="store_true", help="Check pinned version.json against upstream")
+    mode.add_argument("--apply", action="store_true", help="Download, verify --fuzz=0 patches, and update version.json")
     parser.add_argument("--mc", default="all", help="Version folder (e.g. 1.21.11, 26.2) or 'all'")
-    parser.add_argument("--build", type=int, default=None, help="Explicit Paper build ID (only with --apply and single --mc)")
-    parser.add_argument("--allow-non-stable", action="store_true", help="Consider BETA/ALPHA builds")
+    parser.add_argument("--build", type=int, default=None, help="Explicit upstream build ID (only with --apply and single --mc)")
+    parser.add_argument("--allow-non-stable", action="store_true", help="Consider BETA/ALPHA builds (legacy Paper Fill v3 only)")
     parser.add_argument("--verify-build", action="store_true", help="Run build.py + test.py after applying")
     parser.add_argument("--java-home", default=None, help="Explicit JAVA_HOME override")
     parser.add_argument("--json", default=None, dest="json_out", help="Optional path to write JSON report")
     args = parser.parse_args(argv)
 
     if args.discover:
+        if _is_purpur_upstream(REPO_ROOT):
+            return _delegate_purpur("--discover", json_out=args.json_out)
         return cmd_discover()
 
     versions = discover_versions(REPO_ROOT, args.mc)
@@ -222,6 +257,41 @@ def main(argv: list[str] | None = None) -> int:
 
     results: list[dict] = []
     for vdir in versions:
+        if _is_purpur_upstream(vdir):
+            meta = json.loads((vdir / "version.json").read_text(encoding="utf-8"))
+            mc = str(meta["mc_version"])
+            if args.allow_non_stable:
+                print(f"[{mc}] Note: --allow-non-stable is ignored for Purpur upstream (using result == SUCCESS).", file=sys.stderr)
+            mode_flag = "--check" if args.check else "--apply"
+            if args.json_out:
+                with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as tf:
+                    tmp_json = Path(tf.name)
+                try:
+                    rc = _delegate_purpur(
+                        mode_flag,
+                        mc=mc,
+                        explicit_build=args.build if args.apply else None,
+                        verify_build=bool(args.apply and args.verify_build),
+                        explicit_java_home=args.java_home,
+                        json_out=str(tmp_json),
+                    )
+                    if rc != 0:
+                        return rc
+                    results.extend(json.loads(tmp_json.read_text(encoding="utf-8")))
+                finally:
+                    tmp_json.unlink(missing_ok=True)
+            else:
+                rc = _delegate_purpur(
+                    mode_flag,
+                    mc=mc,
+                    explicit_build=args.build if args.apply else None,
+                    verify_build=bool(args.apply and args.verify_build),
+                    explicit_java_home=args.java_home,
+                )
+                if rc != 0:
+                    return rc
+            continue
+
         if args.check:
             r = check_one(vdir, allow_non_stable=args.allow_non_stable)
             print(f"[{r['mc_version']}] {r['status']}: current=#{r['current_build']} latest=#{r['latest_build']} ({r['latest_channel']}, {r['latest_jar']})")
@@ -238,7 +308,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.json_out:
         out = Path(args.json_out)
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
+        out.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8", newline="\n")
     return 0
 
 

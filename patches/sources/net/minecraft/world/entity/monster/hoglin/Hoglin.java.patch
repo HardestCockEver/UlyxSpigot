@@ -1,0 +1,40 @@
+--- a/net/minecraft/world/entity/monster/hoglin/Hoglin.java
++++ b/net/minecraft/world/entity/monster/hoglin/Hoglin.java
+@@ -72,5 +72,5 @@
+         SensorType.NEAREST_LIVING_ENTITIES, SensorType.NEAREST_PLAYERS, SensorType.NEAREST_ADULT, SensorType.HOGLIN_SPECIFIC_SENSOR
+     );
+-    protected static final ImmutableList<? extends MemoryModuleType<?>> MEMORY_TYPES = ImmutableList.of(
++    protected static final ImmutableList<? extends MemoryModuleType<?>> MEMORY_TYPES = ImmutableList.<MemoryModuleType<?>>of(
+         MemoryModuleType.BREED_TARGET,
+         MemoryModuleType.NEAREST_LIVING_ENTITIES,
+@@ -96,4 +96,5 @@
+         }
+     );
++    private int behaviorTick;
+ 
+     public Hoglin(EntityType<? extends Hoglin> type, Level level) {
+@@ -184,6 +185,7 @@
+     }
+ 
++    @SuppressWarnings("unchecked")
+     public Brain<Hoglin> getBrain() {
+-        return super.getBrain();
++        return (Brain<Hoglin>)super.getBrain();
+     }
+ 
+@@ -191,5 +193,7 @@
+         ProfilerFiller profilerFiller = Profiler.get();
+         profilerFiller.push("hoglinBrain");
+-        if (this.getRider() == null || !this.isControllable()) {
++        if ((this.getRider() == null || !this.isControllable())
++            && this.isBrainTickEnabled()
++            && this.behaviorTick++ % Math.max(1, super.activatedPriority) == 0) {
+             this.getBrain().tick(level, this);
+         }
+@@ -288,5 +292,5 @@
+             EntityType.ZOGLIN,
+             ConversionParams.single(this, true, false),
+-            mob -> mob.addEffect(new MobEffectInstance(MobEffects.NAUSEA, 200, 0)),
++            (net.minecraft.world.entity.ConversionParams.AfterConversion<net.minecraft.world.entity.monster.Zoglin>)(mob -> mob.addEffect(new MobEffectInstance(MobEffects.NAUSEA, 200, 0))),
+             TransformReason.PIGLIN_ZOMBIFIED,
+             SpawnReason.PIGLIN_ZOMBIFIED
