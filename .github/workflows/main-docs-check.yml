@@ -1,0 +1,105 @@
+name: Main Docs Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: main-docs-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-main:
+    name: Verify navigation-only main branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Verify VERSION, repo cleanliness, and ROADMAP prompts
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          version="$(tr -d '\r\n' < VERSION)"
+          if [ "$version" != "0.1.0" ]; then
+            echo "::error::VERSION must stay fixed at 0.1.0 (got '$version')"
+            exit 1
+          fi
+          echo "OK: VERSION == $version"
+
+          tracked_jars="$(git ls-files '*.jar' || true)"
+          if [ -n "$tracked_jars" ]; then
+            echo "::error::Tracked JAR file(s) found on main:"
+            echo "$tracked_jars"
+            exit 1
+          fi
+          echo "OK: zero tracked .jar files"
+
+          for forbidden in 1.21.11 26.2 src patches api-src; do
+            if [ -e "$forbidden" ]; then
+              echo "::error::Forbidden directory/path exists on navigation-only main: $forbidden/"
+              exit 1
+            fi
+            tracked="$(git ls-files -- "$forbidden" || true)"
+            if [ -n "$tracked" ]; then
+              echo "::error::Forbidden tracked path(s) found under $forbidden/ on main"
+              exit 1
+            fi
+          done
+          echo "OK: no version/source directories on main"
+
+          python3 - <<'PY'
+          import hashlib
+          import pathlib
+          import re
+          import sys
+
+          expected_hashes = [
+              "56bac3d56f5aca6ef5beed9c995bf937fb38240e32bae8f9b5784aaea2a235f0",
+              "e4f31eea34b19b8e2fe5de18af2151b6bb48e7276b889b05b144bc9b231286ff",
+              "75cb21bc7f235f5b6328c4b3cbf9de5de9646be7124b5c4ef9cf8c5a8006f0b1",
+              "e656a93c329272bc769c04cf423c3e4b347f8bf9b63531fe9dc5dddb9afc3852",
+              "462bc646f0c8db27b9f962c8f5555f2915e1b5ad96b36bfdb98dc197459b2197",
+              "feaab91e70f6a023f96f4ca360d6449ba57e7df08c5b4e2a89e93483f89202bb",
+              "bc5913208ff2d74520727e62c7f913be0afb15f259b4504617ad5aa4fad536c6",
+              "3b074b0346f66db7beeb4c22ed87098edea475b7c5b5cafec862289727932b78",
+              "e0ab1a3b5943e28c51cae266dd75194249a741b24649dad592d688b966a11c4b",
+          ]
+
+          roadmap = pathlib.Path("ROADMAP.md")
+          if not roadmap.is_file():
+              print("::error::ROADMAP.md is missing on main", file=sys.stderr)
+              sys.exit(1)
+
+          norm = roadmap.read_bytes().replace(b"\r\n", b"\n")
+          blocks = re.findall(rb"^\x60\x60\x60prompt\n.*?\n\x60\x60\x60$", norm, re.M | re.S)
+          if len(blocks) != 9:
+              print(f"::error::Expected 9 verbatim prompt blocks in ROADMAP.md, found {len(blocks)}", file=sys.stderr)
+              sys.exit(1)
+
+          for idx, (block, expected) in enumerate(zip(blocks, expected_hashes), 1):
+              actual = hashlib.sha256(block).hexdigest()
+              if actual != expected:
+                  print(
+                      f"::error::ROADMAP.md prompt block {idx} hash mismatch: expected {expected}, got {actual}",
+                      file=sys.stderr,
+                  )
+                  sys.exit(1)
+
+          print("OK: all 9 verbatim prompt blocks verified in ROADMAP.md")
+          PY

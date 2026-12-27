@@ -1,9 +1,0 @@
---- a/net/minecraft/world/level/levelgen/feature/ScatteredOreFeature.java
-+++ b/net/minecraft/world/level/levelgen/feature/ScatteredOreFeature.java
-@@ -30,4 +30,6 @@
- 
-             for (TargetBlockState targetState : config.targetStates) {
-+                if (org.ulyxspigot.ulyxspigot.UlyxConfig.disableAncientDebris()
-+                    && targetState.state.is(net.minecraft.world.level.block.Blocks.ANCIENT_DEBRIS)) continue;
-                 if (OreFeature.canPlaceOre(blockState, level::getBlockState, random, config, targetState, targetPos)) {
-                     level.setBlock(targetPos, targetState.state, 2);
