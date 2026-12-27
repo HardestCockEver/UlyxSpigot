@@ -1,0 +1,26 @@
+--- a/net/minecraft/world/entity/animal/axolotl/Axolotl.java
++++ b/net/minecraft/world/entity/animal/axolotl/Axolotl.java
+@@ -123,4 +123,5 @@
+         .withAttachments(EntityAttachments.builder().attach(EntityAttachment.PASSENGER, 0.0F, 0.1875F, 0.0F));
+     private static final int REGEN_BUFF_BASE_DURATION = 100;
++    private int behaviorTick = 0;
+ 
+     public Axolotl(EntityType<? extends Axolotl> type, Level level) {
+@@ -402,5 +403,7 @@
+         ProfilerFiller profiler = Profiler.get();
+         profiler.push("axolotlBrain");
+-        if (this.getRider() == null || !this.isControllable()) {
++        if ((this.getRider() == null || !this.isControllable())
++            && this.isBrainTickEnabled()
++            && this.behaviorTick++ % Math.max(1, super.activatedPriority) == 0) {
+             this.getBrain().tick(level, this);
+         }
+@@ -546,6 +549,7 @@
+     }
+ 
++    @SuppressWarnings("unchecked")
+     public Brain<Axolotl> getBrain() {
+-        return super.getBrain();
++        return (Brain<Axolotl>)super.getBrain();
+     }
+ 

@@ -105,7 +105,8 @@ def build_version(version_dir: Path, explicit_java_home: str | None = None) -> P
     required_java = int(meta["java_version"])
 
     java_home, java_bin, javac_bin, detected_major = resolve_jdk(required_java, explicit_java_home)
-    print(f"=== Building UlyxSpigot {mc_ver} ({version}) | Paper #{meta['paper_build']} | JDK {detected_major} ({java_home}) ===")
+    upstream_label = f"Purpur #{meta['purpur_build']}" if meta.get("upstream") == "purpur" and "purpur_build" in meta else f"Paper #{meta['paper_build']}"
+    print(f"=== Building UlyxSpigot {mc_ver} ({version}) | {upstream_label} | JDK {detected_major} ({java_home}) ===")
 
     work_dir = REPO_ROOT / "work" / mc_ver
     smoke_dir = REPO_ROOT / "smoke" / mc_ver
@@ -120,7 +121,7 @@ def build_version(version_dir: Path, explicit_java_home: str | None = None) -> P
     libs: list[Path] = [
         p.resolve()
         for p in sorted((smoke_dir / "libraries").rglob("*.jar"))
-        if "paper-api-" not in p.name
+        if "paper-api-" not in p.name and "purpur-api-" not in p.name
     ]
     for dep in ("checker", "annotations", "jsr305", "bstats-base"):
         libs.append((REPO_ROOT / "tools-sv" / f"{dep}.jar").resolve())
@@ -141,7 +142,7 @@ def build_version(version_dir: Path, explicit_java_home: str | None = None) -> P
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
         with zipfile.ZipFile(clip_file) as clip:
-            original_api = clip.read(next(n for n in clip.namelist() if "/paper-api/" in n and n.endswith(".jar")))
+            original_api = clip.read(next(n for n in clip.namelist() if ("/paper-api/" in n or "/purpur-api/" in n) and n.endswith(".jar")))
         api_jar = root / "api.jar"
         api_jar.write_bytes(original_api)
 

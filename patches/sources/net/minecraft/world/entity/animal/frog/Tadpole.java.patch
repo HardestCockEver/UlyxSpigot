@@ -1,0 +1,26 @@
+--- a/net/minecraft/world/entity/animal/frog/Tadpole.java
++++ b/net/minecraft/world/entity/animal/frog/Tadpole.java
+@@ -64,4 +64,5 @@
+     );
+     private WaterMoveControllerWASD purpurController = new WaterMoveControllerWASD(this, 0.5);
++    private int behaviorTick = 0;
+ 
+     public Tadpole(EntityType<? extends AbstractFish> type, Level level) {
+@@ -105,6 +106,7 @@
+     }
+ 
++    @SuppressWarnings("unchecked")
+     public Brain<Tadpole> getBrain() {
+-        return super.getBrain();
++        return (Brain<Tadpole>)super.getBrain();
+     }
+ 
+@@ -116,5 +118,7 @@
+         ProfilerFiller profiler = Profiler.get();
+         profiler.push("tadpoleBrain");
+-        if (this.getRider() == null || !this.isControllable()) {
++        if ((this.getRider() == null || !this.isControllable())
++            && this.isBrainTickEnabled()
++            && this.behaviorTick++ % Math.max(1, super.activatedPriority) == 0) {
+             this.getBrain().tick(level, this);
+         }

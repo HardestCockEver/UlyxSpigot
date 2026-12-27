@@ -83,7 +83,10 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("Provide a Minecraft eula.txt containing eula=true")
 
     mc = args.mc
-    meta = json.loads((ROOT / mc / "version.json").read_text(encoding="utf-8"))
+    meta_path = ROOT / "version.json"
+    if not meta_path.is_file():
+        meta_path = ROOT / mc / "version.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
     _, java_bin, javac_bin, _ = resolve_jdk(int(meta["java_version"]))
     server_jar = ROOT / f"UlyxSpigot-{mc}-{VERSION}.jar"
     if not server_jar.is_file():
@@ -107,7 +110,9 @@ def main(argv: list[str] | None = None) -> int:
                 "generate-structures=false\nwhite-list=true\nonline-mode=true\nallow-nether=true\n",
                 encoding="utf-8",
             )
-            template = ROOT / mc / "src/main/resources/configurations/ulyxspigot.yml"
+            template = ROOT / "src/main/resources/configurations/ulyxspigot.yml"
+            if not template.is_file():
+                template = ROOT / mc / "src/main/resources/configurations/ulyxspigot.yml"
             config = yaml.safe_load(template.read_text(encoding="utf-8"))
             config["performance"]["collect-world-mspt"] = True
             pwt = config["experimental"]["parallel-world-ticking"]

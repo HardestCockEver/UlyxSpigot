@@ -926,9 +926,15 @@ public final class FurnaceRegression {
         TestServerLevel newLevel() {
             try {
                 TestServerLevel level = (TestServerLevel) this.unsafe.allocateInstance(TestServerLevel.class);
+                org.purpurmc.purpur.PurpurWorldConfig pwc = (org.purpurmc.purpur.PurpurWorldConfig) this.unsafe.allocateInstance(org.purpurmc.purpur.PurpurWorldConfig.class);
+                pwc.furnaceUseLavaFromUnderneath = false;
+                pwc.pistonBlockPushLimit = 12;
+                Field pf = Level.class.getDeclaredField("purpurConfig");
+                pf.setAccessible(true);
+                pf.set(level, pwc);
                 level.init(this.registryAccess, this.recipeManager, this.fuelValues);
                 return level;
-            } catch (InstantiationException e) {
+            } catch (ReflectiveOperationException e) {
                 throw new RuntimeException(e);
             }
         }

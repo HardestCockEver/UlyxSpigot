@@ -1040,6 +1040,7 @@ def run_scenario_d(abs_jar: Path, out_dir: Path, run_probe: bool) -> dict[str, o
         copy_map = [
             (tmp_path / 'logs' / 'latest.log', out_dir / 'D-latest.log'),
             (tmp_path / 'spigot.yml', out_dir / 'D-spigot.yml'),
+            (tmp_path / 'purpur.yml', out_dir / 'D-purpur.yml'),
             (tmp_path / 'config' / 'paper-global.yml', out_dir / 'D-paper-global.yml'),
             (tmp_path / 'config' / 'paper-world-defaults.yml', out_dir / 'D-paper-world-defaults.yml'),
             (tmp_path / 'ulyxspigot' / 'ulyxspigot.yml', out_dir / 'D-ulyxspigot.yml'),
@@ -1047,6 +1048,13 @@ def run_scenario_d(abs_jar: Path, out_dir: Path, run_probe: bool) -> dict[str, o
         for src_path, dst_path in copy_map:
             if src_path.is_file():
                 shutil.copyfile(src_path, dst_path)
+
+        d_purpur_path = out_dir / 'D-purpur.yml'
+        if not d_purpur_path.is_file() or d_purpur_path.stat().st_size == 0:
+            raise AssertionError(f'Scenario D missing or empty D-purpur.yml: {d_purpur_path}')
+        d_purpur_text = d_purpur_path.read_text(encoding='utf-8', errors='replace')
+        if 'server-mod-name: UlyxSpigot' not in d_purpur_text:
+            raise AssertionError("Scenario D D-purpur.yml missing 'server-mod-name: UlyxSpigot'")
 
         d_brand_val = ''
         d_ingame_ver_lines: list[str] = []
@@ -1102,6 +1110,7 @@ def run_scenario_d(abs_jar: Path, out_dir: Path, run_probe: bool) -> dict[str, o
         'brand': d_brand_val,
         'ingame_version': d_ingame_ver_lines,
         'movement_verified': hook is not None,
+        'purpur_server_mod_name': 'UlyxSpigot',
     }
 
 
@@ -1492,6 +1501,11 @@ def write_summary(
             md.append(f'- **Scenario D in-game `/version` (`D-ingame-version.txt`):** `{len(ingame_ver)}` line(s) captured')
         if d_meta.get('movement_verified'):
             md.append('- **Scenario D S20 movement & negative control (`D-movement.txt`):** `PASS`')
+        if d_meta.get('purpur_server_mod_name'):
+            md.append(
+                f'- **Scenario D Purpur config (`D-purpur.yml`):** '
+                f'`server-mod-name: {d_meta["purpur_server_mod_name"]}` (`PASS`)'
+            )
 
     if e_port is not None:
         md.append(f'- **Scenario E occupied port (`127.0.0.1`):** `{e_port}`')
@@ -1591,9 +1605,20 @@ def write_summary(
     (out_dir / 'SUMMARY.md').write_text('\n'.join(md), encoding='utf-8')
 
 
+def _default_mc() -> str:
+    root_meta = REPO_ROOT / 'version.json'
+    if root_meta.is_file():
+        try:
+            return str(json.loads(root_meta.read_text(encoding='utf-8'))['mc_version'])
+        except Exception:
+            pass
+    return '1.21.11'
+
+
 def main() -> None:
+    default_mc = _default_mc()
     parser = argparse.ArgumentParser(description='Collect UlyxSpigot bootstrap & runtime branding evidence.')
-    parser.add_argument('--mc', default='1.21.11', help='Minecraft version folder (default: 1.21.11)')
+    parser.add_argument('--mc', default=default_mc, help=f'Minecraft version folder (default: {default_mc})')
     parser.add_argument('--jar', default=None, help='Path to built UlyxSpigot JAR')
     parser.add_argument('--out', default='evidence', help='Directory to write evidence artifacts')
     parser.add_argument('--no-boot', action='store_true', help='Skip server startup scenarios C, D, and E')

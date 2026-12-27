@@ -1,0 +1,79 @@
+--- a/net/minecraft/world/entity/Mob.java
++++ b/net/minecraft/world/entity/Mob.java
+@@ -123,4 +123,5 @@
+ import org.purpurmc.purpur.controller.LookControllerWASD;
+ import org.purpurmc.purpur.controller.MoveControllerWASD;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public abstract class Mob extends LivingEntity implements Targeting, EquipmentUser, Leashable {
+@@ -199,5 +200,5 @@
+         this.navigation = this.createNavigation(level);
+         this.sensing = new Sensing(this);
+-        if (level instanceof ServerLevel) {
++        if (level instanceof ServerLevel && !UlyxConfig.skipMobSetup(this.getType(), false)) {
+             this.registerGoals();
+         }
+@@ -864,13 +865,5 @@
+     protected final void serverAiStep() {
+         this.noActionTime++;
+-        if (!this.aware) {
+-            if (this.goalFloat != null) {
+-                if (this.goalFloat.canUse()) {
+-                    this.goalFloat.tick();
+-                }
+-
+-                this.getJumpControl().tick();
+-            }
+-        } else {
++        if (!UlyxConfig.isBehaviorDisableEntityAI() && this.aware) {
+             ProfilerFiller profiler = Profiler.get();
+             profiler.push("sensing");
+@@ -878,5 +871,5 @@
+             profiler.pop();
+             int idBasedTickCount = this.tickCount + this.getId();
+-            if (idBasedTickCount % 2 != 0 && this.tickCount > 1) {
++            if (idBasedTickCount % 2 != 0 && this.tickCount > 1 || org.ulyxspigot.ulyxspigot.AdaptiveWork.deferGoalSearch(this, idBasedTickCount)) {
+                 profiler.push("targetSelector");
+                 this.targetSelector.tickRunningGoals(false);
+@@ -909,5 +902,18 @@
+             profiler.pop();
+             profiler.pop();
+-        }
++        } else {
++            if (this.goalFloat != null) {
++                if (this.goalFloat.canUse()) {
++                    this.goalFloat.tick();
++                }
++
++                this.getJumpControl().tick();
++            }
++        }
++    }
++
++    // Gate Brain.tick at the call site: customServerAiStep also runs non-brain work such as trade timers.
++    protected final boolean isBrainTickEnabled() {
++        return !UlyxConfig.isBehaviorDisableEntityBrain();
+     }
+ 
+@@ -1169,4 +1175,5 @@
+ 
+     protected void populateDefaultEquipmentSlots(RandomSource random, DifficultyInstance difficulty) {
++        if (UlyxConfig.skipMobSetup(this.getType(), true)) return;
+         if (random.nextFloat() < 0.15F * difficulty.getSpecialMultiplier()) {
+             int armorType = random.nextInt(3);
+@@ -1365,5 +1372,7 @@
+         if (itemStack.getItem() instanceof SpawnEggItem) {
+             if (this.level() instanceof ServerLevel serverLevel) {
+-                Optional<Mob> offspring = SpawnEggItem.spawnOffspringFromSpawnEgg(player, this, this.getType(), serverLevel, this.position(), itemStack);
++                @SuppressWarnings("unchecked")
++                EntityType<? extends Mob> mobType = (EntityType<? extends Mob>)this.getType();
++                Optional<Mob> offspring = SpawnEggItem.spawnOffspringFromSpawnEgg(player, this, mobType, serverLevel, this.position(), itemStack);
+                 offspring.ifPresent(mob -> this.onOffspringSpawnedFromEgg(player, mob));
+                 if (offspring.isEmpty()) {
+@@ -1539,5 +1548,5 @@
+ 
+     public void leashTooFarBehaviour() {
+-        super.leashTooFarBehaviour();
++        Leashable.super.leashTooFarBehaviour();
+         this.goalSelector.disableControlFlag(Flag.MOVE);
+     }

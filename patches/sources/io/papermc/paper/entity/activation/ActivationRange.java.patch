@@ -1,0 +1,110 @@
+--- a/io/papermc/paper/entity/activation/ActivationRange.java
++++ b/io/papermc/paper/entity/activation/ActivationRange.java
+@@ -3,4 +3,5 @@
+ import java.util.List;
+ import java.util.Set;
++import java.util.function.Predicate;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.server.MinecraftServer;
+@@ -42,4 +43,6 @@
+ import net.minecraft.world.phys.AABB;
+ import org.spigotmc.SpigotWorldConfig;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
++import org.ulyxspigot.ulyxspigot.UlyxDab;
+ 
+ public final class ActivationRange {
+@@ -124,4 +127,9 @@
+         maxRange = Math.max(maxRange, villagerActivationRange);
+         maxRange = Math.min((world.spigotConfig.simulationDistance << 4) - 8, maxRange);
++        int interval = UlyxConfig.getPerformanceTickingEntityTicksBetweenActivationRangeDelay();
++        boolean dynamicBrain = UlyxConfig.isPerformanceDynamicBrainEnabled();
++        boolean tickMarkers = world.paperConfig().entities.markers.tick;
++        Predicate<Entity> needsActivation = e -> e.activatedTick < MinecraftServer.currentTick || e.activatedPriority != 1
++            || (dynamicBrain && !e.activatedPriorityReset) || e instanceof EnderDragon;
+ 
+         for (Player player : world.players()) {
+@@ -129,26 +137,49 @@
+             if ((!world.spigotConfig.ignoreSpectatorActivation || !player.isSpectator())
+                 && (player.level().purpurConfig.idleTimeoutTickNearbyEntities || !player.isAfk())) {
++                // Keep a live query for movement, spawns and priority changes. On intermediate
++                // ticks filter out overlapping players' already-active, minimum-priority hits.
++                boolean compact = interval > 1 && ((long)MinecraftServer.currentTick + player.getId()) % interval != 0;
+                 int worldHeight = world.getHeight();
+-                maxBB = player.getBoundingBox().inflate(maxRange, worldHeight, maxRange);
+-                ActivationType.MISC.boundingBox = player.getBoundingBox().inflate(miscActivationRange, worldHeight, miscActivationRange);
+-                ActivationType.RAIDER.boundingBox = player.getBoundingBox().inflate(raiderActivationRange, worldHeight, raiderActivationRange);
+-                ActivationType.ANIMAL.boundingBox = player.getBoundingBox().inflate(animalActivationRange, worldHeight, animalActivationRange);
+-                ActivationType.MONSTER.boundingBox = player.getBoundingBox().inflate(monsterActivationRange, worldHeight, monsterActivationRange);
+-                ActivationType.WATER.boundingBox = player.getBoundingBox().inflate(waterActivationRange, worldHeight, waterActivationRange);
+-                ActivationType.FLYING_MONSTER.boundingBox = player.getBoundingBox().inflate(flyingActivationRange, worldHeight, flyingActivationRange);
+-                ActivationType.VILLAGER.boundingBox = player.getBoundingBox().inflate(villagerActivationRange, worldHeight, villagerActivationRange);
+-                List<Entity> entities = world.getEntities((Entity)null, maxBB, e -> true);
+-                boolean tickMarkers = world.paperConfig().entities.markers.tick;
++                AABB bounds = player.getBoundingBox();
++                AABB localMaxBB = bounds.inflate(maxRange, worldHeight, maxRange);
++                AABB[] localTypeBoxes = new AABB[ActivationType.values().length];
++                localTypeBoxes[ActivationType.MISC.ordinal()] = activationBox(bounds, worldHeight, miscActivationRange, maxRange, compact, localMaxBB);
++                localTypeBoxes[ActivationType.RAIDER.ordinal()] = activationBox(bounds, worldHeight, raiderActivationRange, maxRange, compact, localMaxBB);
++                localTypeBoxes[ActivationType.ANIMAL.ordinal()] = activationBox(bounds, worldHeight, animalActivationRange, maxRange, compact, localMaxBB);
++                localTypeBoxes[ActivationType.MONSTER.ordinal()] = activationBox(bounds, worldHeight, monsterActivationRange, maxRange, compact, localMaxBB);
++                localTypeBoxes[ActivationType.WATER.ordinal()] = activationBox(bounds, worldHeight, waterActivationRange, maxRange, compact, localMaxBB);
++                localTypeBoxes[ActivationType.FLYING_MONSTER.ordinal()] = activationBox(bounds, worldHeight, flyingActivationRange, maxRange, compact, localMaxBB);
++                localTypeBoxes[ActivationType.VILLAGER.ordinal()] = activationBox(bounds, worldHeight, villagerActivationRange, maxRange, compact, localMaxBB);
++                List<Entity> entities = world.getEntities((Entity)null, localMaxBB, compact ? needsActivation : e -> true);
+ 
+                 for (Entity entity : entities) {
+                     if (tickMarkers || !(entity instanceof Marker)) {
+-                        activateEntity(entity);
+-                    }
+-                }
+-            }
+-        }
+-    }
+-
+-    private static void activateEntity(Entity entity) {
++                        activateEntity(entity, localTypeBoxes);
++                        if (dynamicBrain && UlyxDab.dabEnabled(entity.getType())) {
++                            if (!entity.activatedPriorityReset) {
++                                entity.activatedPriorityReset = true;
++                                entity.activatedPriority = UlyxConfig.getPerformanceDynamicBrainMaximumActivationPriority();
++                            }
++
++                            int squaredDistance = (int)player.distanceToSqr(entity);
++                            entity.activatedPriority = squaredDistance > UlyxDab.startDistanceSquared()
++                                ? Math.max(
++                                    1, Math.min(squaredDistance >> UlyxConfig.getPerformanceDynamicBrainActivationDistanceModifier(), entity.activatedPriority)
++                                )
++                                : 1;
++                        } else {
++                            entity.activatedPriority = 1;
++                        }
++                    }
++                }
++            }
++        }
++    }
++
++    private static AABB activationBox(AABB bounds, int height, int range, int maxRange, boolean compact, AABB localMaxBB) {
++        return compact && range == maxRange ? localMaxBB : bounds.inflate(range, height, range);
++    }
++
++    public static void activateEntity(Entity entity, AABB[] typeBoxes) {
+         if (MinecraftServer.currentTick > entity.activatedTick) {
+             if (entity.defaultActivationState) {
+@@ -156,6 +187,5 @@
+                 return;
+             }
+-
+-            if (entity.activationType.boundingBox.intersects(entity.getBoundingBox())) {
++            if (typeBoxes[entity.activationType.ordinal()].intersects(entity.getBoundingBox())) {
+                 entity.activatedTick = MinecraftServer.currentTick;
+             }
+@@ -269,5 +299,7 @@
+         }
+ 
+-        if (!(entity instanceof FireworkRocketEntity) && (!(entity instanceof ItemEntity) || (entity.tickCount + entity.getId()) % 4 != 0)) {
++        if (UlyxConfig.isBehaviorDisableActivationRange()) {
++            return true;
++        } else if (!(entity instanceof FireworkRocketEntity) && !(entity instanceof ItemEntity)) {
+             if (!entity.defaultActivationState
+                 && entity.tickCount >= 200

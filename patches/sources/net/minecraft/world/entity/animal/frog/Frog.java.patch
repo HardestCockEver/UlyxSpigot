@@ -1,0 +1,26 @@
+--- a/net/minecraft/world/entity/animal/frog/Frog.java
++++ b/net/minecraft/world/entity/animal/frog/Frog.java
+@@ -93,4 +93,5 @@
+     public final AnimationState tongueAnimationState = new AnimationState();
+     public final AnimationState swimIdleAnimationState = new AnimationState();
++    private int behaviorTick = 0;
+     private MoveControllerWASD purpurLandController;
+     private WaterMoveControllerWASD purpurWaterController;
+@@ -149,6 +150,7 @@
+     }
+ 
++    @SuppressWarnings("unchecked")
+     public Brain<Frog> getBrain() {
+-        return super.getBrain();
++        return (Brain<Frog>)super.getBrain();
+     }
+ 
+@@ -219,5 +221,7 @@
+         ProfilerFiller profiler = Profiler.get();
+         profiler.push("frogBrain");
+-        if (this.getRider() == null || !this.isControllable()) {
++        if ((this.getRider() == null || !this.isControllable())
++            && this.isBrainTickEnabled()
++            && this.behaviorTick++ % Math.max(1, super.activatedPriority) == 0) {
+             this.getBrain().tick(level, this);
+         }

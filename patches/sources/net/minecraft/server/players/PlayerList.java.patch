@@ -1,0 +1,84 @@
+--- a/net/minecraft/server/players/PlayerList.java
++++ b/net/minecraft/server/players/PlayerList.java
+@@ -156,4 +156,6 @@
+ import org.slf4j.Logger;
+ import org.spigotmc.SpigotConfig;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
++import org.ulyxspigot.ulyxspigot.async.UlyxAsyncDataSaving;
+ 
+ public abstract class PlayerList {
+@@ -282,5 +284,5 @@
+         if (player.connection.isAcceptingMessages()) {
+             net.kyori.adventure.text.Component jm = playerJoinEvent.joinMessage();
+-            if (jm != null && !jm.equals(net.kyori.adventure.text.Component.empty())) {
++            if (!UlyxConfig.isMiscDisableJoinMessage() && jm != null && !jm.equals(net.kyori.adventure.text.Component.empty())) {
+                 Component joinMessage = PaperAdventure.asVanilla(jm);
+                 this.server.getPlayerList().broadcastSystemMessage(joinMessage, false);
+@@ -409,4 +411,5 @@
+             return this.playerIo.load(new NameAndId(lastSingleplayerOwnerUUID, "<singleplayer owner>"));
+         } else {
++            UlyxAsyncDataSaving.awaitSave(nameAndId.id());
+             return this.playerIo.load(nameAndId);
+         }
+@@ -416,5 +419,10 @@
+         if (player.getBukkitEntity().isPersistent()) {
+             player.lastSave = MinecraftServer.currentTick;
+-            this.playerIo.save(player);
++            if (UlyxConfig.isAsyncDataSavingEnabled()) {
++                UlyxAsyncDataSaving.savePlayerData(this.playerIo, player);
++            } else {
++                this.playerIo.save(player);
++            }
++
+             ServerStatsCounter stats = player.getStats();
+             if (stats != null) {
+@@ -429,5 +437,5 @@
+     }
+ 
+-    public @Nullable Component remove(ServerPlayer player) {
++    public net.kyori.adventure.text.@Nullable Component remove(ServerPlayer player) {
+         return this.remove(
+             player,
+@@ -444,5 +452,5 @@
+     }
+ 
+-    public @Nullable Component remove(ServerPlayer player, net.kyori.adventure.text.Component leaveMessage) {
++    public net.kyori.adventure.text.@Nullable Component remove(ServerPlayer player, net.kyori.adventure.text.Component leaveMessage) {
+         BossBarTask.removeFromAll(player.getBukkitEntity());
+         ServerLevel level = player.level();
+@@ -521,5 +529,7 @@
+ 
+         this.cserver.getScoreboardManager().removePlayer(player.getBukkitEntity());
+-        return playerQuitEvent.quitMessage();
++        org.ulyxspigot.ulyxspigot.antixray.MiningPatternAlerts.onPlayerQuit(player.getUUID());
++        org.ulyxspigot.ulyxspigot.antixray.LineOfSightHider.onPlayerDisconnect(player);
++        return UlyxConfig.isMiscDisableQuitMessage() ? null : playerQuitEvent.quitMessage();
+     }
+ 
+@@ -747,5 +757,5 @@
+     }
+ 
+-    public void broadcastMessage(@Nullable Component message, boolean overlay) {
++    public void broadcastMessage(net.kyori.adventure.text.@Nullable Component message, boolean overlay) {
+         if (message != null) {
+             this.broadcastSystemMessage(PaperAdventure.asVanilla(message), overlay);
+@@ -932,4 +942,6 @@
+     }
+ 
++    private final org.ulyxspigot.ulyxspigot.async.PlayerSaveBudget ulyxSaveBudget = new org.ulyxspigot.ulyxspigot.async.PlayerSaveBudget();
++
+     public void saveAll() {
+         this.saveAll(-1);
+@@ -938,4 +950,12 @@
+     public void saveAll(int interval) {
+         MCUtil.ensureMain("Save Players", () -> {
++            long budget = UlyxConfig.playerSaveBudgetNanos();
++            if (interval > 0 && budget > 0L) {
++                int tick = MinecraftServer.currentTick;
++                this.ulyxSaveBudget.run(this.players, GlobalConfiguration.get().playerAutoSave.maxPerTick(), budget,
++                    player -> tick - (int) player.lastSave >= interval && player.getBukkitEntity().isPersistent(),
++                    this::save, System::nanoTime);
++                return null;
++            }
+             int numSaved = 0;
+             long now = MinecraftServer.currentTick;

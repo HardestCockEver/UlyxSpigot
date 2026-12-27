@@ -1344,7 +1344,7 @@ public final class ChunkSnapshotBench {
 
             Path ulyxDir = Files.createDirectories(liveDir.resolve("ulyxspigot"));
             String shippedUlyx = Files.readString(
-                repoRoot.resolve("1.21.11/src/main/resources/configurations/ulyxspigot.yml"),
+                repoRoot.resolve("src/main/resources/configurations/ulyxspigot.yml"),
                 StandardCharsets.UTF_8
             );
             Files.writeString(ulyxDir.resolve("ulyxspigot.yml"), shippedUlyx, StandardCharsets.UTF_8);

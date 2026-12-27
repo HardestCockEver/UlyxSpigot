@@ -235,7 +235,7 @@ public final class BrandScan {
             String name = entry.getName();
             if (!entry.isDirectory()
                 && name.startsWith("META-INF/libraries/")
-                && (name.contains("/paper-api/") || name.matches("META-INF/libraries/.*/paper-api-[^/]+\\.jar"))
+                && (name.contains("/paper-api/") || name.contains("/purpur-api/") || name.matches("META-INF/libraries/.*/(?:paper|purpur)-api-[^/]+\\.jar"))
                 && name.endsWith(".jar")) {
                 return name;
             }

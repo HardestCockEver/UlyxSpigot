@@ -1,0 +1,17 @@
+--- a/net/minecraft/world/entity/animal/dolphin/Dolphin.java
++++ b/net/minecraft/world/entity/animal/dolphin/Dolphin.java
+@@ -81,4 +81,5 @@
+ import org.purpurmc.purpur.entity.ai.HasRider;
+ import org.purpurmc.purpur.entity.projectile.DolphinSpit;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class Dolphin extends AgeableWaterCreature {
+@@ -464,5 +465,7 @@
+ 
+         public boolean canUse() {
+-            return this.dolphin.level().purpurConfig.dolphinDisableTreasureSearching ? false : this.dolphin.gotFish() && this.dolphin.getAirSupply() >= 100;
++            return this.dolphin.level().purpurConfig.dolphinDisableTreasureSearching || UlyxConfig.isBehaviorDisableDolphinTreasureGoal()
++                ? false
++                : this.dolphin.gotFish() && this.dolphin.getAirSupply() >= 100;
+         }
+ 

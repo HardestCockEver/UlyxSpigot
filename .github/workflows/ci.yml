@@ -2,8 +2,11 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches:
+      - 'ver/26.2'
   pull_request:
+    branches:
+      - 'ver/26.2'
   workflow_dispatch:
 
 permissions:
@@ -15,30 +18,22 @@ concurrency:
 
 jobs:
   build:
-    name: Build and test (${{ matrix.mc }})
+    name: Build and test (26.2)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - mc: '1.21.11'
-            java: '21'
-          - mc: '26.2'
-            java: '25'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           persist-credentials: false
 
-      - name: Set up Java ${{ matrix.java }}
+      - name: Set up Java 25
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: ${{ matrix.java }}
+          java-version: '25'
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -52,35 +47,35 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends curl patch
 
-      - name: Build (${{ matrix.mc }})
+      - name: Build (26.2)
         shell: bash
         run: |
           set -euo pipefail
-          python3 build.py --mc "${{ matrix.mc }}"
+          python3 build.py --mc 26.2
 
       - name: Upload patch diagnostics on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: patch-diagnostics-${{ matrix.mc }}-${{ github.run_id }}
+          name: patch-diagnostics-26.2-${{ github.run_id }}
           path: |
-            work/${{ matrix.mc }}/**/*.rej
-            work/${{ matrix.mc }}/generated/net/minecraft/server/MinecraftServer.java
+            work/26.2/**/*.rej
+            work/26.2/generated/net/minecraft/server/MinecraftServer.java
           if-no-files-found: ignore
           overwrite: true
           retention-days: 7
 
-      - name: Test (${{ matrix.mc }})
+      - name: Test (26.2)
         shell: bash
         run: |
           set -euo pipefail
-          python3 test.py --mc "${{ matrix.mc }}"
+          python3 test.py --mc 26.2
 
-      - name: Check upstream Paper updates (${{ matrix.mc }})
+      - name: Check upstream Purpur updates (26.2)
         shell: bash
         run: |
           set -euo pipefail
-          python3 update-paper.py --check --mc "${{ matrix.mc }}"
+          python3 update-purpur.py --check --mc 26.2
 
       - name: Package build info
         id: meta
@@ -92,17 +87,22 @@ jobs:
             echo "::error::VERSION must stay fixed at 0.1.0 (got '$version')"
             exit 1
           fi
-          mc="${{ matrix.mc }}"
+          mc="26.2"
           jar="UlyxSpigot-${mc}-${version}.jar"
           test -s "$jar"
           sha256sum "$jar" > "${jar}.sha256"
           sha256sum -c "${jar}.sha256"
           short_sha="$(git rev-parse --short=12 HEAD)"
-          info="build-info-${mc}.txt"
+          purpur_meta="$(python3 -c 'import json; m=json.load(open("version.json", encoding="utf-8")); print(m.get("upstream","purpur"), m.get("purpur_build",""), m.get("purpur_commit",""))')"
+          read -r upstream purpur_build purpur_commit <<< "$purpur_meta"
+          info="build-info.txt"
           {
             echo "project=UlyxSpigot"
+            echo "upstream=$upstream"
             echo "mc_version=$mc"
             echo "version=$version"
+            echo "purpur_build=$purpur_build"
+            echo "purpur_commit=$purpur_commit"
             echo "commit=$GITHUB_SHA"
             echo "short_commit=$short_sha"
             echo "ref=$GITHUB_REF"
@@ -125,7 +125,7 @@ jobs:
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: UlyxSpigot-${{ matrix.mc }}-${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.short_sha }}
+          name: UlyxSpigot-26.2-${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.short_sha }}
           path: |
             ${{ steps.meta.outputs.jar }}
             ${{ steps.meta.outputs.jar }}.sha256

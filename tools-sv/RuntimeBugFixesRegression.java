@@ -538,6 +538,19 @@ public final class RuntimeBugFixesRegression {
             setIfPresent(WorldConfiguration.class, wc, "spigotConfig", swc);
             populateConfigurationParts(wc);
             setIfPresent(Level.class, level, "paperConfig", wc);
+            org.purpurmc.purpur.PurpurWorldConfig pwc = (org.purpurmc.purpur.PurpurWorldConfig) UNSAFE.allocateInstance(org.purpurmc.purpur.PurpurWorldConfig.class);
+            pwc.pistonBlockPushLimit = 12;
+            pwc.entitiesCanUsePortals = true;
+            pwc.tickFluids = true;
+            pwc.dispenserApplyCursedArmor = true;
+            pwc.dragonEggTeleport = true;
+            pwc.piglinPortalSpawnModifier = 2000;
+            pwc.doorRequiresRedstone = new ArrayList<>();
+            pwc.itemImmuneToCactus = new ArrayList<>();
+            pwc.itemImmuneToExplosion = new ArrayList<>();
+            pwc.itemImmuneToFire = new ArrayList<>();
+            pwc.itemImmuneToLightning = new ArrayList<>();
+            setIfPresent(Level.class, level, "purpurConfig", pwc);
 
             ServerLevelData levelData = (ServerLevelData) Proxy.newProxyInstance(
                 ServerLevelData.class.getClassLoader(),
