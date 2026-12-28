@@ -11,7 +11,7 @@ High-performance Minecraft Java server fork based on **Purpur** (MIT License, [`
 | [`ver/1.21.11`](https://github.com/HardestCockEver/UlyxSpigot/tree/ver/1.21.11) | `1.21.11` (protocol `774`) | `#2568` (`f57bd865`) | `#133` (`STABLE`) | JDK `21` | `UlyxSpigot-1.21.11-0.1.0.jar` | `ulyxspigot-1.21.11-0.1.0-<shortsha>` |
 | [`ver/26.2`](https://github.com/HardestCockEver/UlyxSpigot/tree/ver/26.2) | `26.2` (protocol `776`) | `#2633` (`3f5d9c0e`) | `#135` (`STABLE`) | JDK `25` | `UlyxSpigot-26.2-0.1.0.jar` | `ulyxspigot-26.2-0.1.0-<shortsha>` |
 
-Each version branch builds cleanly from its repository root with `python3 build.py`, runs **24 regression suites** with `python3 test.py`, tracks upstream Purpur API v2 builds via `python3 update-purpur.py --check|--discover|--apply`, and publishes **3 release assets** (JAR, `.sha256`, `build-info.txt`). The fork version label stays fixed at [`0.1.0`](VERSION); commits and release tags identify individual builds.
+Each version branch builds cleanly from its repository root with `python3 build.py`, runs **27 regression suites** with `python3 test.py`, tracks upstream Purpur API v2 builds via `python3 update-purpur.py --check|--discover|--apply`, and publishes **3 release assets** (JAR, `.sha256`, `build-info.txt`). The fork version label stays fixed at [`0.1.0`](VERSION); commits and release tags identify individual builds.
 
 ## Quick start
 
@@ -52,12 +52,17 @@ java --add-modules jdk.incubator.vector -jar UlyxSpigot-<mc>-0.1.0.jar --nogui
 - [PERFORMANCE.md](PERFORMANCE.md) — configuration & optimization audit.
 - [UNIVERSE.md](UNIVERSE.md) — UniverseSpigot comparison and port status.
 - [PROVENANCE.md](PROVENANCE.md) — upstream provenance and clean-repo guarantees (`0` tracked `.jar` files).
+- [`audits/2026-12-28/leaf-comparative-study-and-optimizations.md`](audits/2026-12-28/leaf-comparative-study-and-optimizations.md) — Wave 4 Leaf comparative study, 4-pillar optimizations, 8 upstream flaws fixed, and 15/15 red-team verification.
 - [`audits/2026-12-27/purpur-integration-and-branches.md`](audits/2026-12-27/purpur-integration-and-branches.md) — Purpur rebase and per-version branch migration audit.
 
 ## Historical releases
 
 Existing tags and releases are preserved and never overwritten:
 
+- [`ulyxspigot-1.21.11-0.1.0-5ca25f355868`](https://github.com/HardestCockEver/UlyxSpigot/releases/tag/ulyxspigot-1.21.11-0.1.0-5ca25f355868) (Wave 4 Purpur `1.21.11`, Latest)
+- [`ulyxspigot-26.2-0.1.0-36b288757ac0`](https://github.com/HardestCockEver/UlyxSpigot/releases/tag/ulyxspigot-26.2-0.1.0-36b288757ac0) (Wave 4 Purpur `26.2`)
+- [`ulyxspigot-1.21.11-0.1.0-868662384243`](https://github.com/HardestCockEver/UlyxSpigot/releases/tag/ulyxspigot-1.21.11-0.1.0-868662384243) (Wave 3 Purpur `1.21.11`)
+- [`ulyxspigot-26.2-0.1.0-b26109b0f215`](https://github.com/HardestCockEver/UlyxSpigot/releases/tag/ulyxspigot-26.2-0.1.0-b26109b0f215) (Wave 3 Purpur `26.2`)
 - [`ulyxspigot-0.1.0-c1ab584d9dcf`](https://github.com/HardestCockEver/UlyxSpigot/releases/tag/ulyxspigot-0.1.0-c1ab584d9dcf) (prior multi-version Paper release)
 - [`ulyxspigot-0.1.0-cf9ea71e517e`](https://github.com/HardestCockEver/UlyxSpigot/releases/tag/ulyxspigot-0.1.0-cf9ea71e517e) (prior Paper release)
 - [`universespigot-1.21.11-hmm`](https://github.com/HardestCockEver/UlyxSpigot/releases/tag/universespigot-1.21.11-hmm) (archived historical release)
