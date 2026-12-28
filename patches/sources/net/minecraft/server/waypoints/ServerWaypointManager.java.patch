@@ -1,0 +1,62 @@
+--- a/net/minecraft/server/waypoints/ServerWaypointManager.java
++++ b/net/minecraft/server/waypoints/ServerWaypointManager.java
+@@ -22,6 +22,10 @@
+     private final Set<ServerPlayer> players = new HashSet<>();
+     private final Table<ServerPlayer, WaypointTransmitter, Connection> connections = HashBasedTable.create();
++    public boolean locatorBarEnabled = true;
+ 
+     public void trackWaypoint(WaypointTransmitter waypoint) {
++        if (!this.locatorBarEnabled) {
++            return;
++        }
+         this.waypoints.add(waypoint);
+ 
+@@ -32,4 +36,7 @@
+ 
+     public void updateWaypoint(WaypointTransmitter waypoint) {
++        if (!this.locatorBarEnabled) {
++            return;
++        }
+         if (this.waypoints.contains(waypoint)) {
+             Map<ServerPlayer, Connection> map = Tables.transpose(this.connections).row(waypoint);
+@@ -58,4 +65,7 @@
+ 
+     public void addPlayer(ServerPlayer player) {
++        if (!this.locatorBarEnabled) {
++            return;
++        }
+         this.players.add(player);
+ 
+@@ -70,4 +80,7 @@
+ 
+     public void updatePlayer(ServerPlayer player) {
++        if (!this.locatorBarEnabled) {
++            return;
++        }
+         Map<WaypointTransmitter, Connection> map = this.connections.row(player);
+         SetView<WaypointTransmitter> set = Sets.difference(this.waypoints, map.keySet());
+@@ -97,4 +110,7 @@
+ 
+     public void breakAllConnections() {
++        if (!this.locatorBarEnabled && this.connections.isEmpty()) {
++            return;
++        }
+         this.connections.values().forEach(Connection::disconnect);
+         this.connections.clear();
+@@ -102,4 +118,7 @@
+ 
+     public void remakeConnections(WaypointTransmitter waypoint) {
++        if (!this.locatorBarEnabled) {
++            return;
++        }
+         for (ServerPlayer serverPlayer : this.players) {
+             this.createConnection(serverPlayer, waypoint);
+@@ -111,6 +130,6 @@
+     }
+ 
+-    private static boolean isLocatorBarEnabledFor(ServerPlayer player) {
+-        return (Boolean)player.level().getGameRules().get(GameRules.LOCATOR_BAR);
++    private boolean isLocatorBarEnabledFor(ServerPlayer player) {
++        return this.locatorBarEnabled;
+     }
+ 

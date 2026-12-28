@@ -1,0 +1,33 @@
+--- a/net/minecraft/network/Connection.java
++++ b/net/minecraft/network/Connection.java
+@@ -128,4 +128,5 @@
+     private final Queue<Connection.WrappedConsumer> pendingActions = Queues.newConcurrentLinkedQueue();
+     public Channel channel;
++    private io.netty.channel.@Nullable SingleThreadEventLoop ulyx$eventLoop;
+     public SocketAddress address;
+     public UUID spoofedUUID;
+@@ -192,4 +193,5 @@
+         super.channelActive(ctx);
+         this.channel = ctx.channel();
++        this.ulyx$eventLoop = this.channel.eventLoop() instanceof io.netty.channel.SingleThreadEventLoop single ? single : null;
+         this.address = this.channel.remoteAddress();
+         this.preparing = false;
+@@ -350,5 +352,5 @@
+ 
+     private static <T extends PacketListener> void genericsFtw(Packet<T> packet, PacketListener listener) {
+-        packet.handle(listener);
++        packet.handle((T)listener);
+     }
+ 
+@@ -516,5 +518,10 @@
+             this.doSendPacket(packet, sendListener, flush);
+         } else {
+-            this.channel.eventLoop().execute(() -> this.doSendPacket(packet, sendListener, flush));
++            io.netty.channel.SingleThreadEventLoop eventLoop = this.ulyx$eventLoop;
++            if (!flush && eventLoop != null && org.ulyxspigot.ulyxspigot.UlyxConfig.isNetworkOptimizeNonFlushPacketSending()) {
++                eventLoop.lazyExecute(() -> this.doSendPacket(packet, sendListener, false));
++            } else {
++                this.channel.eventLoop().execute(() -> this.doSendPacket(packet, sendListener, flush));
++            }
+         }
+     }

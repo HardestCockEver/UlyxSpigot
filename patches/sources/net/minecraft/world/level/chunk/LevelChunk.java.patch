@@ -1,0 +1,89 @@
+--- a/net/minecraft/world/level/chunk/LevelChunk.java
++++ b/net/minecraft/world/level/chunk/LevelChunk.java
+@@ -104,5 +104,5 @@
+         }
+     };
+-    private final Map<BlockPos, LevelChunk.RebindableTickingBlockEntityWrapper> tickersInLevel = Maps.newHashMap();
++    private final Map<BlockPos, LevelChunk.RebindableTickingBlockEntityWrapper> tickersInLevel = new it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap<>();
+     public boolean loaded;
+     public final ServerLevel level;
+@@ -266,8 +266,12 @@
+ 
+     public BlockState getBlockStateFinal(int x, int y, int z) {
+-        int sectionIndex = this.getSectionIndex(y);
+-        return sectionIndex >= 0 && sectionIndex < super.sections.length && super.sections[sectionIndex].nonEmptyBlockCount != 0
+-            ? (BlockState)super.sections[sectionIndex].states.get((y & 15) << 8 | (z & 15) << 4 | x & 15)
+-            : Blocks.AIR.defaultBlockState();
++        int sectionIndex = (y >> 4) - this.minSection;
++        if (sectionIndex >= 0 && sectionIndex < super.sections.length) {
++            LevelChunkSection section = super.sections[sectionIndex];
++            if (section.nonEmptyBlockCount != 0) {
++                return (BlockState)section.states.get((y & 15) << 8 | (z & 15) << 4 | x & 15);
++            }
++        }
++        return AIR_BLOCKSTATE;
+     }
+ 
+@@ -843,5 +847,5 @@
+     private <T extends BlockEntity> void updateBlockEntityTicker(T blockEntity) {
+         BlockState blockState = blockEntity.getBlockState();
+-        BlockEntityTicker<T> ticker = blockState.getTicker(this.level, blockEntity.getType());
++        BlockEntityTicker<T> ticker = blockState.getTicker(this.level, (BlockEntityType<T>)blockEntity.getType());
+         if (ticker == null) {
+             this.removeBlockEntityTicker(blockEntity.getBlockPos());
+@@ -877,8 +881,10 @@
+         private final BlockEntityTicker<T> ticker;
+         private boolean loggedInvalidBlockState;
++        private final BlockPos cachedPos;
+ 
+         BoundTickingBlockEntity(final T blockEntity, final BlockEntityTicker<T> ticker) {
+             this.blockEntity = blockEntity;
+             this.ticker = ticker;
++            this.cachedPos = this.blockEntity.getBlockPos();
+         }
+ 
+@@ -928,5 +934,5 @@
+ 
+         public BlockPos getPos() {
+-            return this.blockEntity.getBlockPos();
++            return this.cachedPos;
+         }
+ 
+@@ -954,11 +960,23 @@
+     static class RebindableTickingBlockEntityWrapper implements TickingBlockEntity {
+         private TickingBlockEntity ticker;
++        private BlockPos cachedPos;
++        private @Nullable BlockEntity blockEntityReference;
+ 
+         RebindableTickingBlockEntityWrapper(TickingBlockEntity ticker) {
+             this.ticker = ticker;
++            this.cachedPos = this.ticker.getPos();
++            if (ticker instanceof BoundTickingBlockEntity<?> boundTicker) {
++                this.blockEntityReference = boundTicker.blockEntity;
++            }
+         }
+ 
+         void rebind(TickingBlockEntity ticker) {
+             this.ticker = ticker;
++            this.cachedPos = this.ticker.getPos();
++            if (ticker instanceof BoundTickingBlockEntity<?> boundTicker) {
++                this.blockEntityReference = boundTicker.blockEntity;
++            } else {
++                this.blockEntityReference = null;
++            }
+         }
+ 
+@@ -968,9 +986,12 @@
+ 
+         public boolean isRemoved() {
++            if (this.blockEntityReference != null) {
++                return this.blockEntityReference.isRemoved();
++            }
+             return this.ticker.isRemoved();
+         }
+ 
+         public BlockPos getPos() {
+-            return this.ticker.getPos();
++            return this.cachedPos;
+         }
+ 

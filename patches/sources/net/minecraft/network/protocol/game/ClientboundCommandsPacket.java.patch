@@ -1,0 +1,31 @@
+--- a/net/minecraft/network/protocol/game/ClientboundCommandsPacket.java
++++ b/net/minecraft/network/protocol/game/ClientboundCommandsPacket.java
+@@ -86,12 +86,13 @@
+         CommandNode<S> commandNode;
+         while ((commandNode = queue.poll()) != null) {
+-            if (!map.containsKey(commandNode)) {
+-                int size = map.size();
+-                map.put(commandNode, size);
+-                queue.addAll(commandNode.getChildren());
+-                if (commandNode.getRedirect() != null) {
+-                    queue.add(commandNode.getRedirect());
+-                }
+-            }
++            int size = map.size();
++            map.computeIfAbsent(commandNode, (CommandNode<S> node) -> {
++                queue.addAll(node.getChildren());
++                if (node.getRedirect() != null) {
++                    queue.add(node.getRedirect());
++                }
++
++                return size;
++            });
+         }
+ 
+@@ -227,5 +228,5 @@
+         ) {
+             buffer.writeVarInt(BuiltInRegistries.COMMAND_ARGUMENT_TYPE.getId(argumentInfo));
+-            argumentInfo.serializeToNetwork(argumentInfoTemplate, buffer);
++            argumentInfo.serializeToNetwork((T)argumentInfoTemplate, buffer);
+         }
+     }

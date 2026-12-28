@@ -1,0 +1,9 @@
+--- a/net/minecraft/world/ticks/LevelTicks.java
++++ b/net/minecraft/world/ticks/LevelTicks.java
+@@ -191,5 +191,5 @@
+ 
+     private void cleanupAfterTick() {
+-        this.toRunThisTick.clear();
++        //this.toRunThisTick.clear(); // Already drained by runCollectedTicks()
+         this.containersToTick.clear();
+         this.alreadyRunThisTick.clear();

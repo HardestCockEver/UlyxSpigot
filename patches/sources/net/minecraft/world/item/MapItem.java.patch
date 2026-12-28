@@ -1,0 +1,25 @@
+--- a/net/minecraft/world/item/MapItem.java
++++ b/net/minecraft/world/item/MapItem.java
+@@ -281,8 +281,21 @@
+             }
+ 
+-            if (!savedData.locked && slot != null && slot.getType() == Type.HAND) {
++            if (!savedData.locked
++                && (!org.ulyxspigot.ulyxspigot.UlyxConfig.isPerformanceSkipMapItemDataUpdates() || shouldUpdateMap(savedData))
++                && slot != null
++                && slot.getType() == Type.HAND) {
+                 this.update(level, entity, savedData);
+             }
+         }
++    }
++
++    private static boolean shouldUpdateMap(MapItemSavedData savedData) {
++        for (org.bukkit.map.MapRenderer mapRenderer : savedData.mapView.getRenderers()) {
++            if (mapRenderer.getClass() == org.bukkit.craftbukkit.map.CraftMapRenderer.class) {
++                return true;
++            }
++        }
++
++        return false;
+     }
+ 

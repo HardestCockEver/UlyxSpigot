@@ -1,0 +1,50 @@
+--- a/net/minecraft/util/SortedArraySet.java
++++ b/net/minecraft/util/SortedArraySet.java
+@@ -23,21 +23,23 @@
+         T[] backingArray = this.contents;
+ 
+-        while (i < len) {
+-            if (filter.test(backingArray[i++])) {
+-                int lastIndex;
+-                for (lastIndex = i - 1; i < len; i++) {
+-                    T curr = backingArray[i];
+-                    if (!filter.test(curr)) {
+-                        backingArray[lastIndex++] = curr;
+-                    }
+-                }
+-
+-                Arrays.fill(backingArray, lastIndex, len, null);
+-                this.size = lastIndex;
+-                return true;
+-            }
+-        }
+-
+-        return false;
++        while (i < len && !filter.test(backingArray[i])) {
++            i++;
++        }
++
++        if (i == len) {
++            return false;
++        }
++
++        int lastIndex = i;
++        for (i++; i < len; i++) {
++            T curr = backingArray[i];
++            if (!filter.test(curr)) {
++                backingArray[lastIndex++] = curr;
++            }
++        }
++
++        Arrays.fill(backingArray, lastIndex, len, null);
++        this.size = lastIndex;
++        return true;
+     }
+ 
+@@ -90,5 +92,5 @@
+ 
+     public static <T extends Comparable<T>> SortedArraySet<T> create(int initialCapacity) {
+-        return new SortedArraySet<>(initialCapacity, Comparator.naturalOrder());
++        return new SortedArraySet<>(initialCapacity, Comparator.<T>naturalOrder());
+     }
+ 

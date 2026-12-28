@@ -1,18 +1,21 @@
 --- a/net/minecraft/world/level/NaturalSpawner.java
 +++ b/net/minecraft/world/level/NaturalSpawner.java
-@@ -3,4 +3,5 @@
+@@ -3,4 +3,8 @@
  import ca.spottedleaf.moonrise.common.list.ReferenceList;
  import ca.spottedleaf.moonrise.common.misc.NearbyPlayers.NearbyMapType;
++import ca.spottedleaf.moonrise.common.misc.NearbyPlayers.TrackedChunk;
 +import ca.spottedleaf.moonrise.common.util.TickThread;
++import ca.spottedleaf.moonrise.patches.chunk_system.level.chunk.ChunkData;
++import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.NewChunkHolder;
  import com.destroystokyo.paper.event.entity.PreCreatureSpawnEvent;
  import com.destroystokyo.paper.exception.ServerInternalException;
-@@ -68,4 +69,5 @@
+@@ -68,4 +72,5 @@
  import org.jspecify.annotations.Nullable;
  import org.slf4j.Logger;
 +import org.ulyxspigot.ulyxspigot.async.UlyxAsyncMobSpawning;
  
  public final class NaturalSpawner {
-@@ -93,6 +95,71 @@
+@@ -93,6 +98,71 @@
      ) {
          PotentialCalculator potentialCalculator = new PotentialCalculator();
 -        Object2IntOpenHashMap<MobCategory> map = new Object2IntOpenHashMap();
@@ -86,7 +89,7 @@
 +    private static void forEachCountedMob(Iterable<Entity> entities, NaturalSpawner.ChunkGetter chunkGetter, CountedMobConsumer consumer) {
          for (Entity entity : entities) {
              if (!(entity instanceof Mob mob && (mob.isPersistenceRequired() || mob.requiresCustomPersistence()))) {
-@@ -105,24 +172,8 @@
+@@ -105,24 +175,8 @@
                      )) {
                      BlockPos blockPos = entity.blockPosition();
 -                    chunkGetter.query(ChunkPos.asLong(blockPos), chunk -> {
@@ -110,5 +113,76 @@
          }
 -
 -        return new NaturalSpawner.SpawnState(spawnableChunkCount, map, potentialCalculator, calculator);
+     }
+ 
+@@ -163,4 +217,6 @@
+         ProfilerFiller profilerFiller = Profiler.get();
+         profilerFiller.push("spawner");
++        final NewChunkHolder ulyxHolder = level.paperConfig().entities.spawning.perPlayerMobSpawns ? chunk.moonrise$getChunkHolder() : null;
++        final ChunkData ulyxChunkData = ulyxHolder != null && ulyxHolder.world == level ? ulyxHolder.holderData : null;
+ 
+         for (MobCategory mobCategory : categories) {
+@@ -175,5 +231,5 @@
+ 
+                 int minDiff = Integer.MAX_VALUE;
+-                ReferenceList<ServerPlayer> inRange = level.moonrise$getNearbyPlayers().getPlayers(chunk.getPos(), NearbyMapType.TICK_VIEW_DISTANCE);
++                ReferenceList<ServerPlayer> inRange = getPlayersInTickRange(level, chunk, ulyxChunkData);
+                 if (inRange != null) {
+                     ServerPlayer[] backingSet = (ServerPlayer[])inRange.getRawDataUnchecked();
+@@ -205,4 +261,13 @@
+ 
+         profilerFiller.pop();
++    }
++
++    private static @Nullable ReferenceList<ServerPlayer> getPlayersInTickRange(
++        final ServerLevel level, final LevelChunk chunk, final @Nullable ChunkData chunkData
++    ) {
++        // Spawn callbacks can replace the tracker between categories.
++        final TrackedChunk tracked = chunkData == null ? null : chunkData.nearbyPlayers;
++        final NearbyMapType range = NearbyMapType.TICK_VIEW_DISTANCE;
++        return tracked == null || tracked.isEmpty() ? level.moonrise$getNearbyPlayers().getPlayers(chunk.getPos(), range) : tracked.getPlayers(range);
+     }
+ 
+@@ -378,22 +443,24 @@
+     ) {
+         EntityType<?> entityType = data.type();
+-        PreCreatureSpawnEvent event = new PreCreatureSpawnEvent(
+-            CraftLocation.toBukkit(pos, level), CraftEntityType.minecraftToBukkit(entityType), SpawnReason.NATURAL
+-        );
+-        if (!event.callEvent()) {
+-            return event.shouldAbortSpawn() ? NaturalSpawner.PreSpawnStatus.ABORT : NaturalSpawner.PreSpawnStatus.CANCELLED;
+-        } else {
+-            boolean success = entityType.getCategory() != MobCategory.MISC
+-                && (
+-                    entityType.canSpawnFarFromPlayer()
+-                        || !(distance > entityType.getCategory().getDespawnDistance() * entityType.getCategory().getDespawnDistance())
+-                )
+-                && entityType.canSummon()
+-                && canSpawnMobAt(level, structureManager, generator, category, data, pos)
+-                && SpawnPlacements.isSpawnPositionOk(entityType, level, pos)
+-                && SpawnPlacements.checkSpawnRules(entityType, level, EntitySpawnReason.NATURAL, pos, level.random)
+-                && level.noCollision(entityType.getSpawnAABB(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5));
+-            return success ? NaturalSpawner.PreSpawnStatus.SUCCESS : NaturalSpawner.PreSpawnStatus.FAIL;
+-        }
++        if (PreCreatureSpawnEvent.getHandlerList().getRegisteredListeners().length != 0) {
++            PreCreatureSpawnEvent event = new PreCreatureSpawnEvent(
++                CraftLocation.toBukkit(pos, level), CraftEntityType.minecraftToBukkit(entityType), SpawnReason.NATURAL
++            );
++            if (!event.callEvent()) {
++                return event.shouldAbortSpawn() ? NaturalSpawner.PreSpawnStatus.ABORT : NaturalSpawner.PreSpawnStatus.CANCELLED;
++            }
++        }
++
++        boolean success = entityType.getCategory() != MobCategory.MISC
++            && (
++                entityType.canSpawnFarFromPlayer()
++                    || !(distance > entityType.getCategory().getDespawnDistance() * entityType.getCategory().getDespawnDistance())
++            )
++            && entityType.canSummon()
++            && canSpawnMobAt(level, structureManager, generator, category, data, pos)
++            && SpawnPlacements.isSpawnPositionOk(entityType, level, pos)
++            && SpawnPlacements.checkSpawnRules(entityType, level, EntitySpawnReason.NATURAL, pos, level.random)
++            && level.noCollision(entityType.getSpawnAABB(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5));
++        return success ? NaturalSpawner.PreSpawnStatus.SUCCESS : NaturalSpawner.PreSpawnStatus.FAIL;
      }
  

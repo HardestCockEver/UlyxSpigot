@@ -1,12 +1,12 @@
 --- a/net/minecraft/commands/Commands.java
 +++ b/net/minecraft/commands/Commands.java
-@@ -184,3 +184,4 @@
+@@ -192,4 +192,5 @@
+ import org.spigotmc.AsyncCatcher;
  import org.spigotmc.SpigotConfig;
 +import org.ulyxspigot.ulyxspigot.UlyxConfig;
  
  public class Commands {
-@@ -220,10 +221,13 @@
-         0L,
+@@ -230,8 +231,11 @@
          TimeUnit.MILLISECONDS,
          new LinkedBlockingQueue<>(),
 -        new ThreadFactoryBuilder()
@@ -22,18 +22,42 @@
 +                .build(),
          new DiscardPolicy()
      );
+@@ -361,5 +365,5 @@
  
-@@ -345,3 +349,3 @@
          for (CommandNode<CommandSourceStack> node : this.dispatcher.getRoot().getChildren()) {
 -            if (node.getRequirement() == ArgumentBuilder.defaultRequirement()) {
 +            if (node.getRequirement() == ArgumentBuilder.<CommandSourceStack>defaultRequirement()) {
                  node.requirement = stack -> stack.source == CommandSource.NULL
-@@ -354,2 +358,2 @@
+                     || stack.getBukkitSender().hasPermission(VanillaCommandWrapper.getPermission(node));
+@@ -369,5 +373,5 @@
+         }
+ 
 -        for (CommandNode<CommandSourceStack> nodex : new ArrayList(this.dispatcher.getRoot().getChildren())) {
 +        for (CommandNode<CommandSourceStack> nodex : new ArrayList<>(this.dispatcher.getRoot().getChildren())) {
              if (modern) {
-@@ -365,3 +369,3 @@
+                 this.dispatcher.getRoot().addChild(PaperBrigadier.copyLiteral("minecraft:" + nodex.getName(), (LiteralCommandNode)nodex));
+@@ -381,5 +385,5 @@
+                 this.dispatcher
                      .register(
 -                        (LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)LiteralArgumentBuilder.literal("minecraft:" + nodex.getName())
 +                        (LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)LiteralArgumentBuilder.<CommandSourceStack>literal("minecraft:" + nodex.getName())
                                      .executes(flattenedAliasTarget.getCommand()))
+                                 .requires(flattenedAliasTarget.getRequirement()))
+@@ -569,5 +573,16 @@
+         }
+ 
+-        player.connection.send(new ClientboundCommandsPacket(rootCommandNode, COMMAND_NODE_INSPECTOR));
++        final MinecraftServer server = MinecraftServer.getServer();
++        final net.minecraft.server.network.ServerGamePacketListenerImpl connection = player.connection;
++        COMMAND_SENDING_POOL.execute(() -> {
++            ClientboundCommandsPacket packet = new ClientboundCommandsPacket(rootCommandNode, COMMAND_NODE_INSPECTOR);
++            if (!server.isStopped()) {
++                server.execute(() -> {
++                    if (!connection.processedDisconnect && connection.connection.isConnected()) {
++                        connection.send(packet);
++                    }
++                });
++            }
++        });
+     }
+ 

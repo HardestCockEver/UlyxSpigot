@@ -7,7 +7,7 @@
 +import org.ulyxspigot.ulyxspigot.network.UlyxPacketFilters;
  
  public class ServerLevel extends Level implements ServerEntityGetter, WorldGenLevel, ChunkSystemServerLevel, ChunkSystemLevelReader, ChunkTickServerLevel {
-@@ -326,5 +328,40 @@
+@@ -326,6 +328,42 @@
      private final ChunkTaskScheduler chunkTaskScheduler;
      private long lastMidTickFailure;
 +    private long ulyx$lastMidTickExecute;
@@ -47,15 +47,17 @@
 +        }
 +    }
      private final NearbyPlayers nearbyPlayers = new NearbyPlayers(this);
++    private @Nullable WorldBorder ulyx$cachedWorldBorder;
      private static final LevelChunk[] EMPTY_LEVEL_CHUNKS = new LevelChunk[0];
-@@ -415,5 +452,5 @@
+     private final ReferenceList<LevelChunk> loadedChunks = new ReferenceList(EMPTY_LEVEL_CHUNKS);
+@@ -415,5 +453,5 @@
      @Override
      public final void moonrise$midTickTasks() {
 -        this.server.moonrise$executeMidTickTasks();
 +        this.ulyx$executeWorldMidTickTasks();
      }
  
-@@ -588,5 +625,7 @@
+@@ -588,5 +626,7 @@
  
      public final void moonrise$issueEmergencySave() {
 -        this.moonrise$getChunkTaskScheduler().chunkHolderManager.saveAllChunks(true, true, true, true);
@@ -64,8 +66,10 @@
 +        }
      }
  
-@@ -769,6 +808,9 @@
+@@ -768,7 +808,11 @@
+         );
          this.waypointManager = new ServerWaypointManager();
++        this.waypointManager.locatorBarEnabled = (Boolean)this.getGameRules().get(GameRules.LOCATOR_BAR);
          this.environmentAttributes = EnvironmentAttributeSystem.builder().addDefaultLayers(this).build();
 -        this.updateSkyBrightness();
 -        this.moonrise$setEntityLookup(new ServerEntityLookup(this, (ServerLevel)this.new EntityCallbacks()));
@@ -76,13 +80,13 @@
 +        this.moonrise$setEntityLookup(new ServerEntityLookup(this, this.new EntityCallbacks()));
          this.chunkTaskScheduler = new ChunkTaskScheduler(this);
          this.entityDataController = new EntityDataController(
-@@ -782,4 +824,5 @@
+@@ -782,4 +826,5 @@
          this.poiDataController = new PoiDataController(this, this.chunkTaskScheduler);
          this.chunkDataController = new ChunkDataController(this, this.chunkTaskScheduler);
 +        this.ulyx$owningThread = server.getRunningThread();
          this.getCraftServer().addWorld(this.getWorld());
          this.preciseTime = this.serverLevelData.getDayTime();
-@@ -817,4 +860,39 @@
+@@ -817,4 +862,39 @@
      public EnvironmentAttributeSystem environmentAttributes() {
          return this.environmentAttributes;
 +    }
@@ -122,14 +126,14 @@
 +        return (int)Math.clamp(estimate, Math.max(1L, processed / 4L), Math.min(Integer.MAX_VALUE, processed * 2L));
      }
  
-@@ -844,5 +922,5 @@
+@@ -844,5 +924,5 @@
              }
  
 -            if ((Boolean)this.getGameRules().get(GameRules.ADVANCE_WEATHER) && this.isRaining()) {
 +            if (!UlyxConfig.isBehaviorDisableWeatherCycle() && (Boolean)this.getGameRules().get(GameRules.ADVANCE_WEATHER) && this.isRaining()) {
                  this.resetWeatherCycle();
              }
-@@ -855,10 +933,30 @@
+@@ -855,10 +935,30 @@
  
          profilerFiller.push("tickPending");
 +        long gameTime = this.getGameTime();
@@ -163,20 +167,20 @@
 +            }
              profilerFiller.pop();
          }
-@@ -872,5 +970,5 @@
+@@ -872,5 +972,5 @@
          this.getChunkSource().tick(hasTimeLeft, true);
          profilerFiller.popPush("blockEvents");
 -        if (runsNormally) {
 +        if (runsNormally && !UlyxConfig.disableBlockEvents && ulyxTickDue(cadence, UlyxConfig.worldTickInterval("event"))) {
              this.runBlockEvents();
          }
-@@ -897,4 +995,5 @@
+@@ -897,4 +997,5 @@
              ActivationRange.activateEntities(this);
              this.entityTickList.forEach(entity -> {
 +                entity.activatedPriorityReset = false;
                  if (!entity.isRemoved() && !tickRateManager.isEntityFrozen(entity)) {
                      profilerFiller.push("checkDespawn");
-@@ -946,5 +1045,10 @@
+@@ -946,5 +1047,10 @@
              this.serverLevelData.setGameTime(l);
              Profiler.get().push("scheduledFunctions");
 -            this.serverLevelData.getScheduledEvents().tick(this.server, l);
@@ -188,7 +192,7 @@
 +            }
              Profiler.get().pop();
              if ((Boolean)this.getGameRules().get(GameRules.ADVANCE_TIME)) {
-@@ -1027,12 +1131,22 @@
+@@ -1027,12 +1133,22 @@
      }
  
 +    boolean ulyxPrecipitationDue() {
@@ -216,21 +220,21 @@
 +            int minBlockZ = pos.getMinBlockZ();
              for (int i = 0; i < randomTickSpeed; i++) {
                  if (simpleRandom.nextInt(48) == 0) {
-@@ -1043,5 +1157,5 @@
+@@ -1043,5 +1159,5 @@
  
          profilerFiller.popPush("tickBlocks");
 -        if (randomTickSpeed > 0) {
 +        if (randomTicks && randomTickSpeed > 0) {
              this.optimiseRandomTick(chunk, randomTickSpeed);
          }
-@@ -1279,5 +1393,5 @@
+@@ -1279,5 +1395,5 @@
          boolean isRaining = this.isRaining();
          if (this.canHaveWeather()) {
 -            if ((Boolean)this.getGameRules().get(GameRules.ADVANCE_WEATHER)) {
 +            if (!UlyxConfig.isBehaviorDisableWeatherCycle() && (Boolean)this.getGameRules().get(GameRules.ADVANCE_WEATHER)) {
                  int clearWeatherTime = this.serverLevelData.getClearWeatherTime();
                  int thunderTime = this.serverLevelData.getThunderTime();
-@@ -1361,4 +1475,7 @@
+@@ -1361,4 +1477,7 @@
      @VisibleForTesting
      public void resetWeatherCycle() {
 +        if (UlyxConfig.isBehaviorDisableWeatherCycle()) {
@@ -238,21 +242,21 @@
 +        }
          if (super.purpurConfig.rainStopsAfterSleep) {
              this.serverLevelData.setRaining(false, Cause.SLEEP);
-@@ -1390,5 +1507,5 @@
+@@ -1390,5 +1509,5 @@
  
          if ((++this.tickedBlocksOrFluids & 7L) != 0L) {
 -            this.server.moonrise$executeMidTickTasks();
 +            this.ulyx$executeWorldMidTickTasks();
          }
      }
-@@ -1401,5 +1518,5 @@
+@@ -1401,5 +1520,5 @@
  
          if ((++this.tickedBlocksOrFluids & 7L) != 0L) {
 -            this.server.moonrise$executeMidTickTasks();
 +            this.ulyx$executeWorldMidTickTasks();
          }
      }
-@@ -1414,6 +1531,14 @@
+@@ -1414,6 +1533,14 @@
  
          try {
 -            if (currentlyTickingEntity.get() == null) {
@@ -268,7 +272,7 @@
 +                }
              }
  
-@@ -1438,5 +1563,8 @@
+@@ -1438,5 +1565,8 @@
              }
          } finally {
 -            if (currentlyTickingEntity.get() == entity) {
@@ -278,7 +282,7 @@
 +            if (!org.ulyxspigot.ulyxspigot.async.UlyxParallelWorldTicker.isInParallelFanOut() && currentlyTickingEntity.get() == entity) {
                  currentlyTickingEntity.lazySet(null);
              }
-@@ -1447,4 +1575,11 @@
+@@ -1447,4 +1577,11 @@
          if (!passengerEntity.isRemoved() && passengerEntity.getVehicle() == ridingEntity) {
              if (passengerEntity instanceof Player || this.entityTickList.contains(passengerEntity)) {
 +                if (!(passengerEntity instanceof Player)) {
@@ -290,7 +294,7 @@
 +
                  passengerEntity.setOldPosAndRot();
                  passengerEntity.tickCount++;
-@@ -1493,15 +1628,8 @@
+@@ -1493,15 +1630,8 @@
  
      public void saveIncrementally(boolean doFull) {
 -        if (doFull) {
@@ -308,7 +312,7 @@
 +            this.saveWorldDataTag();
          }
      }
-@@ -1513,5 +1641,6 @@
+@@ -1513,5 +1643,6 @@
      public void save(@Nullable ProgressListener progress, boolean flush, boolean skipSave, boolean close) {
          ServerChunkCache chunkSource = this.getChunkSource();
 -        if (!skipSave) {
@@ -316,7 +320,7 @@
 +        if (!skipSave && !disabled) {
              Bukkit.getPluginManager().callEvent(new WorldSaveEvent(this.getWorld()));
              if (progress != null) {
-@@ -1527,9 +1656,11 @@
+@@ -1527,9 +1658,11 @@
                  chunkSource.save(flush);
              }
 +        } else if (disabled && flush && !close) {
@@ -329,7 +333,7 @@
 +                chunkSource.close(!skipSave && !disabled);
              } catch (IOException var7) {
                  throw new RuntimeException(var7);
-@@ -1537,4 +1668,10 @@
+@@ -1537,4 +1670,10 @@
          }
  
 +        if (!disabled) {
@@ -340,7 +344,7 @@
 +    private void saveWorldDataTag() {
          this.serverLevelData.setCustomBossEvents(this.server.getCustomBossEvents().save(this.registryAccess()));
          this.levelStorageAccess.saveDataTag(this.server.registryAccess(), this.serverLevelData, this.server.getPlayerList().getSingleplayerData());
-@@ -1695,5 +1832,10 @@
+@@ -1695,5 +1834,10 @@
              if (blockEntity instanceof Container) {
                  for (HumanEntity human : Lists.newArrayList(((Container)blockEntity).getViewers())) {
 -                    ((CraftHumanEntity)human).getHandle().closeUnloadedInventory(Reason.UNLOADED);
@@ -352,14 +356,14 @@
 +                    }
                  }
              }
-@@ -1706,5 +1848,5 @@
+@@ -1706,5 +1850,5 @@
  
      public void removePlayerImmediately(ServerPlayer player, Entity.RemovalReason reason) {
 -        player.remove(reason, null);
 +        player.remove(reason, (org.bukkit.event.entity.EntityRemoveEvent.Cause)null);
      }
  
-@@ -1803,4 +1945,7 @@
+@@ -1803,4 +1947,7 @@
  
      public void levelEvent(@Nullable Entity entity, int type, BlockPos pos, int data) {
 +        org.ulyxspigot.ulyxspigot.antixray.MiningPatternAlerts.onLevelEvent(this, entity, type, pos, data);
@@ -367,14 +371,14 @@
 +        if (packet == null) return;
          this.server
              .getPlayerList()
-@@ -1812,5 +1957,5 @@
+@@ -1812,5 +1959,5 @@
                  64.0,
                  this.dimension(),
 -                new ClientboundLevelEventPacket(type, pos, data, false)
 +                packet
              );
      }
-@@ -2135,17 +2280,27 @@
+@@ -2135,17 +2282,27 @@
          double speed
      ) {
 -        ClientboundLevelParticlesPacket clientboundLevelParticlesPacket = new ClientboundLevelParticlesPacket(
@@ -414,7 +418,7 @@
 +        }
          return i;
      }
-@@ -2165,4 +2320,7 @@
+@@ -2165,4 +2322,7 @@
          double maxSpeed
      ) {
 +        if (UlyxPacketFilters.shouldBlockParticle(particle, false)) {
@@ -422,7 +426,18 @@
 +        }
          Packet<?> packet = new ClientboundLevelParticlesPacket(
              particle, overrideLimiter, alwaysShow, posX, posY, posZ, (float)xDist, (float)yDist, (float)zDist, (float)maxSpeed, count
-@@ -2267,5 +2425,6 @@
+@@ -2251,6 +2411,10 @@
+ 
+     public WorldBorder getWorldBorder() {
++        if (this.ulyx$cachedWorldBorder != null) {
++            return this.ulyx$cachedWorldBorder;
++        }
+         WorldBorder worldBorder = (WorldBorder)this.getDataStorage().computeIfAbsent(WorldBorder.TYPE);
+         worldBorder.applyInitialSettings(super.levelData.getGameTime());
++        this.ulyx$cachedWorldBorder = worldBorder;
+         return worldBorder;
+     }
+@@ -2267,5 +2431,6 @@
      @Override
      public boolean noSave() {
 -        return this.noSave;
@@ -430,7 +445,7 @@
 +        return this.noSave || UlyxConfig.isBehaviorDisableWorldDataSaving();
      }
  
-@@ -2277,19 +2436,21 @@
+@@ -2277,19 +2442,21 @@
      public @Nullable MapItemSavedData getMapData(MapId mapId) {
          DimensionDataStorage storage = this.getServer().overworld().getDataStorage();
 -        Optional<SavedData> cacheEntry = (Optional<SavedData>)storage.cache.get(MapItemSavedData.type(mapId));
@@ -464,7 +479,7 @@
 -            return null;
          }
      }
-@@ -2299,9 +2460,15 @@
+@@ -2299,9 +2466,15 @@
          MapInitializeEvent event = new MapInitializeEvent(data.mapView);
          event.callEvent();
 -        this.getServer().overworld().getDataStorage().set(MapItemSavedData.type(mapId), data);
@@ -482,14 +497,14 @@
 +        }
      }
  
-@@ -2558,5 +2725,5 @@
+@@ -2558,5 +2731,5 @@
              return map.object2IntEntrySet()
                  .stream()
 -                .sorted(Comparator.comparing(Entry::getIntValue).reversed())
 +                .sorted(Comparator.comparingInt(Entry<String>::getIntValue).reversed())
                  .limit(5L)
                  .map(entry -> (String)entry.getKey() + ":" + entry.getIntValue())
-@@ -2785,5 +2952,9 @@
+@@ -2785,5 +2958,9 @@
              }
  
 -            ServerLevel.this.getScoreboard().entityRemoved(entity);
@@ -500,7 +515,7 @@
 +            }
          }
  
-@@ -2846,10 +3017,28 @@
+@@ -2846,10 +3023,28 @@
              AsyncCatcher.catchOp("entity unregister");
              if (entity instanceof Player player) {
 -                for (ServerLevel level : ServerLevel.this.getServer().getAllLevels()) {

@@ -1,0 +1,17 @@
+--- a/io/papermc/paper/connection/PaperConfigurationTask.java
++++ b/io/papermc/paper/connection/PaperConfigurationTask.java
+@@ -16,7 +16,11 @@
+ public class PaperConfigurationTask implements ConfigurationTask {
+     private static final Logger LOGGER = LogUtils.getClassLogger();
+-    public static final ExecutorService CONFIGURATION_POOL = Executors.newCachedThreadPool(
+-        new ThreadFactoryBuilder().setNameFormat("Configuration Thread #%d").setUncaughtExceptionHandler(new DefaultUncaughtExceptionHandler(LOGGER)).build()
+-    );
++    public static final ExecutorService CONFIGURATION_POOL = org.ulyxspigot.ulyxspigot.UlyxConfig.isPerformanceVirtualThreadsEnabled()
++        ? Executors.newThreadPerTaskExecutor(
++            Thread.ofVirtual().name("Configuration Thread #", 0L).uncaughtExceptionHandler(new DefaultUncaughtExceptionHandler(LOGGER)).factory()
++        )
++        : Executors.newCachedThreadPool(
++            new ThreadFactoryBuilder().setNameFormat("Configuration Thread #%d").setUncaughtExceptionHandler(new DefaultUncaughtExceptionHandler(LOGGER)).build()
++        );
+     public static final Type TYPE = new Type("paper_event_handling");
+     private final ServerConfigurationPacketListenerImpl packetListener;

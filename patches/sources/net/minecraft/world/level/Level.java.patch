@@ -7,20 +7,51 @@
 +import org.ulyxspigot.ulyxspigot.debug.UlyxDebug;
  
  public abstract class Level implements LevelAccessor, AutoCloseable, ChunkSystemLevel, ChunkSystemEntityGetter {
-@@ -175,5 +177,5 @@
+@@ -175,9 +177,9 @@
      public static final int MAX_ENTITY_SPAWN_Y = 20000000;
      public static final int MIN_ENTITY_SPAWN_Y = -20000000;
 -    public static final WeightedList<ExplosionParticleInfo> DEFAULT_EXPLOSION_BLOCK_PARTICLES = WeightedList.builder()
 +    public static final WeightedList<ExplosionParticleInfo> DEFAULT_EXPLOSION_BLOCK_PARTICLES = WeightedList.<ExplosionParticleInfo>builder()
          .add(new ExplosionParticleInfo(ParticleTypes.POOF, 0.5F, 1.0F))
          .add(new ExplosionParticleInfo(ParticleTypes.SMOKE, 1.0F, 1.0F))
+         .build();
+-    public final List<TickingBlockEntity> blockEntityTickers = Lists.newArrayList();
++    public final List<TickingBlockEntity> blockEntityTickers = new org.ulyxspigot.ulyxspigot.util.BlockEntityTickersList();
+     protected final CollectingNeighborUpdater neighborUpdater;
+     private final List<TickingBlockEntity> pendingBlockEntityTickers = Lists.newArrayList();
 @@ -222,4 +224,5 @@
      public final PurpurWorldConfig purpurConfig;
      public static @Nullable BlockPos lastPhysicsProblem;
 +    public volatile @Nullable BlockPos ulyx$lastPhysicsProblem;
      private int tileTickPosition;
      public final Map<CacheKey, Float> explosionDensityCache = new HashMap<>();
-@@ -949,5 +952,6 @@
+@@ -774,13 +777,16 @@
+                 for (int len = entities.size(); i < len; i++) {
+                     Entity entity = entities.get(i);
+-                    if ((
+-                            !checkCanSee
+-                                || !(source instanceof ServerPlayer)
+-                                || !(entity instanceof ServerPlayer)
+-                                || ((ServerPlayer)source).getBukkitEntity().canSee(((ServerPlayer)entity).getBukkitEntity())
+-                        )
+-                        && !entity.isRemoved()
+-                        && entity.blocksBuilding
+-                        && Shapes.joinIsNotEmpty(collisionShape, Shapes.create(entity.getBoundingBox()), BooleanOp.AND)) {
++                    if (entity.isRemoved() || !entity.blocksBuilding) {
++                        continue;
++                    }
++
++                    if (checkCanSee
++                        && source instanceof ServerPlayer
++                        && entity instanceof ServerPlayer
++                        && !((ServerPlayer)source).getBukkitEntity().canSee(((ServerPlayer)entity).getBukkitEntity())) {
++                        continue;
++                    }
++
++                    if (Shapes.joinIsNotEmpty(collisionShape, Shapes.create(entity.getBoundingBox()), BooleanOp.AND)) {
+                         return false;
+                     }
+@@ -949,5 +955,6 @@
                          this.notifyAndUpdatePhysics(pos, chunkAt, blockState, state, blockState1, flags, recursionLeft);
                      } catch (StackOverflowError var11) {
 -                        lastPhysicsProblem = pos.immutable();
@@ -28,13 +59,28 @@
 +                        if (!org.ulyxspigot.ulyxspigot.async.UlyxParallelWorldTicker.isInParallelFanOut()) { lastPhysicsProblem = this.ulyx$lastPhysicsProblem; }
                      }
                  }
-@@ -970,4 +974,5 @@
+@@ -970,4 +977,5 @@
                  && (this.isClientSide() || chunkAt == null || chunkAt.getFullStatus() != null && chunkAt.getFullStatus().isOrAfter(FullChunkStatus.FULL))) {
                  this.sendBlockUpdated(pos, oldState, newState, flags);
 +                org.ulyxspigot.ulyxspigot.antixray.BlockEntityShield.onBlockChange(this, pos, oldState, newState);
              }
  
-@@ -1207,4 +1212,19 @@
+@@ -1109,9 +1117,12 @@
+         }
+ 
++        int x = pos.getX();
++        int y = pos.getY();
++        int z = pos.getZ();
+         if (!this.isInValidBounds(pos)) {
+             return Blocks.VOID_AIR.defaultBlockState();
+         } else {
+-            ChunkAccess chunk = this.getChunk(pos.getX() >> 4, pos.getZ() >> 4, ChunkStatus.FULL, true);
+-            return chunk.getBlockState(pos);
++            ChunkAccess chunk = this.getChunk(x >> 4, z >> 4, ChunkStatus.FULL, true);
++            return chunk.getBlockState(x, y, z);
+         }
+     }
+@@ -1207,21 +1218,62 @@
  
          boolean runsNormally = this.tickRateManager().runsNormally();
 +        boolean ulyxDisableBlockEntityTicking = UlyxConfig.isPerformanceDisableBlockEntityTicking();
@@ -53,21 +99,40 @@
 +        }
 +
          int tickedEntities = 0;
-         ReferenceOpenHashSet<TickingBlockEntity> toRemove = new ReferenceOpenHashSet();
-@@ -1215,8 +1235,26 @@
+-        ReferenceOpenHashSet<TickingBlockEntity> toRemove = new ReferenceOpenHashSet();
+-        toRemove.add(null);
++        org.ulyxspigot.ulyxspigot.util.BlockEntityTickersList ulyxTickers = (org.ulyxspigot.ulyxspigot.util.BlockEntityTickersList)this.blockEntityTickers;
+ 
+         for (this.tileTickPosition = 0; this.tileTickPosition < this.blockEntityTickers.size(); this.tileTickPosition++) {
+             TickingBlockEntity tickingBlockEntity = this.blockEntityTickers.get(this.tileTickPosition);
              if (tickingBlockEntity.isRemoved()) {
-                 toRemove.add(tickingBlockEntity);
+-                toRemove.add(tickingBlockEntity);
 -            } else if (runsNormally && this.shouldTickBlocksAt(tickingBlockEntity.getPos())) {
 -                tickingBlockEntity.tick();
 -                if ((++tickedEntities & 7) == 0) {
 -                    this.moonrise$midTickTasks();
+-                }
+-            }
+-        }
+-
+-        this.blockEntityTickers.removeAll(toRemove);
++                ulyxTickers.markAsRemoved(this.tileTickPosition);
 +                if (ulyxDebugChunkTicking) {
 +                    UlyxDebug.blockEntity(this, tickingBlockEntity.getPos(), tickingBlockEntity.getType(), "removed-ticker", "");
 +                }
 +            } else if (runsNormally) {
 +                BlockPos ulyxTickerPos = tickingBlockEntity.getPos();
-+                boolean ulyxMovingPiston = this.getBlockState(ulyxTickerPos).is(Blocks.MOVING_PISTON);
-+                boolean ulyxShouldTickBlockEntity = ulyxMovingPiston || !ulyxDisableBlockEntityTicking && this.shouldTickBlocksAt(ulyxTickerPos);
++                boolean ulyxMovingPiston = false;
++                boolean ulyxShouldTickBlockEntity;
++                if (ulyxDisableBlockEntityTicking) {
++                    ulyxMovingPiston = this.getBlockState(ulyxTickerPos).is(Blocks.MOVING_PISTON);
++                    ulyxShouldTickBlockEntity = ulyxMovingPiston;
++                } else {
++                    ulyxShouldTickBlockEntity = this.shouldTickBlocksAt(ulyxTickerPos);
++                    if (ulyxDebugChunkTicking) {
++                        ulyxMovingPiston = this.getBlockState(ulyxTickerPos).is(Blocks.MOVING_PISTON);
++                    }
++                }
 +                if (ulyxDebugChunkTicking && (ulyxMovingPiston || !ulyxShouldTickBlockEntity)) {
 +                    UlyxDebug.blockEntity(
 +                        this,
@@ -83,15 +148,20 @@
 +                    if ((++tickedEntities & 7) == 0) {
 +                        this.moonrise$midTickTasks();
 +                    }
-                 }
-             }
-@@ -1480,4 +1518,5 @@
++                }
++            }
++        }
++
++        ulyxTickers.removeMarkedEntries();
+         this.tickingBlockEntities = false;
+         this.spigotConfig.currentPrimedTnt = 0;
+@@ -1480,4 +1532,5 @@
      }
  
 +    @SuppressWarnings("unchecked")
      public <T extends Entity> void getEntities(
          EntityTypeTest<Entity, T> entityTypeTest, AABB boundingBox, Predicate<? super T> predicate, List<? super T> into, int maxCount
-@@ -1493,19 +1532,23 @@
+@@ -1493,19 +1546,23 @@
              }
          } else if (entityTypeTest == null) {
 +            List<Entity> entities = (List<Entity>)(List<?>)into;
@@ -119,7 +189,7 @@
 +                    T casted = entityTypeTest.tryCast(obj);
                      return casted == null ? false : predicate.test(casted);
                  };
-@@ -1514,15 +1557,15 @@
+@@ -1514,15 +1571,15 @@
              if (base != null && base != Entity.class) {
                  if (maxCount != Integer.MAX_VALUE) {
 -                    this.moonrise$getEntityLookup().getEntities(base, null, boundingBox, into, modifiedPredicate, maxCount);

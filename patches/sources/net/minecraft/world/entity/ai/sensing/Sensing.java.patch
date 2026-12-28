@@ -1,0 +1,54 @@
+--- a/net/minecraft/world/entity/ai/sensing/Sensing.java
++++ b/net/minecraft/world/entity/ai/sensing/Sensing.java
+@@ -1,6 +1,5 @@
+ package net.minecraft.world.entity.ai.sensing;
+ 
+-import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+-import it.unimi.dsi.fastutil.ints.IntSet;
++import it.unimi.dsi.fastutil.ints.Int2ByteOpenHashMap;
+ import net.minecraft.util.profiling.Profiler;
+ import net.minecraft.util.profiling.ProfilerFiller;
+@@ -9,7 +8,8 @@
+ 
+ public class Sensing {
++    private static final byte STATE_SEEN = 1;
++    private static final byte STATE_UNSEEN = 2;
+     private final Mob mob;
+-    private final IntSet seen = new IntOpenHashSet();
+-    private final IntSet unseen = new IntOpenHashSet();
++    private final Int2ByteOpenHashMap seen = new Int2ByteOpenHashMap(2);
+ 
+     public Sensing(Mob mob) {
+@@ -18,14 +18,14 @@
+ 
+     public void tick() {
+-        this.seen.clear();
+-        this.unseen.clear();
++        if (!this.seen.isEmpty()) {
++            this.seen.clear();
++        }
+     }
+ 
+     public boolean hasLineOfSight(Entity entity) {
+         int id = entity.getId();
+-        if (this.seen.contains(id)) {
+-            return true;
+-        } else if (this.unseen.contains(id)) {
+-            return false;
++        byte cached = this.seen.get(id);
++        if (cached != 0) {
++            return cached == STATE_SEEN;
+         } else {
+             ProfilerFiller profilerFiller = Profiler.get();
+@@ -33,10 +33,5 @@
+             boolean hasLineOfSight = this.mob.hasLineOfSight(entity);
+             profilerFiller.pop();
+-            if (hasLineOfSight) {
+-                this.seen.add(id);
+-            } else {
+-                this.unseen.add(id);
+-            }
+-
++            this.seen.put(id, hasLineOfSight ? STATE_SEEN : STATE_UNSEEN);
+             return hasLineOfSight;
+         }

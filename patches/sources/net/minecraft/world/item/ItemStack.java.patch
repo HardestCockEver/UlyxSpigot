@@ -1,0 +1,52 @@
+--- a/net/minecraft/world/item/ItemStack.java
++++ b/net/minecraft/world/item/ItemStack.java
+@@ -428,7 +428,8 @@
+             int oldCount = this.getCount();
+             ServerLevel serverLevel = (ServerLevel)context.getLevel();
++            final boolean captureTreeGeneration = item == Items.BONE_MEAL;
+             if (!(item instanceof BucketItem)) {
+                 serverLevel.captureBlockStates = true;
+-                if (item == Items.BONE_MEAL) {
++                if (captureTreeGeneration) {
+                     serverLevel.captureTreeGeneration = true;
+                 }
+@@ -440,4 +441,5 @@
+             } finally {
+                 serverLevel.captureBlockStates = false;
++                serverLevel.captureTreeGeneration = false;
+             }
+ 
+@@ -446,6 +448,5 @@
+             this.setCount(oldCount);
+             this.restorePatch(previousPatch);
+-            if (interactionResult.consumesAction() && serverLevel.captureTreeGeneration && !serverLevel.capturedBlockStates.isEmpty()) {
+-                serverLevel.captureTreeGeneration = false;
++            if (interactionResult.consumesAction() && captureTreeGeneration && !serverLevel.capturedBlockStates.isEmpty()) {
+                 Location location = CraftLocation.toBukkit(clickedPos, serverLevel);
+                 TreeType treeType = SaplingBlock.treeType;
+@@ -456,10 +457,10 @@
+                 if (treeType != null) {
+                     boolean isBonemeal = this.getItem() == Items.BONE_MEAL;
+-                    structureEvent = new StructureGrowEvent(location, treeType, isBonemeal, (org.bukkit.entity.Player)player.getBukkitEntity(), blocks);
++                    structureEvent = new StructureGrowEvent(location, treeType, isBonemeal, (org.bukkit.entity.Player)player.getBukkitEntity(), (List<BlockState>)(List<?>)blocks);
+                     Bukkit.getPluginManager().callEvent(structureEvent);
+                 }
+ 
+                 BlockFertilizeEvent fertilizeEvent = new BlockFertilizeEvent(
+-                    CraftBlock.at(serverLevel, clickedPos), (org.bukkit.entity.Player)player.getBukkitEntity(), blocks
++                    CraftBlock.at(serverLevel, clickedPos), (org.bukkit.entity.Player)player.getBukkitEntity(), (List<BlockState>)(List<?>)blocks
+                 );
+                 fertilizeEvent.setCancelled(structureEvent != null && structureEvent.isCancelled());
+@@ -482,5 +483,4 @@
+                 return interactionResult;
+             } else {
+-                serverLevel.captureTreeGeneration = false;
+                 if (player != null && interactionResult instanceof Success success && success.wasItemInteraction()) {
+                     InteractionHand hand = context.getHand();
+@@ -1449,5 +1449,5 @@
+ 
+     public DamageSource getDamageSource(LivingEntity attacker, Supplier<DamageSource> fallback) {
+-        return Optional.ofNullable((EitherHolder)this.get(DataComponents.DAMAGE_TYPE))
++        return Optional.ofNullable(this.get(DataComponents.DAMAGE_TYPE))
+             .flatMap(eitherHolder -> eitherHolder.unwrap(attacker.registryAccess()))
+             .map(holder -> new DamageSource(holder, attacker))

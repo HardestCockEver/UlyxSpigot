@@ -1,0 +1,86 @@
+--- a/net/minecraft/network/FriendlyByteBuf.java
++++ b/net/minecraft/network/FriendlyByteBuf.java
+@@ -343,21 +343,71 @@
+ 
+     public FriendlyByteBuf writeLongArray(long[] array) {
+-        writeLongArray(this, array);
++        writeLongArrayBulk(this, array);
+         return this;
+     }
+ 
+     public static void writeLongArray(ByteBuf buffer, long[] array) {
++        if (buffer instanceof FriendlyByteBuf friendlyByteBuf) {
++            writeLongArrayBulk(friendlyByteBuf, array);
++        } else {
++            VarInt.write(buffer, array.length);
++            writeFixedSizeLongArray(buffer, array);
++        }
++    }
++
++    public FriendlyByteBuf writeFixedSizeLongArray(long[] array) {
++        writeFixedSizeLongArrayBulk(this, array);
++        return this;
++    }
++
++    public static void writeFixedSizeLongArray(ByteBuf buffer, long[] array) {
++        if (buffer instanceof FriendlyByteBuf friendlyByteBuf) {
++            writeFixedSizeLongArrayBulk(friendlyByteBuf, array);
++        } else {
++            for (long l : array) {
++                buffer.writeLong(l);
++            }
++        }
++    }
++
++    public static void writeLongArrayBulk(FriendlyByteBuf buffer, long[] array) {
+         VarInt.write(buffer, array.length);
+-        writeFixedSizeLongArray(buffer, array);
+-    }
+-
+-    public FriendlyByteBuf writeFixedSizeLongArray(long[] array) {
+-        writeFixedSizeLongArray(this, array);
+-        return this;
+-    }
+-
+-    public static void writeFixedSizeLongArray(ByteBuf buffer, long[] array) {
+-        for (long l : array) {
+-            buffer.writeLong(l);
++        writeFixedSizeLongArrayBulk(buffer, array);
++    }
++
++    public static void writeFixedSizeLongArrayBulk(FriendlyByteBuf buffer, long[] array) {
++        if (array.length == 0) {
++            return;
++        }
++
++        int maxWritableBytes = buffer.source.maxWritableBytes();
++        if (!buffer.source.isReadOnly() && maxWritableBytes >= 0 && array.length <= maxWritableBytes / Long.BYTES) {
++            int neededBytes = array.length * Long.BYTES;
++            buffer.source.ensureWritable(neededBytes);
++            int writerIndex = buffer.source.writerIndex();
++            ByteOrder order = buffer.source.order();
++
++            if (buffer.source.hasArray()) {
++                byte[] dest = buffer.source.array();
++                int offset = buffer.source.arrayOffset() + writerIndex;
++                ByteBuffer.wrap(dest, offset, neededBytes).order(order).asLongBuffer().put(array);
++                buffer.source.writerIndex(writerIndex + neededBytes);
++                return;
++            } else if (buffer.source.nioBufferCount() == 1) {
++                ByteBuffer nioBuf = buffer.source.nioBuffer(writerIndex, neededBytes);
++                if (!nioBuf.isReadOnly()) {
++                    nioBuf.order(order).asLongBuffer().put(array);
++                    buffer.source.writerIndex(writerIndex + neededBytes);
++                    return;
++                }
++            }
++
++            ByteBuffer temp = ByteBuffer.allocate(neededBytes).order(order);
++            temp.asLongBuffer().put(array);
++            buffer.source.writeBytes(temp);
++        } else {
++            for (long l : array) {
++                buffer.writeLong(l);
++            }
+         }
+     }

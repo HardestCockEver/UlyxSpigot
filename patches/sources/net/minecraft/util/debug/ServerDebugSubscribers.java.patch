@@ -1,0 +1,23 @@
+--- a/net/minecraft/util/debug/ServerDebugSubscribers.java
++++ b/net/minecraft/util/debug/ServerDebugSubscribers.java
+@@ -14,5 +14,6 @@
+ public class ServerDebugSubscribers {
+     private final MinecraftServer server;
+-    private final Map<DebugSubscription<?>, List<ServerPlayer>> enabledSubscriptions = new HashMap<>();
++    private final Map<DebugSubscription<?>, List<ServerPlayer>> enabledSubscriptions = new it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap<>();
++    private int tickCount;
+ 
+     public ServerDebugSubscribers(MinecraftServer server) {
+@@ -25,4 +26,12 @@
+ 
+     public void tick() {
++        if (this.tickCount++ % 20 != 0) {
++            return;
++        }
++
++        if (this.server.getPlayerList().getPlayers().isEmpty() && this.enabledSubscriptions.isEmpty()) {
++            return;
++        }
++
+         this.enabledSubscriptions.values().forEach(List::clear);
+ 

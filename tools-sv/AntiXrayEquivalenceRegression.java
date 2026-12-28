@@ -979,6 +979,7 @@ public final class AntiXrayEquivalenceRegression {
             field(LevelChunk.class, "level").set(chunk, this.level);
             field(ChunkAccess.class, "chunkPos").set(chunk, pos);
             field(ChunkAccess.class, "levelHeightAccessor").set(chunk, LevelHeightAccessor.create(this.minY, this.height));
+            field(LevelChunk.class, "minSection").setInt(chunk, this.minY >> 4);
             field(ChunkAccess.class, "blockEntities").set(chunk, new LinkedHashMap<>());
 
             int secCount = this.level.getSectionsCount();

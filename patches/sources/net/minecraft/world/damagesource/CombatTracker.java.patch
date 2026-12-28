@@ -1,0 +1,17 @@
+--- a/net/minecraft/world/damagesource/CombatTracker.java
++++ b/net/minecraft/world/damagesource/CombatTracker.java
+@@ -25,5 +25,5 @@
+         .withClickEvent(new OpenUrl(CommonLinks.INTENTIONAL_GAME_DESIGN_BUG))
+         .withHoverEvent(new ShowText(Component.literal("MCPE-28723")));
+-    public final List<CombatEntry> entries = Lists.newArrayList();
++    public final List<CombatEntry> entries;
+     public final LivingEntity mob;
+     private int lastDamageTime;
+@@ -37,4 +37,7 @@
+         this.mob = mob;
+         this.paperCombatTracker = new PaperCombatTrackerWrapper(this);
++        this.entries = org.ulyxspigot.ulyxspigot.UlyxConfig.isFixesMc301114CombatTrackerLeak()
++            ? new org.ulyxspigot.ulyxspigot.util.EvictingRingList<>(org.ulyxspigot.ulyxspigot.UlyxConfig.getFixesMc301114MaxCombatEntries())
++            : Lists.newArrayList();
+     }
+ 

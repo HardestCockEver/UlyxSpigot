@@ -86,21 +86,46 @@
 +        this.equipmentUpdatePending = true;
          this.locatorBarIcon = (Icon)input.read("locator_bar_icon", Icon.CODEC).orElseGet(Icon::new);
      }
-@@ -1519,5 +1543,5 @@
+@@ -1123,13 +1147,12 @@
+ 
+         if (lookingEntity != null) {
+-            ItemStack itemBySlot = this.getItemBySlot(EquipmentSlot.HEAD);
+             EntityType<?> type = lookingEntity.getType();
+-            if (type == EntityType.SKELETON && itemBySlot.is(Items.SKELETON_SKULL)) {
++            if (type == EntityType.SKELETON && this.getItemBySlot(EquipmentSlot.HEAD).is(Items.SKELETON_SKULL)) {
+                 d *= lookingEntity.level().purpurConfig.skeletonHeadVisibilityPercent;
+-            } else if (type == EntityType.ZOMBIE && itemBySlot.is(Items.ZOMBIE_HEAD)) {
++            } else if (type == EntityType.ZOMBIE && this.getItemBySlot(EquipmentSlot.HEAD).is(Items.ZOMBIE_HEAD)) {
+                 d *= lookingEntity.level().purpurConfig.zombieHeadVisibilityPercent;
+-            } else if ((type == EntityType.PIGLIN || type == EntityType.PIGLIN_BRUTE) && itemBySlot.is(Items.PIGLIN_HEAD)) {
++            } else if ((type == EntityType.PIGLIN || type == EntityType.PIGLIN_BRUTE) && this.getItemBySlot(EquipmentSlot.HEAD).is(Items.PIGLIN_HEAD)) {
+                 d *= lookingEntity.level().purpurConfig.piglinHeadVisibilityPercent;
+-            } else if (type == EntityType.CREEPER && itemBySlot.is(Items.CREEPER_HEAD)) {
++            } else if (type == EntityType.CREEPER && this.getItemBySlot(EquipmentSlot.HEAD).is(Items.CREEPER_HEAD)) {
+                 d *= lookingEntity.level().purpurConfig.creeperHeadVisibilityPercent;
+             }
+@@ -1213,5 +1236,5 @@
+ 
+     public boolean hasEffect(Holder<MobEffect> effect) {
+-        return this.activeEffects.containsKey(effect);
++        return !this.activeEffects.isEmpty() && this.activeEffects.containsKey(effect);
+     }
+ 
+@@ -1519,5 +1542,5 @@
              ItemStack useItem = this.getUseItem();
              float originAmount = amount;
 -            float f1 = this.applyItemBlocking(level, damageSource, amount, true);
 +            float f1 = UlyxConfig.isCombatDisableShieldEffectiveness() ? 0.0F : this.applyItemBlocking(level, damageSource, amount, true);
              boolean flag = f1 > 0.0F;
              if (Float.isNaN(amount) || Float.isInfinite(amount)) {
-@@ -1696,4 +1720,6 @@
+@@ -1696,4 +1719,6 @@
          if (damageAmount <= 0.0F) {
              return false;
 +        } else if (this.isLegacySwordBlocking()) {
 +            return true;
          } else {
              ItemStack itemBlockingWith = this.getItemBlockingWith();
-@@ -1709,21 +1735,54 @@
+@@ -1709,21 +1734,54 @@
      }
  
 +    private boolean isLegacySwordBlocking() {
@@ -168,7 +193,7 @@
 +
          ItemStack itemBlockingWith = this.getItemBlockingWith();
          if (itemBlockingWith != null) {
-@@ -1758,9 +1817,12 @@
+@@ -1758,9 +1816,12 @@
      protected @Nullable Player resolvePlayerResponsibleForDamage(DamageSource damageSource) {
          Entity entity = damageSource.getEntity();
 +        int lastHurtByPlayerTime = UlyxConfig.ticksBeforeKillerReset != 100
@@ -183,7 +208,7 @@
 +                this.setLastHurtByPlayer(wolf.getOwnerReference().getUUID(), lastHurtByPlayerTime);
              } else {
                  this.lastHurtByPlayer = null;
-@@ -2136,5 +2198,16 @@
+@@ -2136,5 +2197,16 @@
  
      public void knockback(double strength, double x, double z, @Nullable Entity attacker, io.papermc.paper.event.entity.EntityKnockbackEvent.Cause eventCause) {
 -        strength *= 1.0 - this.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE);
@@ -201,7 +226,7 @@
 +        strength *= 1.0 - knockbackResistance;
          Vec3 deltaMovement = this.getDeltaMovement();
  
-@@ -2403,10 +2476,24 @@
+@@ -2403,10 +2475,24 @@
          float hardHatModifier = ((Double)hardHat.apply((double)var22)).floatValue();
          float var23 = var22 + hardHatModifier;
 -        com.google.common.base.Function<Double, Double> blocking = mod -> !this.canBlockAttack(damagesource, mod.floatValue())
@@ -230,7 +255,7 @@
 +        };
          float armorModifier = ((Double)armor.apply((double)var24)).floatValue();
          float var25 = var24 + armorModifier;
-@@ -2425,5 +2512,13 @@
+@@ -2425,5 +2511,13 @@
          float resistanceModifier = ((Double)resistance.apply((double)var25)).floatValue();
          float var26 = var25 + resistanceModifier;
 -        com.google.common.base.Function<Double, Double> magic = mod -> -(mod - this.getDamageAfterMagicAbsorb(damagesource, mod.floatValue()));
@@ -245,7 +270,7 @@
 +        };
          float magicModifier = ((Double)magic.apply((double)var26)).floatValue();
          float var27 = var26 + magicModifier;
-@@ -2460,7 +2555,8 @@
+@@ -2460,7 +2554,8 @@
                  return false;
              } else {
 -                if (damageSource.getEntity() instanceof Player) {
@@ -257,14 +282,27 @@
 +                    if (attackingPlayer instanceof ServerPlayer player) {
                          if (new PlayerAttackEntityCooldownResetEvent(player.getBukkitEntity(), this.getBukkitEntity(), player.getAttackStrengthScale(0.0F))
                              .callEvent()) {
-@@ -2468,5 +2564,5 @@
+@@ -2468,5 +2563,5 @@
                          }
                      } else {
 -                        ((Player)damageSource.getEntity()).resetOnlyAttackStrengthTicker();
 +                        attackingPlayer.resetOnlyAttackStrengthTicker();
                      }
                  }
-@@ -3378,5 +3474,7 @@
+@@ -3018,5 +3113,11 @@
+ 
+     public void travel(Vec3 travelVector) {
+-        if (this.shouldTravelInFluid(this.level().getFluidState(this.blockPosition()))) {
++        // Note: Level.getFluidStateIfLoadedUnchecked (Leaf 0273) is not present in 1.21.11 base; use getFluidIfLoaded with null fallback.
++        BlockPos ulyxPos = this.blockPosition();
++        FluidState ulyxFluid = this.level().getFluidIfLoaded(ulyxPos);
++        if (ulyxFluid == null) {
++            ulyxFluid = this.level().getFluidState(ulyxPos);
++        }
++        if (this.shouldTravelInFluid(ulyxFluid)) {
+             this.travelInFluid(travelVector);
+         } else if (this.isFallFlying()) {
+@@ -3378,5 +3479,7 @@
              }
  
 -            this.detectEquipmentUpdates();
@@ -273,7 +311,7 @@
 +            }
              if (super.tickCount % 20 == 0) {
                  this.getCombatTracker().recheckStatus();
-@@ -3490,5 +3588,11 @@
+@@ -3490,5 +3593,11 @@
      }
  
 +    private boolean isMobTickDue(int interval) {
@@ -285,7 +323,7 @@
 +        this.equipmentUpdatePending = false;
          Map<EquipmentSlot, ItemStack> map = this.collectEquipmentChanges();
          if (map != null) {
-@@ -3740,5 +3844,7 @@
+@@ -3740,5 +3849,7 @@
          }
  
 -        this.pushEntities();
@@ -294,7 +332,7 @@
 +        }
          profilerFiller.pop();
          if (super.xo != this.getX() || super.yo != this.getY() || super.zo != this.getZ() || super.yRotO != this.getYRot() || super.xRotO != this.getXRot()) {
-@@ -3771,5 +3877,8 @@
+@@ -3771,5 +3882,8 @@
          }
  
 -        if (this.level() instanceof ServerLevel serverLevel && this.isSensitiveToWater() && this.isInWaterOrRain()) {
@@ -304,14 +342,14 @@
 +            && this.isInWaterOrRain()) {
              this.hurtServer(serverLevel, this.damageSources().drown(), 1.0F);
          }
-@@ -3871,5 +3980,5 @@
+@@ -3871,5 +3985,5 @@
  
      protected void pushEntities() {
 -        if (this.isPushable()) {
 +        if (!UlyxConfig.isBehaviorDisableEntityCollisions() && this.isPushable()) {
              Team team = this.getTeam();
              if (team == null || team.getCollisionRule() != CollisionRule.NEVER) {
-@@ -4009,7 +4118,26 @@
+@@ -4009,7 +4123,26 @@
              Vec3 vec3 = new Vec3(this.getX(), this.getEyeY(), this.getZ());
              Vec3 vec31 = new Vec3(entity.getX(), y, entity.getZ());
 -            return !(vec31.distanceToSqr(vec3) > 16384.0)
@@ -339,5 +377,12 @@
 +        int minZ = Mth.floor(Math.min(from.z, to.z) - margin), maxZ = Mth.floor(Math.max(from.z, to.z) + margin);
 +        return (maxX - minX + 1) * (maxY - minY + 1) * (maxZ - minZ + 1) <= 12
 +            && this.isClearVolume(minX, minY, minZ, maxX, maxY, maxZ, true);
+     }
+ 
+@@ -4045,5 +4178,5 @@
+     @Override
+     public boolean canCollideWithBukkit(Entity entity) {
+-        return this.isPushable() && this.collides != this.collidableExemptions.contains(entity.getUUID());
++        return this.isPushable() && this.collides != (!this.collidableExemptions.isEmpty() && this.collidableExemptions.contains(entity.getUUID()));
      }
  

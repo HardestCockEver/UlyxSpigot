@@ -1,6 +1,6 @@
 --- a/org/bukkit/craftbukkit/entity/CraftPlayer.java
 +++ b/org/bukkit/craftbukkit/entity/CraftPlayer.java
-@@ -301,9 +301,10 @@
+@@ -304,9 +304,10 @@
  import org.slf4j.Logger;
  import org.spigotmc.AsyncCatcher;
 +import org.ulyxspigot.ulyxspigot.UlyxConfig;
@@ -12,14 +12,21 @@
 +    private static final PointersSupplier<Player> POINTERS_SUPPLIER = PointersSupplier.<Player>builder()
          .parent(CraftEntity.POINTERS_SUPPLIER)
          .resolving(Identity.NAME, Player::getName)
-@@ -329,5 +330,5 @@
+@@ -318,5 +319,5 @@
+     private boolean hasPlayedBefore = false;
+     private final ConversationTracker conversationTracker = new ConversationTracker();
+-    private final Map<UUID, Set<WeakReference<Plugin>>> invertedVisibilityEntities = new HashMap<>();
++    private final Map<UUID, Set<WeakReference<Plugin>>> invertedVisibilityEntities = new it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap<>();
+     private final Set<UUID> unlistedEntities = new HashSet<>();
+     private static final WeakHashMap<Plugin, WeakReference<Plugin>> pluginWeakReferences = new WeakHashMap<>();
+@@ -332,5 +333,5 @@
      private Component playerListFooter;
      private @Nullable Set<BossBar> activeBossBars;
 -    private final Spigot spigot = new Spigot() {
 +    private final Player.Spigot spigot = new Player.Spigot() {
          public InetSocketAddress getRawAddress() {
              return (InetSocketAddress)CraftPlayer.this.getHandle().connection.getRawAddress();
-@@ -438,11 +439,15 @@
+@@ -441,11 +442,15 @@
      public void setOp(boolean value) {
          if (value != this.isOp()) {
 -            if (value) {
@@ -41,35 +48,42 @@
 +            }
          }
      }
-@@ -1323,5 +1328,5 @@
+@@ -1390,5 +1395,5 @@
      }
  
 -    public void lookAt(@NonNull Entity entity, @NonNull LookAnchor playerAnchor, @NonNull LookAnchor entityAnchor) {
 +    public void lookAt(org.bukkit.entity.@NonNull Entity entity, @NonNull LookAnchor playerAnchor, @NonNull LookAnchor entityAnchor) {
          this.getHandle().lookAt(toNmsAnchor(playerAnchor), ((CraftEntity)entity).getHandle(), toNmsAnchor(entityAnchor));
      }
-@@ -1352,4 +1357,5 @@
+@@ -1419,4 +1424,5 @@
  
      public void loadData() {
 +        org.ulyxspigot.ulyxspigot.async.UlyxAsyncDataSaving.awaitSave(this.getHandle().getUUID());
          super.server
              .getHandle()
-@@ -1361,4 +1367,5 @@
+@@ -1428,4 +1434,5 @@
  
      public void saveData() {
 +        org.ulyxspigot.ulyxspigot.async.UlyxAsyncDataSaving.awaitSave(this.getHandle().getUUID());
          super.server.getHandle().playerIo.save(this.getHandle());
      }
-@@ -1967,5 +1974,7 @@
+@@ -2034,5 +2041,14 @@
  
      public boolean canSee(org.bukkit.entity.Entity entity) {
 -        return this.equals(entity) || entity.isVisibleByDefault() ^ this.invertedVisibilityEntities.containsKey(entity.getUniqueId());
 +        return UlyxConfig.isPerformanceDisableBukkitVanishAPI()
 +            ? true
-+            : this.equals(entity) || entity.isVisibleByDefault() ^ this.invertedVisibilityEntities.containsKey(entity.getUniqueId());
++            : this.equals(entity)
++                || entity.isVisibleByDefault() ^ (!this.invertedVisibilityEntities.isEmpty() && this.invertedVisibilityEntities.containsKey(entity.getUniqueId()));
++    }
++
++    public boolean canSeeChunkMapUpdatePlayer(org.bukkit.entity.Entity entity) {
++        return UlyxConfig.isPerformanceDisableBukkitVanishAPI()
++            ? true
++            : entity.isVisibleByDefault() ^ (!this.invertedVisibilityEntities.isEmpty() && this.invertedVisibilityEntities.containsKey(entity.getUniqueId()));
      }
  
-@@ -2152,6 +2161,7 @@
+@@ -2219,6 +2235,7 @@
      }
  
 +    @SuppressWarnings({"unchecked", "rawtypes"})
@@ -78,21 +92,21 @@
 +        this.getHandle().connection.send(new ClientboundBundlePacket((List)packet));
      }
  
-@@ -2543,5 +2553,5 @@
+@@ -2626,5 +2643,5 @@
  
      public Locale locale() {
 -        return (R)this.getHandle().adventure$locale;
 +        return this.getHandle().adventure$locale;
      }
  
-@@ -2594,5 +2604,5 @@
+@@ -2677,5 +2694,5 @@
  
      public Component displayName() {
 -        return (R)this.getHandle().adventure$displayName;
 +        return this.getHandle().adventure$displayName;
      }
  
-@@ -2887,5 +2897,5 @@
+@@ -2970,5 +2987,5 @@
      }
  
 -    public Spigot spigot() {

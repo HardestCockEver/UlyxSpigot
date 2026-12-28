@@ -1,18 +1,20 @@
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
-@@ -68,4 +68,5 @@
- import net.minecraft.core.particles.BlockParticleOption;
- import net.minecraft.core.particles.ParticleTypes;
-+import net.minecraft.core.registries.BuiltInRegistries;
- import net.minecraft.network.chat.Component;
- import net.minecraft.network.chat.ComponentSerialization;
-@@ -241,4 +242,5 @@
+@@ -244,4 +244,5 @@
  import org.jspecify.annotations.Nullable;
  import org.slf4j.Logger;
 +import org.ulyxspigot.ulyxspigot.UlyxConfig;
  
  public abstract class Entity
-@@ -411,4 +413,7 @@
+@@ -302,5 +303,6 @@
+     private int id = ENTITY_COUNTER.incrementAndGet();
+     public boolean blocksBuilding;
+-    public ImmutableList<Entity> passengers = ImmutableList.of();
++    public static final ImmutableList<Entity> EMPTY_PASSENGERS = ImmutableList.of();
++    public ImmutableList<Entity> passengers = EMPTY_PASSENGERS;
+     protected int boardingCooldown;
+     private @Nullable Entity vehicle;
+@@ -416,4 +418,7 @@
      private final int despawnTime;
      public int totalEntityAge;
 +    public final MutableBlockPos cachedBlockPos = new MutableBlockPos();
@@ -20,26 +22,32 @@
 +    public int activatedPriority = 1;
      public final ActivationType activationType = ActivationType.activationTypeFor(this);
      public final boolean defaultActivationState;
-@@ -895,4 +900,11 @@
+@@ -538,5 +543,5 @@
+ 
+     public final boolean moonrise$hasAnyPlayerPassengers() {
+-        return this.passengers.isEmpty() ? false : this.getIndirectPassengersStream().anyMatch(entity -> entity instanceof Player);
++        return this.passengers == EMPTY_PASSENGERS ? false : this.getIndirectPassengersStream().anyMatch(entity -> entity instanceof Player);
+     }
+ 
+@@ -927,4 +932,10 @@
          }
  
-+        if (this.level() instanceof ServerLevel serverLevel) {
-+            String ulyxEntityTypeName = BuiltInRegistries.ENTITY_TYPE.getKey(this.getType()).getPath();
-+            if (UlyxConfig.isLoadChunksEntity(ulyxEntityTypeName)) {
-+                serverLevel.getChunkSource().addTicketWithRadius(TicketType.UNKNOWN, this.chunkPosition(), 1);
-+            }
++        if (UlyxConfig.hasLoadChunksEntities()
++            && this.level() instanceof ServerLevel serverLevel
++            && UlyxConfig.isLoadChunksEntity(this.getType())) {
++            serverLevel.getChunkSource().addTicketWithRadius(TicketType.UNKNOWN, this.chunkPosition(), 1);
 +        }
 +
          this.computeSpeed();
          this.inBlockState = null;
-@@ -909,5 +921,5 @@
+@@ -941,5 +952,5 @@
          }
  
 -        if (this.canSpawnSprintParticle()) {
 +        if (this.canSpawnSprintParticle() && !UlyxConfig.isParticlesDisableSprintParticles()) {
              this.spawnSprintParticle();
          }
-@@ -915,8 +927,16 @@
+@@ -947,8 +958,16 @@
          this.wasInPowderSnow = this.isInPowderSnow;
          this.isInPowderSnow = false;
 -        this.updateInWaterStateAndDoFluidPushing();
@@ -59,14 +67,14 @@
 +        if (this.level() instanceof ServerLevel serverLevelx) {
              if (this.remainingFireTicks > 0) {
                  if (this.fireImmune()) {
-@@ -924,5 +944,5 @@
+@@ -956,5 +975,5 @@
                  } else {
                      if (this.remainingFireTicks % 20 == 0 && !this.isInLava()) {
 -                        this.hurtServer(serverLevel, this.damageSources().onFire(), 1.0F);
 +                        this.hurtServer(serverLevelx, this.damageSources().onFire(), 1.0F);
                      }
  
-@@ -946,6 +966,6 @@
+@@ -978,6 +997,6 @@
  
          this.firstTick = false;
 -        if (this.level() instanceof ServerLevel serverLevelx && this instanceof Leashable) {
@@ -75,7 +83,7 @@
 +            Leashable.tickLeash(serverLevelxx, (Entity & Leashable)this);
          }
  
-@@ -2038,4 +2058,45 @@
+@@ -2076,4 +2095,45 @@
      }
  
 +    private boolean betweenFluidChecks(int interval) {
@@ -121,7 +129,7 @@
 +
      protected boolean updateInWaterStateAndDoFluidPushing() {
          this.fluidHeight.clear();
-@@ -2061,8 +2122,14 @@
+@@ -2099,8 +2159,14 @@
      }
  
 -    private void updateFluidOnEyes() {
@@ -137,7 +145,7 @@
 +        }
          if (!(
              this.getVehicle() instanceof AbstractBoat abstractBoat
-@@ -2071,6 +2138,10 @@
+@@ -2109,6 +2175,10 @@
                  && abstractBoat.getBoundingBox().minY <= eyeY
          )) {
 -            BlockPos blockPos = BlockPos.containing(this.getX(), eyeY, this.getZ());
@@ -149,7 +157,7 @@
 +            }
              double d = blockPos.getY() + fluidState.getHeight(this.level(), blockPos);
              if (d > eyeY) {
-@@ -2300,5 +2371,11 @@
+@@ -2338,5 +2408,11 @@
      public void push(Entity entity) {
          if (!this.isPassengerOfSameVehicle(entity) && !entity.noPhysics && !this.noPhysics) {
 -            if (this.level.paperConfig().collisions.onlyPlayersCollide && !(entity instanceof ServerPlayer) && !(this instanceof ServerPlayer)) {
@@ -162,7 +170,28 @@
 +                && !(this instanceof ServerPlayer)) {
                  return;
              }
-@@ -3387,11 +3464,27 @@
+@@ -3284,5 +3360,5 @@
+             throw new IllegalStateException("Use x.startRiding(y), not y.addPassenger(x)");
+         } else {
+-            if (this.passengers.isEmpty()) {
++            if (this.passengers == EMPTY_PASSENGERS) {
+                 this.passengers = ImmutableList.of(passenger);
+             } else {
+@@ -3343,5 +3419,5 @@
+ 
+                 if (this.passengers.size() == 1 && this.passengers.get(0) == passenger) {
+-                    this.passengers = ImmutableList.of();
++                    this.passengers = EMPTY_PASSENGERS;
+                 } else {
+                     this.passengers = this.passengers.stream().filter(entity -> entity != passenger).collect(ImmutableList.toImmutableList());
+@@ -3355,5 +3431,5 @@
+ 
+     protected boolean canAddPassenger(Entity passenger) {
+-        return this.passengers.isEmpty();
++        return this.passengers == EMPTY_PASSENGERS;
+     }
+ 
+@@ -3451,11 +3527,27 @@
                      profilerFiller.push("portal");
                      this.setPortalCooldown();
 -                    TeleportTransition portalDestination = this.portalProcess.getPortalDestination(serverLevel, this);
@@ -197,10 +226,74 @@
 +                            }
                          }
                      }
-@@ -3671,5 +3764,5 @@
+@@ -3501,5 +3593,5 @@
+ 
+     public boolean isVehicle() {
+-        return !this.passengers.isEmpty();
++        return this.passengers != EMPTY_PASSENGERS;
+     }
+ 
+@@ -3735,5 +3827,5 @@
  
      protected static void sendBubbleColumnParticles(Level level, BlockPos pos) {
 -        if (level instanceof ServerLevel serverLevel) {
 +        if (level instanceof ServerLevel serverLevel && !UlyxConfig.isParticlesDisableBubbleColumnParticles()) {
              for (int i = 0; i < 2; i++) {
                  serverLevel.sendParticles(
+@@ -4533,9 +4625,9 @@
+ 
+     public @Nullable Entity getFirstPassenger() {
+-        return this.passengers.isEmpty() ? null : (Entity)this.passengers.get(0);
++        return this.passengers == EMPTY_PASSENGERS ? null : (Entity)this.passengers.get(0);
+     }
+ 
+     public boolean hasPassenger(Entity entity) {
+-        return this.passengers.contains(entity);
++        return this.passengers != EMPTY_PASSENGERS && this.passengers.contains(entity);
+     }
+ 
+@@ -4554,18 +4646,18 @@
+ 
+     private Stream<Entity> getIndirectPassengersStream() {
+-        return this.passengers.isEmpty() ? Stream.of() : this.passengers.stream().flatMap(Entity::getSelfAndPassengers);
++        return this.passengers == EMPTY_PASSENGERS ? Stream.of() : this.passengers.stream().flatMap(Entity::getSelfAndPassengers);
+     }
+ 
+     public Stream<Entity> getSelfAndPassengers() {
+-        return this.passengers.isEmpty() ? Stream.of(this) : Stream.concat(Stream.of(this), this.getIndirectPassengersStream());
++        return this.passengers == EMPTY_PASSENGERS ? Stream.of(this) : Stream.concat(Stream.of(this), this.getIndirectPassengersStream());
+     }
+ 
+     public Stream<Entity> getPassengersAndSelf() {
+-        return this.passengers.isEmpty() ? Stream.of(this) : Stream.concat(this.passengers.stream().flatMap(Entity::getPassengersAndSelf), Stream.of(this));
++        return this.passengers == EMPTY_PASSENGERS ? Stream.of(this) : Stream.concat(this.passengers.stream().flatMap(Entity::getPassengersAndSelf), Stream.of(this));
+     }
+ 
+     public Iterable<Entity> getIndirectPassengers() {
+         List<Entity> ret = new ArrayList<>();
+-        if (this.passengers.isEmpty()) {
++        if (this.passengers == EMPTY_PASSENGERS) {
+             return ret;
+         } else {
+@@ -4580,5 +4672,5 @@
+ 
+     public boolean hasExactlyOnePlayerPassenger() {
+-        return this.passengers.isEmpty() ? false : this.countPlayerPassengers() == 1;
++        return this.passengers == EMPTY_PASSENGERS ? false : this.countPlayerPassengers() == 1;
+     }
+ 
+@@ -4733,8 +4825,10 @@
+                 for (int currY = minBlockY; currY <= maxBlockY; currY++) {
+                     for (int currZ = minBlockZ; currZ <= maxBlockZ; currZ++) {
+-                        FluidState fluidState = ((BlockState)sections[(currX >> 4) + chunkLenX * (currZ >> 4) + chunkOffset][(currY >> 4) - minSection]
+-                                .states
+-                                .get(currX & 15 | (currZ & 15) << 4 | (currY & 15) << 8))
+-                            .getFluidState();
++                        // Note: LevelChunkSection.fluidCount (Leaf 0273) is not present in 1.21.11 base; skip pure-air sections safely.
++                        LevelChunkSection section = sections[(currX >> 4) + chunkLenX * (currZ >> 4) + chunkOffset][(currY >> 4) - minSection];
++                        if (section.hasOnlyAir()) {
++                            continue;
++                        }
++                        FluidState fluidState = ((BlockState)section.states.get(currX & 15 | (currZ & 15) << 4 | (currY & 15) << 8)).getFluidState();
+                         if (!fluidState.isEmpty() && fluidState.is(fluid)) {
+                             mutablePos.set(currX, currY, currZ);

@@ -19,7 +19,18 @@
 +import org.ulyxspigot.ulyxspigot.UlyxConfig;
  
  public abstract class Player extends Avatar implements ContainerUser {
-@@ -410,5 +414,7 @@
+@@ -230,7 +234,10 @@
+     }
+ 
++    public final int ulyx$sendAllPlayerInfoBucketIndex;
++
+     public Player(Level level, GameProfile gameProfile) {
+         super(EntityType.PLAYER, level);
+         this.setUUID(gameProfile.id());
++        this.ulyx$sendAllPlayerInfoBucketIndex = Math.floorMod(this.uuid.hashCode(), net.minecraft.server.players.PlayerList.SEND_PLAYER_INFO_INTERVAL);
+         this.gameProfile = gameProfile;
+         this.inventory = new Inventory(this, super.equipment);
+@@ -410,5 +417,7 @@
  
      private void turtleHelmetTick() {
 -        this.addEffect(new MobEffectInstance(MobEffects.WATER_BREATHING, 200, 0, false, false, true), Cause.TURTLE_HELMET);
@@ -28,7 +39,7 @@
 +        }
      }
  
-@@ -1021,7 +1027,19 @@
+@@ -1021,7 +1030,19 @@
              float attackStrengthScale = this.getAttackStrengthScale(0.5F);
              float f1 = attackStrengthScale * (this.getEnchantedDamage(target, f, damageSource) - f);
 +            if (UlyxConfig.isCombatOldSharpnessDamageBuff()) {
@@ -49,7 +60,7 @@
 +            if (!this.deflectProjectile(target, () -> !CraftEventFactory.handleNonLivingEntityDamageEvent(target, deflectionDamageSource, deflectionDamage, false))) {
                  if (f > 0.0F || f1 > 0.0F) {
                      boolean flag = attackStrengthScale > 0.9F;
-@@ -1035,9 +1053,63 @@
+@@ -1035,9 +1056,63 @@
  
                      f += weaponItem.getItem().getAttackDamageBonus(target, f, damageSource);
 +                    if (UlyxConfig.isCombatOldToolAttackDamage() && !this.isAutoSpinAttack()) {
@@ -114,7 +125,7 @@
 +                        f *= (float)(ulyxCriticalModifier != 1.5 ? ulyxCriticalModifier : this.level().purpurConfig.playerCriticalDamageMultiplier);
                      }
  
-@@ -1073,5 +1145,7 @@
+@@ -1073,5 +1148,7 @@
  
      private void playServerSideSound(SoundEvent sound) {
 -        sendSoundEffect(this, this.getX(), this.getY(), this.getZ(), sound, this.getSoundSource(), 1.0F, 1.0F);
@@ -123,7 +134,7 @@
 +        }
      }
  
-@@ -1089,5 +1163,8 @@
+@@ -1089,5 +1166,8 @@
              && callEvent.getAsBoolean()
              && projectile.deflect(ProjectileDeflection.AIM_DEFLECT, this, EntityReference.of(this), true)) {
 -            this.makeSound(SoundEvents.PLAYER_ATTACK_NODAMAGE);
@@ -133,14 +144,14 @@
 +
              return true;
          } else {
-@@ -1104,5 +1181,5 @@
+@@ -1104,5 +1184,5 @@
              && !this.isPassenger()
              && target instanceof LivingEntity
 -            && !this.isSprinting();
 +            && (!this.isSprinting() || !UlyxConfig.isCombatPreventCriticalsIfSprinting());
      }
  
-@@ -1181,11 +1258,35 @@
+@@ -1181,11 +1261,35 @@
          if (strength > 0.0F) {
              if (target instanceof LivingEntity livingEntity) {
 -                livingEntity.knockback(
@@ -183,7 +194,7 @@
 +                }
              } else {
                  target.push(
-@@ -1234,5 +1335,6 @@
+@@ -1234,5 +1338,6 @@
                      && !this.isAlliedTo(livingEntity)
                      && !(livingEntity instanceof ArmorStand armorStand && armorStand.isMarker())
 -                    && this.distanceToSqr(livingEntity) < 9.0) {
@@ -191,7 +202,7 @@
 +                    && !UlyxConfig.isCombatDisableSweepingEdge()) {
                      float f1 = this.getEnchantedDamage(livingEntity, var12, damageSource) * strengthScale;
                      livingEntity.lastDamageCancelled = false;
-@@ -1329,5 +1431,6 @@
+@@ -1329,5 +1434,6 @@
      }
  
 -    public void remove(Entity.RemovalReason reason, @Nullable Cause eventCause) {

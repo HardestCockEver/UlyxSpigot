@@ -1,0 +1,11 @@
+--- a/net/minecraft/advancements/criterion/InventoryChangeTrigger.java
++++ b/net/minecraft/advancements/criterion/InventoryChangeTrigger.java
+@@ -25,4 +25,8 @@
+ 
+     public void trigger(ServerPlayer player, Inventory inventory, ItemStack stack) {
++        if (!this.ulyx$hasListeners(player)) {
++            return;
++        }
++
+         int i = 0;
+         int i1 = 0;

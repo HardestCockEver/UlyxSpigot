@@ -1,0 +1,41 @@
+--- a/net/minecraft/world/level/EntityGetter.java
++++ b/net/minecraft/world/level/EntityGetter.java
+@@ -107,13 +107,30 @@
+ 
+     default @Nullable Player getNearestPlayer(double x, double y, double z, double distance, @Nullable Predicate<Entity> predicate) {
+-        double d = -1.0;
++        if (distance < 0.0) {
++            distance = Double.MAX_VALUE;
++        } else {
++            distance *= distance;
++        }
++
+         Player player = null;
+-
+-        for (Player player1 : this.players()) {
+-            if (predicate == null || predicate.test(player1)) {
+-                double d1 = player1.distanceToSqr(x, y, z);
+-                if ((distance < 0.0 || d1 < distance * distance) && (d == -1.0 || d1 < d)) {
+-                    d = d1;
+-                    player = player1;
++        List<? extends Player> players = this.players();
++        if (predicate == null) {
++            for (int i = 0, size = players.size(); i < size; i++) {
++                Player target = players.get(i);
++                double targetDistance = target.distanceToSqr(x, y, z);
++                if (targetDistance < distance) {
++                    distance = targetDistance;
++                    player = target;
++                }
++            }
++        } else {
++            for (int i = 0, size = players.size(); i < size; i++) {
++                Player target = players.get(i);
++                if (predicate.test(target)) {
++                    double targetDistance = target.distanceToSqr(x, y, z);
++                    if (targetDistance < distance) {
++                        distance = targetDistance;
++                        player = target;
++                    }
+                 }
+             }

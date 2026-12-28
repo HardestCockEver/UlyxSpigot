@@ -1,0 +1,30 @@
+--- a/io/papermc/paper/util/KeepAlive.java
++++ b/io/papermc/paper/util/KeepAlive.java
+@@ -10,4 +10,12 @@
+     public final KeepAlive.PingCalculator pingCalculator1m = new KeepAlive.PingCalculator(TimeUnit.MINUTES.toNanos(1L));
+     public final KeepAlive.PingCalculator pingCalculator5s = new KeepAlive.PingCalculator(TimeUnit.SECONDS.toNanos(5L));
++
++    public KeepAlive copyForListenerHandoff() {
++        KeepAlive copy = new KeepAlive();
++        copy.lastKeepAliveTx = this.lastKeepAliveTx;
++        copy.pingCalculator1m.copyFrom(this.pingCalculator1m);
++        copy.pingCalculator5s.copyFrom(this.pingCalculator5s);
++        return copy;
++    }
+ 
+     public record KeepAliveResponse(long txTimeNS, long rxTimeNS) {
+@@ -29,4 +37,14 @@
+         public PingCalculator(long intervalNS) {
+             this.intervalNS = intervalNS;
++        }
++
++        private void copyFrom(KeepAlive.PingCalculator other) {
++            for (KeepAlive.KeepAliveResponse response : other.responses) {
++                this.responses.add(response);
++            }
++
++            this.timeSumNS = other.timeSumNS;
++            this.timeSumCount = other.timeSumCount;
++            this.lastAverageNS = other.lastAverageNS;
+         }
+ 

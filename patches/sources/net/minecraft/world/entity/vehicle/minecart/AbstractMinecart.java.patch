@@ -1,17 +1,31 @@
 --- a/net/minecraft/world/entity/vehicle/minecart/AbstractMinecart.java
 +++ b/net/minecraft/world/entity/vehicle/minecart/AbstractMinecart.java
-@@ -60,4 +60,5 @@
+@@ -62,4 +62,5 @@
  import org.bukkit.util.Vector;
  import org.jspecify.annotations.Nullable;
 +import org.ulyxspigot.ulyxspigot.limiters.UlyxVehicleLimiter;
  
  public abstract class AbstractMinecart extends VehicleEntity {
-@@ -526,4 +527,8 @@
+@@ -186,4 +187,6 @@
+         if (!collides) {
+             return false;
++        } else if (VehicleEntityCollisionEvent.getHandlerList().getRegisteredListeners().length == 0) {
++            return true;
+         } else {
+             VehicleEntityCollisionEvent collisionEvent = new VehicleEntityCollisionEvent((Vehicle)this.getBukkitEntity(), entity.getBukkitEntity());
+@@ -587,7 +590,13 @@
  
              if (!this.hasPassenger(entity)) {
+-                VehicleEntityCollisionEvent collisionEvent = new VehicleEntityCollisionEvent((Vehicle)this.getBukkitEntity(), entity.getBukkitEntity());
+-                if (!collisionEvent.callEvent()) {
 +                if (entity instanceof AbstractMinecart minecart && UlyxVehicleLimiter.tryCullExcessMinecart(this, minecart)) {
-+                    return;
+                     return;
 +                }
 +
-                 VehicleEntityCollisionEvent collisionEvent = new VehicleEntityCollisionEvent((Vehicle)this.getBukkitEntity(), entity.getBukkitEntity());
-                 if (!collisionEvent.callEvent()) {
++                if (VehicleEntityCollisionEvent.getHandlerList().getRegisteredListeners().length > 0) {
++                    VehicleEntityCollisionEvent collisionEvent = new VehicleEntityCollisionEvent((Vehicle)this.getBukkitEntity(), entity.getBukkitEntity());
++                    if (!collisionEvent.callEvent()) {
++                        return;
++                    }
+                 }
+ 

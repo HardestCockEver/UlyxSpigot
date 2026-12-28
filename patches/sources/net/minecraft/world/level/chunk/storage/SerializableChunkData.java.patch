@@ -13,3 +13,112 @@
 +                        if (!JUST_CORRUPT_IT && !UlyxConfig.isExperimentalDisableChunkNewerVersionLoadCheck() && dataVersion > CURRENT_DATA_VERSION) {
                              new RuntimeException(
                                      "Server attempted to load chunk saved with newer version of minecraft! " + dataVersion + " > " + CURRENT_DATA_VERSION
+@@ -457,11 +458,8 @@
+         } else {
+             ChunkPos pos = chunk.getPos();
+-            List<SerializableChunkData.SectionData> list = new ArrayList<>();
+-            List<SerializableChunkData.SectionData> sectionsList = list;
+-            LevelChunkSection[] sections = chunk.getSections();
+-            LevelLightEngine lightEngine = level.getChunkSource().getLightEngine();
+             int minLightSection = WorldUtil.getMinLightSection(level);
+             int maxLightSection = WorldUtil.getMaxLightSection(level);
+             int minBlockSection = WorldUtil.getMinSection(level);
++            List<SerializableChunkData.SectionData> list = new ArrayList<>(maxLightSection - minLightSection + 1);
+             LevelChunkSection[] chunkSections = chunk.getSections();
+             SWMRNibbleArray[] blockNibbles = chunk.starlight$getBlockNibbles();
+@@ -475,9 +473,19 @@
+                 SaveState skyNibble = skyNibbles[lightSectionIdx].getSaveState();
+                 if (chunkSection != null || blockNibble != null || skyNibble != null) {
++                    DataLayer blockDataLayer = null;
++                    if (blockNibble != null && blockNibble.data != null) {
++                        blockDataLayer = new DataLayer(blockNibble.data);
++                    }
++
++                    DataLayer skyDataLayer = null;
++                    if (skyNibble != null && skyNibble.data != null) {
++                        skyDataLayer = new DataLayer(skyNibble.data);
++                    }
++
+                     SerializableChunkData.SectionData sectionData = new SerializableChunkData.SectionData(
+                         lightSection,
+                         chunkSection,
+-                        blockNibble == null ? null : (blockNibble.data == null ? null : new DataLayer(blockNibble.data)),
+-                        skyNibble == null ? null : (skyNibble.data == null ? null : new DataLayer(skyNibble.data))
++                        blockDataLayer,
++                        skyDataLayer
+                     );
+                     if (blockNibble != null) {
+@@ -489,26 +497,36 @@
+                     }
+ 
+-                    sectionsList.add(sectionData);
+-                }
+-            }
+-
+-            List<CompoundTag> list1 = new ArrayList<>(chunk.getBlockEntitiesPos().size());
+-
+-            for (BlockPos blockPos : chunk.getBlockEntitiesPos()) {
+-                CompoundTag blockEntityNbtForSaving = chunk.getBlockEntityNbtForSaving(blockPos, level.registryAccess());
+-                if (blockEntityNbtForSaving != null) {
+-                    list1.add(blockEntityNbtForSaving);
+-                }
+-            }
+-
+-            List<CompoundTag> list2 = new ArrayList<>();
++                    list.add(sectionData);
++                }
++            }
++
++            int blockEntityCount = chunk.getBlockEntitiesPos().size();
++            List<CompoundTag> list1 = blockEntityCount > 0 ? new ArrayList<>(blockEntityCount) : java.util.Collections.emptyList();
++            if (blockEntityCount > 0) {
++                for (BlockPos blockPos : chunk.getBlockEntitiesPos()) {
++                    CompoundTag blockEntityNbtForSaving = chunk.getBlockEntityNbtForSaving(blockPos, level.registryAccess());
++                    if (blockEntityNbtForSaving != null) {
++                        list1.add(blockEntityNbtForSaving);
++                    }
++                }
++            }
++
++            List<CompoundTag> list2;
+             long[] longs = null;
+             if (chunk.getPersistedStatus().getChunkType() == ChunkType.PROTOCHUNK) {
+                 ProtoChunk protoChunk = (ProtoChunk)chunk;
+-                list2.addAll(protoChunk.getEntities());
++                int entitySize = protoChunk.getEntities().size();
++                if (entitySize > 0) {
++                    list2 = new ArrayList<>(Math.max(16, entitySize));
++                    list2.addAll(protoChunk.getEntities());
++                } else {
++                    list2 = java.util.Collections.emptyList();
++                }
+                 CarvingMask carvingMask = protoChunk.getCarvingMask();
+                 if (carvingMask != null) {
+                     longs = carvingMask.toArray();
+                 }
++            } else {
++                list2 = java.util.Collections.emptyList();
+             }
+ 
+@@ -518,12 +536,17 @@
+                 if (chunk.getPersistedStatus().heightmapsAfter().contains(entry.getKey())) {
+                     long[] rawData = entry.getValue().getRawData();
+-                    map.put(entry.getKey(), (long[])rawData.clone());
++                    map.put(entry.getKey(), Arrays.copyOf(rawData, rawData.length));
+                 }
+             }
+ 
+             PackedTicks ticksForSerialization = chunk.getTicksForSerialization(level.getGameTime());
+-            ShortList[] lists = Arrays.stream(chunk.getPostProcessing())
+-                .map(list3 -> list3 != null && !list3.isEmpty() ? new ShortArrayList(list3) : null)
+-                .toArray(ShortList[]::new);
++            ShortList[] postProcessing = chunk.getPostProcessing();
++            ShortList[] lists = new ShortList[postProcessing.length];
++            for (int i = 0; i < postProcessing.length; i++) {
++                ShortList list3 = postProcessing[i];
++                if (list3 != null && !list3.isEmpty()) {
++                    lists[i] = new ShortArrayList(list3);
++                }
++            }
+             CompoundTag compoundTag = packStructureData(
+                 StructurePieceSerializationContext.fromLevel(level), pos, chunk.getAllStarts(), chunk.getAllReferences()

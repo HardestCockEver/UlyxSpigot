@@ -35,6 +35,11 @@ network:
   # Enables TCP Fast Open on the server listener socket.
   # Recommended value: false
   tcp-fast-open: false
+  # Uses Netty lazyExecute for non-flushed packets to reduce event-loop wakeups.
+  # Keep false if using ProtocolLib or plugins expecting immediate non-flush ordering.
+  optimize-non-flush-packet-sending: false
+  # Canvas safe ClientboundSetEntityMotionPacket filter (opt-in).
+  filter-useless-entity-motion-packets: false
 
 anti-xray:
   block-entities:
@@ -363,6 +368,10 @@ fixes:
   disableSavingFireworks: true
   # Locks the current operator list - prevents new ones from being added.
   lockOpSystem: false
+  # Mitigates MC-301114 combat tracker memory leak by bounding retained combat entries.
+  mc-301114-combat-tracker-memory-leak: true
+  # Maximum retained combat entries per entity when MC-301114 fix is enabled (clamped to >= 16).
+  mc-301114-max-combat-entries: 1024
 
 
 limiters:
@@ -444,6 +453,10 @@ performance:
   adaptive-mob-ai: false
   # Suppress consecutive identical base metadata packets within one tick.
   redundant-metadata-suppression: false
+  # Skip map item data updates when no CraftMapRenderer is registered on the map.
+  skip-map-item-data-updates-without-craft-renderer: true
+  # Reduce redundant entity move packets when position/rotation delta is zero.
+  reduce-useless-entity-move-packets: true
   chunk-send-budget:
     enabled: false
     # Soft per-player time limit, including post-processing.

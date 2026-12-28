@@ -1,0 +1,50 @@
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ThreadedTicketLevelPropagator.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ThreadedTicketLevelPropagator.java
+@@ -426,4 +426,5 @@
+             int encodeOffset = this.coordinateOffset;
+             int sectionOffset = this.sectionIndexOffset;
++            ThreadedTicketLevelPropagator.Section[] sectionsArray = this.sections;
+             Long2ByteLinkedOpenHashMap updatedPositions = this.updatedPositions;
+ 
+@@ -444,5 +445,7 @@
+                     propagateDirectionBitset = (int)(queueValue >>> 24) & 65535;
+                     if ((queueValue & Long.MIN_VALUE) != 0L) {
+-                        if (this.getLevel(posX, posZ) != propagatedLevel) {
++                        ThreadedTicketLevelPropagator.Section section = sectionsArray[(posX >> 6) + (posZ >> 6) * 5 + sectionOffset];
++                        int localIdx = posX & 63 | (posZ & 63) << 6;
++                        if (section == null || (section.levels[localIdx] & 0xFF) != propagatedLevel) {
+                             continue;
+                         }
+@@ -451,5 +454,11 @@
+ 
+                     if ((queueValue & 4611686018427387904L) != 0L) {
+-                        this.setLevel(posX, posZ, propagatedLevel);
++                        ThreadedTicketLevelPropagator.Section section = sectionsArray[(posX >> 6) + (posZ >> 6) * 5 + sectionOffset];
++                        if (section != null) {
++                            int localIdx = posX & 63 | (posZ & 63) << 6;
++                            short currentLevel = section.levels[localIdx];
++                            section.levels[localIdx] = (short)(currentLevel & -256 | propagatedLevel & 0xFF);
++                            updatedPositions.put(CoordinateUtils.getChunkKey(posX, posZ), (byte)propagatedLevel);
++                        }
+                     }
+                     break;
+@@ -475,5 +484,5 @@
+                     long bitsetLine3 = currentPropagation & 7L << start + 16;
+                     currentPropagation ^= bitsetLine1 | bitsetLine2 | bitsetLine3;
+-                    ThreadedTicketLevelPropagator.Section section = this.sections[sectionIndex];
++                    ThreadedTicketLevelPropagator.Section section = sectionsArray[sectionIndex];
+                     short currentStoredLevel = section.levels[localIndex];
+                     int currentLevel = currentStoredLevel & 255;
+@@ -505,4 +514,5 @@
+             int encodeOffset = this.coordinateOffset;
+             int sectionOffset = this.sectionIndexOffset;
++            ThreadedTicketLevelPropagator.Section[] sectionsArray = this.sections;
+             Long2ByteLinkedOpenHashMap updatedPositions = this.updatedPositions;
+ 
+@@ -531,5 +541,5 @@
+                     long bitsetLine2 = currentPropagation & 7L << start + 8;
+                     long bitsetLine3 = currentPropagation & 7L << start + 16;
+-                    ThreadedTicketLevelPropagator.Section section = this.sections[sectionIndex];
++                    ThreadedTicketLevelPropagator.Section section = sectionsArray[sectionIndex];
+                     short currentStoredLevel = section.levels[localIndex];
+                     int currentLevel = currentStoredLevel & 255;

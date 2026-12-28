@@ -600,6 +600,7 @@ public final class BlockEntityShieldRegression {
             field(LevelChunk.class, "level").set(chunk, this.level);
             field(ChunkAccess.class, "chunkPos").set(chunk, pos);
             field(ChunkAccess.class, "levelHeightAccessor").set(chunk, LevelHeightAccessor.create(-64, 384));
+            field(LevelChunk.class, "minSection").setInt(chunk, -4);
 
             LevelChunkSection[] sections = new LevelChunkSection[24];
             for (int i = 0; i < sections.length; i++) {

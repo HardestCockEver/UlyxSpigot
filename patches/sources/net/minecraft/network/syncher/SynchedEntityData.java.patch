@@ -1,0 +1,24 @@
+--- a/net/minecraft/network/syncher/SynchedEntityData.java
++++ b/net/minecraft/network/syncher/SynchedEntityData.java
+@@ -82,5 +82,13 @@
+         } else {
+             this.isDirty = false;
+-            List<SynchedEntityData.DataValue<?>> list = new ArrayList<>();
++            int cap = 0;
++
++            for (SynchedEntityData.DataItem<?> dataItem : this.itemsById) {
++                if (dataItem.isDirty()) {
++                    cap++;
++                }
++            }
++
++            List<SynchedEntityData.DataValue<?>> list = new ArrayList<>(cap);
+ 
+             for (SynchedEntityData.DataItem<?> dataItem : this.itemsById) {
+@@ -248,5 +256,5 @@
+                 throw new DecoderException("Unknown serializer type " + varInt);
+             } else {
+-                return read(buffer, id, (EntityDataSerializer<T>)serializer);
++                return read(buffer, id, serializer);
+             }
+         }

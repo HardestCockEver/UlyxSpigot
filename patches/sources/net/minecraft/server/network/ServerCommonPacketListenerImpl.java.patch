@@ -54,3 +54,16 @@
 +                crashReportCategory.setDetail("Packet class", sentType::getCanonicalName);
                  throw new ReportedException(crashReport);
              }
+@@ -496,5 +512,11 @@
+     protected CommonListenerCookie createCookie(ClientInformation clientInformation) {
+         return new CommonListenerCookie(
+-            this.playerProfile(), this.latency, clientInformation, this.transferred, this.playerBrand, this.pluginMessagerChannels, this.keepAlive
++            this.playerProfile(),
++            this.latency,
++            clientInformation,
++            this.transferred,
++            this.playerBrand,
++            this.pluginMessagerChannels,
++            this.keepAlive.copyForListenerHandoff()
+         );
+     }

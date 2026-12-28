@@ -13,8 +13,18 @@
 +        Set<Listener<T>> set = (Set<Listener<T>>)(Set<?>)playerAdvancements.criterionData.get(this);
          if (set != null) {
              set.remove(listener);
-@@ -34,28 +35,30 @@
+@@ -33,29 +34,40 @@
+     }
  
++    protected final boolean ulyx$hasListeners(ServerPlayer player) {
++        if (UlyxConfig.isPerformanceDisableCriterionTrigger()) {
++            return false;
++        }
++
++        Set<Listener<?>> set = player.getAdvancements().criterionData.get(this);
++        return set != null && !set.isEmpty();
++    }
++
      protected void trigger(ServerPlayer player, Predicate<T> testTrigger) {
 -        PlayerAdvancements advancements = player.getAdvancements();
 -        Set<Listener<T>> set = (Set<Listener<T>>)advancements.criterionData.get(this);

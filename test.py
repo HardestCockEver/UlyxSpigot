@@ -39,6 +39,9 @@ DEFAULT_TESTS = [
     "WorldOwnershipGuardRegression",
     "ConfigUsageAudit",
     "PurpurIntegrationRegression",
+    "LeafNetworkWireRegression",
+    "LeafJoinAndIdleRegression",
+    "LeafCoreOptimizationsRegression",
 ]
 
 

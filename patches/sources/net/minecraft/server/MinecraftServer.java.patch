@@ -140,7 +140,13 @@
 +        return !UlyxConfig.isPerformanceDisableServerDebug() && LOGGER.isDebugEnabled();
      }
  
-@@ -2963,5 +2971,5 @@
+@@ -2857,4 +2865,5 @@
+         } else if (rule == GameRules.LOCATOR_BAR) {
+             ServerWaypointManager waypointManager = serverLevel.getWaypointManager();
++            waypointManager.locatorBarEnabled = (Boolean)value;
+             if ((Boolean)value) {
+                 serverLevel.players().forEach(waypointManager::updatePlayer);
+@@ -2963,5 +2972,5 @@
      }
  
 -    public record ServerResourcePackInfo(UUID id, String url, String hash, boolean isRequired, @Nullable Component prompt) {
