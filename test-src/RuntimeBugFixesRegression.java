@@ -699,6 +699,7 @@ public final class RuntimeBugFixesRegression {
             setIfPresent(ChunkAccess.class, chunk, "chunkPos", new ChunkPos(cx, cz));
             LevelHeightAccessor heightAccessor = LevelHeightAccessor.create(-64, 384);
             setIfPresent(ChunkAccess.class, chunk, "levelHeightAccessor", heightAccessor);
+            setIfPresent(LevelChunk.class, chunk, "minSection", -4);
             setIfPresent(ChunkAccess.class, chunk, "minY", -64);
             setIfPresent(ChunkAccess.class, chunk, "height", 384);
 

@@ -1,12 +1,12 @@
 --- a/net/minecraft/world/entity/vehicle/boat/AbstractBoat.java
 +++ b/net/minecraft/world/entity/vehicle/boat/AbstractBoat.java
-@@ -63,4 +63,5 @@
+@@ -64,4 +64,5 @@
  import org.bukkit.event.vehicle.VehicleUpdateEvent;
  import org.jspecify.annotations.Nullable;
 +import org.ulyxspigot.ulyxspigot.limiters.UlyxVehicleLimiter;
  
  public abstract class AbstractBoat extends VehicleEntity implements Leashable {
-@@ -191,4 +192,8 @@
+@@ -192,6 +193,10 @@
              || entity instanceof Player) {
              if (entity instanceof AbstractBoat) {
 +                if (UlyxVehicleLimiter.tryCullExcessBoat(this, (AbstractBoat)entity)) {
@@ -14,4 +14,14 @@
 +                }
 +
                  if (entity.getBoundingBox().minY < this.getBoundingBox().maxY) {
-                     if (!this.isPassengerOfSameVehicle(entity)) {
+-                    if (!this.isPassengerOfSameVehicle(entity)) {
++                    if (!this.isPassengerOfSameVehicle(entity) && VehicleEntityCollisionEvent.getHandlerList().getRegisteredListeners().length > 0) {
+                         VehicleEntityCollisionEvent event = new VehicleEntityCollisionEvent((Vehicle)this.getBukkitEntity(), entity.getBukkitEntity());
+                         if (!event.callEvent()) {
+@@ -203,5 +208,5 @@
+                 }
+             } else if (entity.getBoundingBox().minY <= this.getBoundingBox().minY) {
+-                if (!this.isPassengerOfSameVehicle(entity)) {
++                if (!this.isPassengerOfSameVehicle(entity) && VehicleEntityCollisionEvent.getHandlerList().getRegisteredListeners().length > 0) {
+                     VehicleEntityCollisionEvent event = new VehicleEntityCollisionEvent((Vehicle)this.getBukkitEntity(), entity.getBukkitEntity());
+                     if (!event.callEvent()) {

@@ -10,8 +10,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Level;
@@ -40,14 +41,24 @@ public final class UlyxAsyncDataSaving {
       enabled = shouldEnable;
       if (shouldEnable) {
          int threads = Math.max(1, Runtime.getRuntime().availableProcessors() / 4);
-         executor = Executors.newFixedThreadPool(threads, new ThreadFactory() {
+         ThreadFactory threadFactory = new ThreadFactory() {
             @Override
             public Thread newThread(Runnable runnable) {
                Thread thread = new Thread(runnable, "Ulyx DataSave Worker - " + UlyxAsyncDataSaving.THREAD_COUNTER.incrementAndGet());
                thread.setDaemon(true);
                return thread;
             }
-         });
+         };
+         ThreadPoolExecutor pool = new ThreadPoolExecutor(
+            threads,
+            threads,
+            60L,
+            TimeUnit.SECONDS,
+            new LinkedBlockingQueue<>(),
+            threadFactory
+         );
+         pool.allowCoreThreadTimeOut(true);
+         executor = pool;
          Bukkit.getLogger().info("[UlyxSpigot] Async data-saving enabled with " + threads + " thread(s)");
       }
    }

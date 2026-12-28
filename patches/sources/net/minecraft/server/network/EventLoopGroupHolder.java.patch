@@ -1,17 +1,24 @@
 --- a/net/minecraft/server/network/EventLoopGroupHolder.java
 +++ b/net/minecraft/server/network/EventLoopGroupHolder.java
-@@ -26,8 +26,10 @@
+@@ -26,8 +26,11 @@
  import io.papermc.paper.annotation.DoNotUse;
  import java.net.SocketAddress;
 +import java.util.Locale;
  import java.util.concurrent.ThreadFactory;
++import java.util.concurrent.atomic.AtomicBoolean;
  import net.minecraft.DefaultUncaughtExceptionHandlerWithName;
  import net.minecraft.server.MinecraftServer;
  import org.jspecify.annotations.Nullable;
 +import org.ulyxspigot.ulyxspigot.UlyxConfig;
  
  public abstract class EventLoopGroupHolder {
-@@ -76,4 +78,24 @@
+@@ -64,4 +67,5 @@
+         }
+     };
++    private static final AtomicBoolean IO_URING_UNAVAILABLE_LOGGED = new AtomicBoolean(false);
+     private final String type;
+     private final Class<? extends Channel> channelCls;
+@@ -76,4 +80,46 @@
  
      public static EventLoopGroupHolder remote(@Nullable SocketAddress address, boolean allowNativeTransport) {
 +        String configuredTransport = UlyxConfig.getExperimentalNettyTransportType();
@@ -25,14 +32,50 @@
 +                return KQUEUE;
 +            }
 +
-+            if ((configuredTransport.equals("EPOLL") || configuredTransport.equals("IO_URING")) && Epoll.isAvailable()) {
++            if (configuredTransport.equals("EPOLL") && Epoll.isAvailable()) {
 +                if (address instanceof DomainSocketAddress) {
 +                    return EPOLL_UNIX_DOMAIN;
 +                }
 +
 +                return EPOLL;
 +            }
++
++            if (configuredTransport.equals("IO_URING")) {
++                if (!hasIoUringClasses() && IO_URING_UNAVAILABLE_LOGGED.compareAndSet(false, true)) {
++                    MinecraftServer.LOGGER.warn(
++                        "[UlyxSpigot] experimental.netty-transport-type is set to IO_URING, but Netty io_uring classes are not on the classpath; falling back to EPOLL/KQUEUE/NIO."
++                    );
++                }
++
++                if (Epoll.isAvailable()) {
++                    if (address instanceof DomainSocketAddress) {
++                        return EPOLL_UNIX_DOMAIN;
++                    }
++
++                    return EPOLL;
++                }
++
++                if (KQueue.isAvailable()) {
++                    return KQUEUE;
++                }
++
++                return NIO;
++            }
 +        }
 +
          if (allowNativeTransport) {
              if (KQueue.isAvailable()) {
+@@ -91,4 +137,13 @@
+ 
+         return NIO;
++    }
++
++    private static boolean hasIoUringClasses() {
++        try {
++            Class.forName("io.netty.channel.uring.IoUring", false, EventLoopGroupHolder.class.getClassLoader());
++            return true;
++        } catch (ClassNotFoundException | LinkageError ignored) {
++            return false;
++        }
+     }
+ 

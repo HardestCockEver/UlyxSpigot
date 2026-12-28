@@ -40,7 +40,33 @@ Không bao giờ đặt cấu hình benchmark vào mặc định phát hành. Xe
 - **`CraftItemStack`:** bỏ khỏi `lists/` để giữ nguyên `.class` gốc của upstream (không có patch).
 - **`BlockEntityInfo`:** `private static class` trong `26.2` (truy cập qua reflection trong `test-src/ChunkWireRegression.java`).
 - **`PurpurVersionFetcher`:** override tại `src/main/java/org/purpurmc/purpur/PurpurVersionFetcher.java` (`distance() == -2`, không truy vấn build Purpur upstream).
-- **Regression:** `python3 test.py` chạy `24` suite (gồm `PurpurIntegrationRegression` và `13` override trong `test-src/`).
+- **Regression:** `python3 test.py` chạy `27` suite (gồm `PurpurIntegrationRegression`, `LeafNetworkWireRegression`, `LeafJoinAndIdleRegression`, `LeafCoreOptimizationsRegression` và `13` override trong `test-src/`).
+
+## Wave 4 (28/12/2026) — 4 trụ cột tối ưu & khóa cấu hình mới
+
+Wave 4 nâng quy mô nhánh `ver/26.2` lên `148` patch (`+26`), `45` tệp Java `src/main/java/` (`+3` lớp tiện ích trong `org.ulyxspigot.ulyxspigot.util`: `BinaryGoalSet`, `BlockEntityTickersList`, `EvictingRingList`), `30` dòng `lists/extra.list` (`+25`), `198` dòng `lists/sources.txt`. Chi tiết nguồn gốc và giấy phép tại [PROVENANCE.md](PROVENANCE.md), báo cáo đối chiếu tại [leaf-comparative-study-and-optimizations.md](audits/2026-12-28/leaf-comparative-study-and-optimizations.md).
+
+1. **Idle / Bộ nhớ & Vòng đời**: `UlyxAsyncDataSaving` bật `allowCoreThreadTimeOut(true)` (60s); `PaperConfigurationTask` tôn trọng cờ virtual thread; `CombatTracker` dùng `EvictingRingList` (sửa `MC-301114`); `SortedArraySet` thêm `naturalBinarySearch`/`customBinarySearch` (giữ nguyên `removeIf` gốc kèm `Arrays.fill(..., null)`); `Sensing` gộp 2 `IntOpenHashSet` thành 1 `Int2ByteOpenHashMap`; `BlockEntityTickersList` gom xóa theo chỉ số; `Entity.EMPTY_PASSENGERS`; `ServerDebugSubscribers`, `SynchedEntityData`, `LivingEntity.activeEffects` fast-path (gồm `tickEffects` & `getEffect`).
+2. **Player Join & Chunk Pipeline**: ticket `RegionizedPlayerChunkLoader.PLAYER_JOIN` (Paper `#11398`); `PlayerList.sendAllPlayerInfoBuckets`; `Commands` tối ưu `PlayerCommandSendEvent`; `ClientboundCommandsPacket`; `ClientboundLightUpdatePacketData` dùng `ThreadLocal<byte[][]>` tự mở rộng + xóa `null` trong `finally`; `ClientboundLevelChunkPacketData`, `SerializableChunkData`, `ThreadedTicketLevelPropagator`, `SWMRNibbleArray`.
+3. **Networking & Packet Serialization**: `VarInt`/`VarLong` unrolled tách 2 tầng C2-inlineable (`write` + `ulyx$writeCont` + `ulyx$pack28` 33 byte `<= MaxInlineSize=35`, tránh vượt `FreqInlineSize=325` của bản Leaf đơn khối 540 byte; giữ `VarInt.writeSlow` trên `26.2`); `FriendlyByteBuf` ghi bulk `long[]`; `Connection` Netty `lazyExecute` cho gói không flush (Paper `#10172`, opt-in); `EventLoopGroupHolder` fallback `IO_URING` an toàn qua kiểm tra `Class.forName` chuỗi tên lớp; `ServerEntity` lọc gói move/motion dư thừa (so sánh `Mth.unpackDegrees(lastSentYRot/XRot)`, giữ `FishingHook`); `MapItem` bỏ qua cập nhật nếu không có `CraftMapRenderer`.
+4. **Core Tick Power**: `CollisionUtil` hoist `PalettedContainer.Data` (HaHaWTH GPL-3.0-only §7(b)); `BinaryGoalSet` chèn tại `gap` giữ FIFO; `LocalMobCapCalculator` `int[]`; `ChunkMap.entityMap` `Int2ObjectLinkedOpenHashMap`; `NaturalSpawner`, `EntityGetter`, `EnderMan` `getChunkIfLoaded`; `LevelChunk`, `LevelTicks`, `Level.getBlockState`/`canSee` fast-path; `New/OldMinecartBehavior` guard listener; `LivingEntity.travel` giữ nguyên mã gốc (không dính lỗi NPE Leaf `0279`); `Entity.isClearVolume` dùng `section.hasFluid()`; `SimpleCriterionTrigger`/`InventoryChangeTrigger`; cache `WorldBorder` trên `ServerLevel`; cache tra cứu `EntityType` trong `UlyxConfig`.
+
+### 6 khóa `ulyxspigot.yml` mới (Wave 4)
+
+| Khóa đầy đủ | Mặc định | Ghi chú & đánh đổi |
+| --- | --- | --- |
+| `network.optimize-non-flush-packet-sending` | `false` | Bật Netty `lazyExecute` cho gói `!flush` nhằm giảm đánh thức event-loop. **Cảnh báo ProtocolLib:** giữ `false` nếu dùng ProtocolLib hoặc plugin yêu cầu thứ tự pipeline tức thời cho gói không flush. |
+| `network.filter-useless-entity-motion-packets` | `false` | Opt-in (Canvas): bỏ `ClientboundSetEntityMotionPacket` dư thừa nhưng bảo toàn `ItemEntity` (khi đổi vị trí), `EyeOfEnder`, `Squid`, `ShulkerBullet`, `FishingHook`. |
+| `fixes.mc-301114-combat-tracker-memory-leak` | `true` | Giới hạn danh sách `CombatTracker.entries` bằng `EvictingRingList` để tránh rò rỉ bộ nhớ `MC-301114`. |
+| `fixes.mc-301114-max-combat-entries` | `1024` | Số bản ghi tối đa giữ lại mỗi entity (kẹp `>= 16`). |
+| `performance.skip-map-item-data-updates-without-craft-renderer` | `true` | Bỏ qua `MapItem.update(...)` khi bản đồ không còn `CraftMapRenderer` (giảm CPU cho bản đồ custom/trống). |
+| `performance.reduce-useless-entity-move-packets` | `true` | Bỏ gói `Pos`/`PosRot`/`Rot` dư khi delta vị trí = 0 và góc trùng `Mth.unpackDegrees(lastSentYRot/XRot)`, không đổi `onGround`; tự động đặt lại cờ `sentPosition`/`sentRotation`. |
+
+### Ghi chú tương đồng `ver/1.21.11` vs `ver/26.2`
+
+- **Chỉ có trên `ver/1.21.11`:** `VarInt.writeOld`, `ServerWaypointManager.locatorBarEnabled` (upstream `7e34fba076`), `KeepAlive.copyForListenerHandoff` (`c39822ae08`), `ItemStack` `captureTreeGeneration` `finally` (Paper `#14001`), `LivingEntity.travel` `getFluidIfLoaded` fallback.
+- **Khác biệt gói & triển khai:** `criterion/` (`1.21.11`) vs `triggers/` (`26.2`); `SortedArraySet` tối ưu `removeIf` (`1.21.11`) vs `naturalBinarySearch` (`26.2`, giữ nguyên `removeIf` gốc); `Entity.isClearVolume` dùng `hasOnlyAir()` (`1.21.11`) vs `hasFluid()` (`26.2`); `EventLoopGroupHolder` cảnh báo trực tiếp (`1.21.11`) vs `Class.forName` chuỗi tên lớp (`26.2`, không phụ thuộc compile-time).
+- **Trạng thái red-team:** toàn bộ **15/15** hạng mục kiểm toán trên cả `ver/1.21.11` và `ver/26.2` đều **PASS** (bao gồm `26.2` `Level.java.patch:157` đã khôi phục `this.shouldTickBlocksAt(ticker.getPos())` và `1.21.11` `CollisionUtil.java.patch:6` giữ nguyên văn thông báo HaHaWTH GPL-3.0-only §7(b)).
 
 ## Vòng đời metrics
 

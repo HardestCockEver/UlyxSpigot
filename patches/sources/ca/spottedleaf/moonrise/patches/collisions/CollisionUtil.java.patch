@@ -1,0 +1,21 @@
+--- a/ca/spottedleaf/moonrise/patches/collisions/CollisionUtil.java
++++ b/ca/spottedleaf/moonrise/patches/collisions/CollisionUtil.java
+@@ -1429,4 +1429,11 @@
+                                 int maxYIterate = currChunkY == maxChunkY ? (maxBlockY & 15) - sectionAdjust : 15;
+ 
++                                // Original patch by HaHaWTH <102713261+HaHaWTH@users.noreply.github.com> (GPL-3.0-only §7(b))
++                                if (minXIterate > maxXIterate || minYIterate > maxYIterate || minZIterate > maxZIterate) {
++                                    continue;
++                                }
++
++                                PalettedContainer.Data<BlockState> blocksData = blocks.ulyx$getDataAcquire();
++
+                                 for (int currY = minYIterate; currY <= maxYIterate; currY++) {
+                                     int blockY = currY | currChunkY << 4;
+@@ -1444,5 +1451,5 @@
+                                                 : 0;
+                                             if (edgeCount != 3) {
+-                                                BlockState blockData = blocks.get(localBlockIndex);
++                                                BlockState blockData = blocks.ulyx$getFromData(blocksData, localBlockIndex);
+                                                 if (!blockData.moonrise$emptyContextCollisionShape()) {
+                                                     VoxelShape blockCollision = blockData.moonrise$getConstantContextCollisionShape();

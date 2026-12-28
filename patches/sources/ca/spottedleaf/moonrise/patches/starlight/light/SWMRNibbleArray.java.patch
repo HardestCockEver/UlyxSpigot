@@ -1,0 +1,66 @@
+--- a/ca/spottedleaf/moonrise/patches/starlight/light/SWMRNibbleArray.java
++++ b/ca/spottedleaf/moonrise/patches/starlight/light/SWMRNibbleArray.java
+@@ -14,5 +14,8 @@
+     private static final int INIT_STATE_HIDDEN = 3;
+     public static final int ARRAY_SIZE = 2048;
+-    private static final ThreadLocal<ArrayDeque<byte[]>> WORKING_BYTES_POOL = ThreadLocal.withInitial(ArrayDeque::new);
++    private volatile boolean cachedIsAllZero = false;
++    private boolean cachedIsAllZeroValid = false;
++    private static final SWMRNibbleArray.SaveState UNINIT_SAVE_STATE = new SWMRNibbleArray.SaveState(null, 1);
++    private static final ThreadLocal<ArrayDeque<byte[]>> WORKING_BYTES_POOL = ThreadLocal.withInitial(() -> new ArrayDeque<>(8));
+     private int stateUpdating;
+     private volatile int stateVisible;
+@@ -28,5 +31,8 @@
+ 
+     private static void freeBytes(byte[] bytes) {
+-        WORKING_BYTES_POOL.get().addFirst(bytes);
++        ArrayDeque<byte[]> queue = WORKING_BYTES_POOL.get();
++        if (queue.size() < 8) {
++            queue.addFirst(bytes);
++        }
+     }
+ 
+@@ -114,13 +120,21 @@
+         synchronized (this) {
+             int state = this.stateVisible;
+-            byte[] data = this.storageVisible;
+             if (state == 0) {
+                 return null;
+             } else if (state == 1) {
+-                return new SWMRNibbleArray.SaveState(null, state);
++                return UNINIT_SAVE_STATE;
+             } else {
+-                boolean zero = isAllZero(data);
++                byte[] data = this.storageVisible;
++                boolean zero;
++                if (this.cachedIsAllZeroValid) {
++                    zero = this.cachedIsAllZero;
++                } else {
++                    zero = isAllZero(data);
++                    this.cachedIsAllZero = zero;
++                    this.cachedIsAllZeroValid = true;
++                }
++
+                 if (zero) {
+-                    return state == 2 ? new SWMRNibbleArray.SaveState(null, 1) : null;
++                    return state == 2 ? UNINIT_SAVE_STATE : null;
+                 } else {
+                     return new SWMRNibbleArray.SaveState((byte[])data.clone(), state);
+@@ -307,4 +321,5 @@
+             this.updatingDirty = false;
+             this.stateVisible = this.stateUpdating;
++            this.cachedIsAllZeroValid = false;
+             return true;
+         }
+@@ -366,5 +381,10 @@
+         int shift = (index & 1) << 2;
+         int i = index >>> 1;
+-        this.storageUpdating[i] = (byte)(this.storageUpdating[i] & 240 >>> shift | value << shift);
++        byte oldValue = this.storageUpdating[i];
++        byte newValue = (byte)(oldValue & 240 >>> shift | value << shift);
++        if (oldValue != newValue) {
++            this.storageUpdating[i] = newValue;
++            this.cachedIsAllZeroValid = false;
++        }
+     }
+ 

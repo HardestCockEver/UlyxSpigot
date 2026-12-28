@@ -1,0 +1,29 @@
+--- a/net/minecraft/world/item/MapItem.java
++++ b/net/minecraft/world/item/MapItem.java
+@@ -38,4 +38,5 @@
+ import net.minecraft.world.level.saveddata.maps.MapItemSavedData.HoldingPlayer;
+ import org.jspecify.annotations.Nullable;
++import org.ulyxspigot.ulyxspigot.UlyxConfig;
+ 
+ public class MapItem extends Item {
+@@ -283,8 +284,19 @@
+             }
+ 
+-            if (!data.locked && slot != null && slot.getType() == Type.HAND) {
++            if (!data.locked && slot != null && slot.getType() == Type.HAND
++                && (!UlyxConfig.isPerformanceSkipMapItemDataUpdates() || shouldUpdateMap(data))) {
+                 this.update(level, owner, data);
+             }
+         }
++    }
++
++    private static boolean shouldUpdateMap(MapItemSavedData data) {
++        for (org.bukkit.map.MapRenderer mapRenderer : data.mapView.getRenderers()) {
++            if (mapRenderer.getClass() == org.bukkit.craftbukkit.map.CraftMapRenderer.class) {
++                return true;
++            }
++        }
++
++        return false;
+     }
+ 

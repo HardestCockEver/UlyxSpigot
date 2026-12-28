@@ -1,0 +1,42 @@
+--- a/net/minecraft/world/level/chunk/PalettedContainer.java
++++ b/net/minecraft/world/level/chunk/PalettedContainer.java
+@@ -39,4 +39,15 @@
+     private final T @Nullable [] presetValues;
+ 
++    // UlyxSpigot - optimize PalettedContainer#get
++    private static final java.lang.invoke.VarHandle DATA_HANDLE;
++    static {
++        try {
++            DATA_HANDLE = java.lang.invoke.MethodHandles.lookup()
++                .findVarHandle(PalettedContainer.class, "data", PalettedContainer.Data.class);
++        } catch (ReflectiveOperationException e) {
++            throw new ExceptionInInitializerError(e);
++        }
++    }
++
+     public void acquire() {
+     }
+@@ -62,5 +73,5 @@
+ 
+     private static <T, C extends PalettedContainerRO<T>> Codec<C> codec(Codec<T> elementCodec, Strategy<T> strategy, T defaultValue, Unpacker<T, C> unpacker) {
+-        return RecordCodecBuilder.create(
++        return RecordCodecBuilder.<PackedData<T>>create(
+                 i -> i.group(
+                         elementCodec.mapResult(ExtraCodecs.orElsePartial(defaultValue)).listOf().fieldOf("palette").forGetter(PackedData::paletteEntries),
+@@ -237,6 +248,15 @@
+     }
+ 
++    // UlyxSpigot - optimize PalettedContainer#get (non-final for delegating subclasses)
++    public PalettedContainer.Data<T> ulyx$getDataAcquire() {
++        return (PalettedContainer.Data<T>)DATA_HANDLE.getAcquire(this);
++    }
++
++    public T ulyx$getFromData(PalettedContainer.Data<T> data, int index) {
++        return this.readPalette(data, data.storage.get(index));
++    }
++
+     public T get(int index) {
+-        PalettedContainer.Data<T> data = this.data;
++        PalettedContainer.Data<T> data = (PalettedContainer.Data<T>)DATA_HANDLE.getAcquire(this);
+         return this.readPalette(data, data.storage.get(index));
+     }

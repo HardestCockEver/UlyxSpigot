@@ -1,0 +1,144 @@
+--- a/net/minecraft/world/entity/ai/goal/GoalSelector.java
++++ b/net/minecraft/world/entity/ai/goal/GoalSelector.java
+@@ -3,5 +3,4 @@
+ import ca.spottedleaf.common.util.IntegerUtil;
+ import ca.spottedleaf.moonrise.common.set.OptimizedSmallEnumSet;
+-import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
+ import java.util.EnumMap;
+ import java.util.Map;
+@@ -23,8 +22,10 @@
+     };
+     private final Map<Flag, WrappedGoal> lockedFlags = new EnumMap<>(Flag.class);
+-    private final Set<WrappedGoal> availableGoals = new ObjectLinkedOpenHashSet();
++    private final org.ulyxspigot.ulyxspigot.util.BinaryGoalSet ulyx$availableGoals = new org.ulyxspigot.ulyxspigot.util.BinaryGoalSet();
++    private final Set<WrappedGoal> availableGoals = this.ulyx$availableGoals;
+     private static final Flag[] GOAL_FLAG_VALUES = Flag.values();
+     private final OptimizedSmallEnumSet<Flag> goalTypes = new OptimizedSmallEnumSet(Flag.class);
+     private int curRate;
++    private final int[] lockedPriorities = new int[GOAL_FLAG_VALUES.length];
+ 
+     public void addGoal(int prio, Goal goal) {
+@@ -33,5 +34,9 @@
+ 
+     public void removeAllGoals(Predicate<Goal> predicate) {
+-        for (WrappedGoal availableGoal : this.availableGoals) {
++        org.ulyxspigot.ulyxspigot.util.BinaryGoalSet availableGoals = this.ulyx$availableGoals;
++        WrappedGoal[] elements = availableGoals.elements();
++
++        for (int i = 0, size = availableGoals.size(); i < size; i++) {
++            WrappedGoal availableGoal = elements[i];
+             if (predicate.test(availableGoal.getGoal()) && availableGoal.isRunning()) {
+                 availableGoal.stop();
+@@ -39,5 +44,5 @@
+         }
+ 
+-        this.availableGoals.removeIf(goal -> predicate.test(goal.getGoal()));
++        availableGoals.removeIf(goal -> predicate.test(goal.getGoal()));
+     }
+ 
+@@ -48,5 +53,9 @@
+ 
+     public boolean hasTasks() {
+-        for (WrappedGoal task : this.availableGoals) {
++        org.ulyxspigot.ulyxspigot.util.BinaryGoalSet availableGoals = this.ulyx$availableGoals;
++        WrappedGoal[] elements = availableGoals.elements();
++
++        for (int i = 0, size = availableGoals.size(); i < size; i++) {
++            WrappedGoal task = elements[i];
+             if (task.isRunning()) {
+                 return true;
+@@ -81,31 +90,68 @@
+ 
+     public void tick() {
++        org.ulyxspigot.ulyxspigot.util.BinaryGoalSet availableGoals = this.ulyx$availableGoals;
++        WrappedGoal[] elements = availableGoals.elements();
++        long disabled = this.goalTypes.getBackingSet();
++        int elemSize = availableGoals.size();
++        Map<Flag, WrappedGoal> lockedFlags = this.lockedFlags;
++        int[] lockedPriorities = this.lockedPriorities;
++        long mask = 0L;
+         ProfilerFiller profiler = Profiler.get();
+         profiler.push("goalCleanup");
+ 
+-        for (WrappedGoal goal : this.availableGoals) {
+-            if (goal.isRunning() && (goalContainsAnyFlags(goal, this.goalTypes) || !goal.canContinueToUse())) {
++        for (int i = 0; i < elemSize; i++) {
++            WrappedGoal goal = elements[i];
++            if (goal.isRunning() && ((disabled & goal.getFlags().getBackingSet()) != 0L || !goal.canContinueToUse())) {
+                 goal.stop();
+             }
+         }
+ 
+-        this.lockedFlags.entrySet().removeIf(entry -> !entry.getValue().isRunning());
++        for (int i = 0; i < GOAL_FLAG_VALUES.length; i++) {
++            Flag flag = GOAL_FLAG_VALUES[i];
++            WrappedGoal locked = lockedFlags.get(flag);
++            if (locked == null) {
++                lockedPriorities[i] = Integer.MAX_VALUE;
++            } else if (!locked.isRunning()) {
++                lockedFlags.remove(flag);
++                lockedPriorities[i] = Integer.MAX_VALUE;
++            } else {
++                lockedPriorities[i] = locked.isInterruptable() ? locked.getPriority() : Integer.MIN_VALUE;
++                mask |= 1L << i;
++            }
++        }
++
+         profiler.pop();
+         profiler.push("goalUpdate");
+ 
+-        for (WrappedGoal goal : this.availableGoals) {
+-            if (!goal.isRunning() && !goalContainsAnyFlags(goal, this.goalTypes) && goalCanBeReplacedForAllFlags(goal, this.lockedFlags) && goal.canUse()) {
+-                long flagIterator = goal.getFlags().getBackingSet();
+-                int wrappedGoalSize = goal.getFlags().size();
++        for (int i = 0; i < elemSize; i++) {
++            WrappedGoal goal = elements[i];
++            if (!goal.isRunning()) {
++                long f = goal.getFlags().getBackingSet();
++                int p = goal.getPriority();
++                if ((disabled & f) == 0L
++                    && (
++                        (f & mask) == 0L
++                            || ((f & 1L) == 0L || p < lockedPriorities[0])
++                                && ((f & 2L) == 0L || p < lockedPriorities[1])
++                                && ((f & 4L) == 0L || p < lockedPriorities[2])
++                                && ((f & 8L) == 0L || p < lockedPriorities[3])
++                                && ((f & 16L) == 0L || p < lockedPriorities[4])
++                    )
++                    && goal.canUse()) {
++                    for (long iter = f; iter != 0L; iter &= iter - 1L) {
++                        int j = Long.numberOfTrailingZeros(iter);
++                        Flag flag = GOAL_FLAG_VALUES[j];
++                        WrappedGoal locked = lockedFlags.get(flag);
++                        if (locked != null) {
++                            locked.stop();
++                        }
+ 
+-                for (int i = 0; i < wrappedGoalSize; i++) {
+-                    Flag flag = GOAL_FLAG_VALUES[Long.numberOfTrailingZeros(flagIterator)];
+-                    flagIterator ^= IntegerUtil.getTrailingBit(flagIterator);
+-                    WrappedGoal currentGoal = this.lockedFlags.getOrDefault(flag, NO_GOAL);
+-                    currentGoal.stop();
+-                    this.lockedFlags.put(flag, goal);
++                        lockedFlags.put(flag, goal);
++                        lockedPriorities[j] = goal.isInterruptable() ? goal.getPriority() : Integer.MIN_VALUE;
++                        mask |= 1L << j;
++                    }
++
++                    goal.start();
+                 }
+-
+-                goal.start();
+             }
+         }
+@@ -118,6 +164,9 @@
+         ProfilerFiller profiler = Profiler.get();
+         profiler.push("goalTick");
++        org.ulyxspigot.ulyxspigot.util.BinaryGoalSet availableGoals = this.ulyx$availableGoals;
++        WrappedGoal[] elements = availableGoals.elements();
+ 
+-        for (WrappedGoal goal : this.availableGoals) {
++        for (int i = 0, size = availableGoals.size(); i < size; i++) {
++            WrappedGoal goal = elements[i];
+             if (goal.isRunning() && (forceTickAllRunningGoals || goal.requiresUpdateEveryTick())) {
+                 goal.tick();

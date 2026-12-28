@@ -1,0 +1,66 @@
+--- a/net/minecraft/network/FriendlyByteBuf.java
++++ b/net/minecraft/network/FriendlyByteBuf.java
+@@ -341,21 +341,57 @@
+ 
+     public FriendlyByteBuf writeLongArray(long[] longs) {
+-        writeLongArray(this, longs);
++        writeLongArrayBulk(this.source, longs);
+         return this;
+     }
+ 
+     public static void writeLongArray(ByteBuf output, long[] longs) {
+-        VarInt.write(output, longs.length);
+-        writeFixedSizeLongArray(output, longs);
++        writeLongArrayBulk(output, longs);
+     }
+ 
+     public FriendlyByteBuf writeFixedSizeLongArray(long[] longs) {
+-        writeFixedSizeLongArray(this, longs);
++        writeFixedSizeLongArrayBulk(this.source, longs);
+         return this;
+     }
+ 
+     public static void writeFixedSizeLongArray(ByteBuf output, long[] longs) {
+-        for (long l : longs) {
+-            output.writeLong(l);
++        writeFixedSizeLongArrayBulk(output, longs);
++    }
++
++    private static void writeLongArrayBulk(ByteBuf target, long[] longs) {
++        VarInt.write(target, longs.length);
++        writeFixedSizeLongArrayBulk(target, longs);
++    }
++
++    private static void writeFixedSizeLongArrayBulk(ByteBuf target, long[] longs) {
++        if (longs.length == 0) {
++            return;
++        }
++
++        int maxWritableBytes = target.maxWritableBytes();
++        if (longs.length <= maxWritableBytes / Long.BYTES) {
++            int neededBytes = longs.length * Long.BYTES;
++            target.ensureWritable(neededBytes);
++            int writerIndex = target.writerIndex();
++            ByteOrder order = target.order();
++
++            if (target.hasArray()) {
++                byte[] dest = target.array();
++                int offset = target.arrayOffset() + writerIndex;
++                ByteBuffer buf = ByteBuffer.wrap(dest, offset, neededBytes).order(order);
++                buf.asLongBuffer().put(longs);
++                target.writerIndex(writerIndex + neededBytes);
++            } else if (target.nioBufferCount() == 1) {
++                ByteBuffer nioBuf = target.nioBuffer(writerIndex, neededBytes).order(order);
++                nioBuf.asLongBuffer().put(longs);
++                target.writerIndex(writerIndex + neededBytes);
++            } else {
++                ByteBuffer temp = ByteBuffer.allocate(neededBytes).order(order);
++                temp.asLongBuffer().put(longs);
++                target.writeBytes(temp);
++            }
++        } else {
++            for (long l : longs) {
++                target.writeLong(l);
++            }
+         }
+     }

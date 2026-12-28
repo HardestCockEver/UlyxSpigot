@@ -7,20 +7,45 @@
 +import org.ulyxspigot.ulyxspigot.async.UlyxAsyncDataSaving;
  
  public abstract class PlayerList {
-@@ -282,5 +284,5 @@
+@@ -165,9 +167,10 @@
+     public static final Component DUPLICATE_LOGIN_DISCONNECT_MESSAGE = Component.translatable("multiplayer.disconnect.duplicate_login");
+     private static final Logger LOGGER = LogUtils.getLogger();
+-    private static final int SEND_PLAYER_INFO_INTERVAL = 600;
++    public static final int SEND_PLAYER_INFO_INTERVAL = 600;
+     private static final SimpleDateFormat BAN_DATE_FORMAT = new SimpleDateFormat("yyyy-MM-dd 'at' HH:mm:ss z", Locale.ROOT);
+     private final MinecraftServer server;
+     private final List<ServerPlayer> players = new CopyOnWriteArrayList<>();
+     private final Map<UUID, ServerPlayer> playersByUUID = Maps.newHashMap();
++    private final ServerPlayer[][] sendAllPlayerInfoBuckets = new ServerPlayer[SEND_PLAYER_INFO_INTERVAL][];
+     private final UserBanList bans;
+     private final IpBanList ipBans;
+@@ -271,5 +274,12 @@
+         this.playersByName.put(player.getScoreboardName().toLowerCase(Locale.ROOT), player);
+         this.playersByUUID.put(player.getUUID(), player);
++        this.addToSendAllPlayerInfoBuckets(player);
+         player.suppressTrackerForLogin = true;
++        level.moonrise$getChunkTaskScheduler().chunkHolderManager.addTicketAtLevel(
++            ca.spottedleaf.moonrise.patches.chunk_system.player.RegionizedPlayerChunkLoader.PLAYER_JOIN,
++            player.chunkPosition(),
++            ca.spottedleaf.moonrise.patches.chunk_system.player.RegionizedPlayerChunkLoader.TICK_TICKET_LEVEL,
++            net.minecraft.util.Unit.INSTANCE
++        );
+         this.sendLevelInfo(player, level);
+         level.addNewPlayer(player);
+@@ -282,5 +292,5 @@
          if (player.connection.isAcceptingMessages()) {
              net.kyori.adventure.text.Component jm = playerJoinEvent.joinMessage();
 -            if (jm != null && !jm.equals(net.kyori.adventure.text.Component.empty())) {
 +            if (!UlyxConfig.isMiscDisableJoinMessage() && jm != null && !jm.equals(net.kyori.adventure.text.Component.empty())) {
                  Component joinMessage = PaperAdventure.asVanilla(jm);
                  this.server.getPlayerList().broadcastSystemMessage(joinMessage, false);
-@@ -409,4 +411,5 @@
+@@ -409,4 +419,5 @@
              return this.playerIo.load(new NameAndId(lastSingleplayerOwnerUUID, "<singleplayer owner>"));
          } else {
 +            UlyxAsyncDataSaving.awaitSave(nameAndId.id());
              return this.playerIo.load(nameAndId);
          }
-@@ -416,5 +419,10 @@
+@@ -416,5 +427,10 @@
          if (player.getBukkitEntity().isPersistent()) {
              player.lastSave = MinecraftServer.currentTick;
 -            this.playerIo.save(player);
@@ -32,21 +57,27 @@
 +
              ServerStatsCounter stats = player.getStats();
              if (stats != null) {
-@@ -429,5 +437,5 @@
+@@ -429,5 +445,5 @@
      }
  
 -    public @Nullable Component remove(ServerPlayer player) {
 +    public net.kyori.adventure.text.@Nullable Component remove(ServerPlayer player) {
          return this.remove(
              player,
-@@ -444,5 +452,5 @@
+@@ -444,5 +460,5 @@
      }
  
 -    public @Nullable Component remove(ServerPlayer player, net.kyori.adventure.text.Component leaveMessage) {
 +    public net.kyori.adventure.text.@Nullable Component remove(ServerPlayer player, net.kyori.adventure.text.Component leaveMessage) {
          BossBarTask.removeFromAll(player.getBukkitEntity());
          ServerLevel level = player.level();
-@@ -521,5 +529,7 @@
+@@ -501,4 +517,5 @@
+         this.players.remove(player);
+         this.playersByName.remove(player.getScoreboardName().toLowerCase(Locale.ROOT));
++        this.removeFromSendAllPlayerInfoBuckets(player);
+         this.server.getCustomBossEvents().onPlayerDisconnect(player);
+         UUID uuid = player.getUUID();
+@@ -521,5 +538,7 @@
  
          this.cserver.getScoreboardManager().removePlayer(player.getBukkitEntity());
 -        return playerQuitEvent.quitMessage();
@@ -55,21 +86,102 @@
 +        return UlyxConfig.isMiscDisableQuitMessage() ? null : playerQuitEvent.quitMessage();
      }
  
-@@ -747,5 +757,5 @@
+@@ -589,4 +608,5 @@
+         this.players.remove(serverPlayer);
+         this.playersByName.remove(serverPlayer.getScoreboardName().toLowerCase(Locale.ROOT));
++        this.removeFromSendAllPlayerInfoBuckets(serverPlayer);
+         serverPlayer.level().removePlayerImmediately(serverPlayer, removalReason);
+         ServerLevel level = respawnInfo.newLevel();
+@@ -632,4 +652,5 @@
+         this.playersByName.put(player.getScoreboardName().toLowerCase(Locale.ROOT), player);
+         this.playersByUUID.put(player.getUUID(), player);
++        this.addToSendAllPlayerInfoBuckets(player);
+         player.initInventoryMenu();
+         player.setHealth(player.getHealth());
+@@ -706,7 +727,7 @@
+ 
+     public void tick() {
+-        if (++this.sendAllPlayerInfoIn > 600) {
+-            for (int i = 0; i < this.players.size(); i++) {
+-                ServerPlayer target = this.players.get(i);
++        ServerPlayer[] sendAllPlayerInfoBucket = this.sendAllPlayerInfoBuckets[this.sendAllPlayerInfoIn];
++        if (sendAllPlayerInfoBucket != null) {
++            for (ServerPlayer target : sendAllPlayerInfoBucket) {
+                 target.connection
+                     .send(
+@@ -716,7 +737,56 @@
+                     );
+             }
+-
++        }
++
++        if (++this.sendAllPlayerInfoIn >= SEND_PLAYER_INFO_INTERVAL) {
+             this.sendAllPlayerInfoIn = 0;
+         }
++    }
++
++    private void addToSendAllPlayerInfoBuckets(ServerPlayer player) {
++        int bucketIndex = player.ulyx$sendAllPlayerInfoBucketIndex;
++        ServerPlayer[] bucket = this.sendAllPlayerInfoBuckets[bucketIndex];
++        if (bucket == null) {
++            this.sendAllPlayerInfoBuckets[bucketIndex] = new ServerPlayer[]{player};
++            return;
++        }
++        for (ServerPlayer existing : bucket) {
++            if (existing == player) {
++                return;
++            }
++        }
++        ServerPlayer[] updated = java.util.Arrays.copyOf(bucket, bucket.length + 1);
++        updated[bucket.length] = player;
++        this.sendAllPlayerInfoBuckets[bucketIndex] = updated;
++    }
++
++    private void removeFromSendAllPlayerInfoBuckets(ServerPlayer player) {
++        int bucketIndex = player.ulyx$sendAllPlayerInfoBucketIndex;
++        ServerPlayer[] bucket = this.sendAllPlayerInfoBuckets[bucketIndex];
++        if (bucket == null) {
++            return;
++        }
++        int matches = 0;
++        for (ServerPlayer existing : bucket) {
++            if (existing == player) {
++                matches++;
++            }
++        }
++        if (matches == 0) {
++            return;
++        }
++        int newLen = bucket.length - matches;
++        if (newLen == 0) {
++            this.sendAllPlayerInfoBuckets[bucketIndex] = null;
++            return;
++        }
++        ServerPlayer[] updated = new ServerPlayer[newLen];
++        int out = 0;
++        for (ServerPlayer existing : bucket) {
++            if (existing != player) {
++                updated[out++] = existing;
++            }
++        }
++        this.sendAllPlayerInfoBuckets[bucketIndex] = updated;
+     }
+ 
+@@ -747,5 +817,5 @@
      }
  
 -    public void broadcastMessage(@Nullable Component message, boolean overlay) {
 +    public void broadcastMessage(net.kyori.adventure.text.@Nullable Component message, boolean overlay) {
          if (message != null) {
              this.broadcastSystemMessage(PaperAdventure.asVanilla(message), overlay);
-@@ -932,4 +942,6 @@
+@@ -932,4 +1002,6 @@
      }
  
 +    private final org.ulyxspigot.ulyxspigot.async.PlayerSaveBudget ulyxSaveBudget = new org.ulyxspigot.ulyxspigot.async.PlayerSaveBudget();
 +
      public void saveAll() {
          this.saveAll(-1);
-@@ -938,4 +950,12 @@
+@@ -938,4 +1010,12 @@
      public void saveAll(int interval) {
          MCUtil.ensureMain("Save Players", () -> {
 +            long budget = UlyxConfig.playerSaveBudgetNanos();
@@ -82,3 +194,28 @@
 +            }
              int numSaved = 0;
              long now = MinecraftServer.currentTick;
+@@ -1152,23 +1232,5 @@
+     private Path locateStatsFile(GameProfile gameProfile) {
+         Path statFolder = this.server.getWorldPath(LevelResource.PLAYER_STATS_DIR);
+-        Path uuidStatsFile = statFolder.resolve(gameProfile.id() + ".json");
+-        if (Files.exists(uuidStatsFile)) {
+-            return uuidStatsFile;
+-        }
+-
+-        String playerNameStatsFile = gameProfile.name() + ".json";
+-        if (FileUtil.isValidPathSegment(playerNameStatsFile)) {
+-            Path playerNameStatsPath = statFolder.resolve(playerNameStatsFile);
+-            if (Files.isRegularFile(playerNameStatsPath)) {
+-                try {
+-                    return Files.move(playerNameStatsPath, uuidStatsFile);
+-                } catch (IOException e) {
+-                    LOGGER.warn("Failed to copy file {} to {}", playerNameStatsFile, uuidStatsFile);
+-                    return playerNameStatsPath;
+-                }
+-            }
+-        }
+-
+-        return uuidStatsFile;
++        return statFolder.resolve(gameProfile.id() + ".json");
+     }
+ 

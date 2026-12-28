@@ -9,3 +9,111 @@
 +                || org.ulyxspigot.ulyxspigot.AdaptiveWork.trackingDue(this.entity, this.trackedPlayers, this.tickCount, this.updateInterval))) {
              byte yRotn = Mth.packDegrees(this.entity.getYRot());
              byte xRotn = Mth.packDegrees(this.entity.getXRot());
+@@ -185,4 +187,5 @@
+                 long za = this.positionCodec.encodeZ(currentPosition);
+                 boolean deltaTooBig = xa < -32768L || xa > 32767L || ya < -32768L || ya > 32767L || za < -32768L || za > 32767L;
++                boolean onGroundChanged = this.wasOnGround != this.entity.onGround();
+                 if (this.forceStateResync
+                     || this.entity.getRequiresPrecisePosition()
+@@ -190,5 +193,5 @@
+                     || this.teleportDelay > 400
+                     || this.wasRiding
+-                    || this.wasOnGround != this.entity.onGround()) {
++                    || onGroundChanged) {
+                     this.wasOnGround = this.entity.onGround();
+                     this.teleportDelay = 0;
+@@ -196,35 +199,52 @@
+                     sentPosition = true;
+                     sentRotation = true;
+-                } else if ((!pos || !shouldSendRotation) && !(this.entity instanceof AbstractArrow)) {
+-                    if (pos) {
+-                        packet = new Pos(this.entity.getId(), (short)xa, (short)ya, (short)za, this.entity.onGround());
++                } else if (pos || shouldSendRotation || this.entity instanceof AbstractArrow) {
++                    if ((!pos || !shouldSendRotation) && !(this.entity instanceof AbstractArrow)) {
++                        if (pos) {
++                            packet = new Pos(this.entity.getId(), (short)xa, (short)ya, (short)za, this.entity.onGround());
++                            sentPosition = true;
++                        } else if (shouldSendRotation) {
++                            packet = new Rot(this.entity.getId(), yRotn, xRotn, this.entity.onGround());
++                            sentRotation = true;
++                        }
++                    } else {
++                        packet = new PosRot(this.entity.getId(), (short)xa, (short)ya, (short)za, yRotn, xRotn, this.entity.onGround());
+                         sentPosition = true;
+-                    } else if (shouldSendRotation) {
+-                        packet = new Rot(this.entity.getId(), yRotn, xRotn, this.entity.onGround());
+                         sentRotation = true;
+                     }
+-                } else {
+-                    packet = new PosRot(this.entity.getId(), (short)xa, (short)ya, (short)za, yRotn, xRotn, this.entity.onGround());
+-                    sentPosition = true;
+-                    sentRotation = true;
++                }
++
++                if (org.ulyxspigot.ulyxspigot.UlyxConfig.isPerformanceReduceUselessEntityMovePackets()
++                    && !onGroundChanged
++                    && this.ulyx$isUselessMoveEntityPacket(packet)) {
++                    packet = null;
++                    sentPosition = false;
++                    sentRotation = false;
+                 }
+ 
+                 if (this.entity.needsSync || this.trackDelta || this.entity instanceof LivingEntity livingEntity && livingEntity.isFallFlying()) {
+                     Vec3 movement = this.entity.getDeltaMovement();
+-                    double diff = movement.distanceToSqr(this.lastSentMovement);
+-                    if (diff > 1.0E-7 || diff > 0.0 && movement.lengthSqr() == 0.0) {
+-                        this.lastSentMovement = movement;
+-                        if (this.entity instanceof AbstractHurtingProjectile projectile) {
+-                            this.synchronizer
+-                                .sendToTrackingPlayers(
+-                                    new ClientboundBundlePacket(
+-                                        List.of(
+-                                            new ClientboundSetEntityMotionPacket(this.entity.getId(), this.lastSentMovement),
+-                                            new ClientboundProjectilePowerPacket(projectile.getId(), projectile.accelerationPower)
++                    if (movement != this.lastSentMovement) {
++                        double diff = movement.distanceToSqr(this.lastSentMovement);
++                        if (diff > 1.0E-7 || diff > 0.0 && movement.lengthSqr() == 0.0) {
++                            this.lastSentMovement = movement;
++                            if (this.entity instanceof AbstractHurtingProjectile projectile) {
++                                this.synchronizer
++                                    .sendToTrackingPlayers(
++                                        new ClientboundBundlePacket(
++                                            List.of(
++                                                new ClientboundSetEntityMotionPacket(this.entity.getId(), this.lastSentMovement),
++                                                new ClientboundProjectilePowerPacket(projectile.getId(), projectile.accelerationPower)
++                                            )
+                                         )
+-                                    )
+-                                );
+-                        } else {
+-                            this.synchronizer.sendToTrackingPlayers(new ClientboundSetEntityMotionPacket(this.entity.getId(), this.lastSentMovement));
++                                    );
++                            } else if (!org.ulyxspigot.ulyxspigot.UlyxConfig.isNetworkFilterUselessEntityMotionPackets()
++                                || (this.entity instanceof net.minecraft.world.entity.item.ItemEntity && positionChanged)
++                                || this.entity instanceof net.minecraft.world.entity.projectile.EyeOfEnder
++                                || this.entity instanceof net.minecraft.world.entity.animal.squid.Squid
++                                || this.entity instanceof net.minecraft.world.entity.projectile.ShulkerBullet
++                                || this.entity instanceof net.minecraft.world.entity.projectile.FishingHook) {
++                                this.synchronizer.sendToTrackingPlayers(new ClientboundSetEntityMotionPacket(this.entity.getId(), this.lastSentMovement));
++                            }
+                         }
+                     }
+@@ -279,4 +299,18 @@
+             this.synchronizer.sendToTrackingPlayersAndSelf(new ClientboundSetEntityMotionPacket(this.entity));
+         }
++    }
++
++    private boolean ulyx$isUselessMoveEntityPacket(@Nullable Packet<?> packet) {
++        return switch (packet) {
++            case Pos pos -> pos.getXa() == 0 && pos.getYa() == 0 && pos.getZa() == 0;
++            case PosRot posRot -> posRot.getXa() == 0
++                && posRot.getYa() == 0
++                && posRot.getZa() == 0
++                && posRot.getYRot() == Mth.unpackDegrees(this.lastSentYRot)
++                && posRot.getXRot() == Mth.unpackDegrees(this.lastSentXRot);
++            case Rot rot -> rot.getYRot() == Mth.unpackDegrees(this.lastSentYRot)
++                && rot.getXRot() == Mth.unpackDegrees(this.lastSentXRot);
++            case null, default -> false;
++        };
+     }
+ 

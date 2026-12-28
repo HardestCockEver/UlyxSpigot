@@ -1,0 +1,122 @@
+--- a/net/minecraft/world/level/chunk/LevelChunk.java
++++ b/net/minecraft/world/level/chunk/LevelChunk.java
+@@ -9,5 +9,4 @@
+ import com.destroystokyo.paper.exception.ServerInternalException;
+ import com.google.common.collect.ImmutableList;
+-import com.google.common.collect.Maps;
+ import com.google.common.collect.UnmodifiableIterator;
+ import com.mojang.logging.LogUtils;
+@@ -104,5 +103,5 @@
+         }
+     };
+-    private final Map<BlockPos, LevelChunk.RebindableTickingBlockEntityWrapper> tickersInLevel = Maps.newHashMap();
++    private final Map<BlockPos, LevelChunk.RebindableTickingBlockEntityWrapper> tickersInLevel = new it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap<>();
+     private boolean loaded;
+     private final ServerLevel level;
+@@ -265,8 +264,14 @@
+ 
+     public BlockState getBlockStateFinal(int x, int y, int z) {
+-        int sectionIndex = this.getSectionIndex(y);
+-        return sectionIndex >= 0 && sectionIndex < this.sections.length && this.sections[sectionIndex].nonEmptyBlockCount != 0
+-            ? (BlockState)this.sections[sectionIndex].getStates().get((y & 15) << 8 | (z & 15) << 4 | x & 15)
+-            : Blocks.AIR.defaultBlockState();
++        int sectionIndex = (y >> 4) - this.minSection;
++        if (sectionIndex < 0 || sectionIndex >= this.sections.length) {
++            return AIR_BLOCKSTATE;
++        } else {
++            LevelChunkSection section = this.sections[sectionIndex];
++            if (section.nonEmptyBlockCount == 0) {
++                return AIR_BLOCKSTATE;
++            }
++            return section.getStates().get((y & 15) << 8 | (z & 15) << 4 | x & 15);
++        }
+     }
+ 
+@@ -829,5 +834,5 @@
+         if (this.level.paperConfig().unsupportedSettings.ticking.blockEntities) {
+             BlockState state = blockEntity.getBlockState();
+-            BlockEntityTicker<T> ticker = state.getTicker(this.level, blockEntity.getType());
++            BlockEntityTicker<T> ticker = state.getTicker(this.level, (net.minecraft.world.level.block.entity.BlockEntityType<T>)blockEntity.getType());
+             if (ticker == null) {
+                 this.removeBlockEntityTicker(blockEntity.getBlockPos());
+@@ -857,4 +862,5 @@
+         private final T blockEntity;
+         private final BlockEntityTicker<T> ticker;
++        private final BlockPos cachedPos;
+         private boolean loggedInvalidBlockState;
+ 
+@@ -862,9 +868,10 @@
+             this.blockEntity = blockEntity;
+             this.ticker = ticker;
++            this.cachedPos = blockEntity.getBlockPos();
+         }
+ 
+         public void tick() {
+             if (!this.blockEntity.isRemoved() && this.blockEntity.hasLevel()) {
+-                BlockPos pos = this.blockEntity.getBlockPos();
++                BlockPos pos = this.cachedPos;
+                 if (LevelChunk.this.isTicking(pos)) {
+                     try {
+@@ -873,8 +880,8 @@
+                         BlockState blockState = LevelChunk.this.getBlockState(pos);
+                         if (this.blockEntity.getType().isValid(blockState)) {
+-                            this.ticker.tick(LevelChunk.this.level, this.blockEntity.getBlockPos(), blockState, this.blockEntity);
++                            this.ticker.tick(LevelChunk.this.level, pos, blockState, this.blockEntity);
+                             this.loggedInvalidBlockState = false;
+                         } else {
+-                            LevelChunk.this.removeBlockEntity(this.getPos());
++                            LevelChunk.this.removeBlockEntity(pos);
+                             if (!this.loggedInvalidBlockState) {
+                                 this.loggedInvalidBlockState = true;
+@@ -892,11 +899,11 @@
+                             "BlockEntity threw exception at %s:%s,%s,%s",
+                             MCUtil.getLevelName(LevelChunk.this.getLevel()),
+-                            this.getPos().getX(),
+-                            this.getPos().getY(),
+-                            this.getPos().getZ()
++                            this.cachedPos.getX(),
++                            this.cachedPos.getY(),
++                            this.cachedPos.getZ()
+                         );
+                         LevelChunk.LOGGER.error(msg, t);
+                         LevelChunk.this.level.getCraftServer().getPluginManager().callEvent(new ServerExceptionEvent(new ServerInternalException(msg, t)));
+-                        LevelChunk.this.removeBlockEntity(this.getPos());
++                        LevelChunk.this.removeBlockEntity(this.cachedPos);
+                     }
+                 }
+@@ -909,5 +916,5 @@
+ 
+         public BlockPos getPos() {
+-            return this.blockEntity.getBlockPos();
++            return this.cachedPos;
+         }
+ 
+@@ -935,11 +942,15 @@
+     private static class RebindableTickingBlockEntityWrapper implements TickingBlockEntity {
+         private TickingBlockEntity ticker;
++        private BlockPos cachedPos;
++        private @Nullable BlockEntity blockEntityReference;
+ 
+         private RebindableTickingBlockEntityWrapper(TickingBlockEntity ticker) {
+-            this.ticker = ticker;
++            this.rebind(ticker);
+         }
+ 
+         private void rebind(TickingBlockEntity ticker) {
+             this.ticker = ticker;
++            this.cachedPos = ticker.getPos();
++            this.blockEntityReference = ticker instanceof LevelChunk.BoundTickingBlockEntity<?> bound ? bound.blockEntity : null;
+         }
+ 
+@@ -949,9 +960,9 @@
+ 
+         public boolean isRemoved() {
+-            return this.ticker.isRemoved();
++            return this.blockEntityReference != null ? this.blockEntityReference.isRemoved() : this.ticker.isRemoved();
+         }
+ 
+         public BlockPos getPos() {
+-            return this.ticker.getPos();
++            return this.cachedPos;
+         }
+ 

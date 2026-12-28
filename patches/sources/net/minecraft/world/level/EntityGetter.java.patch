@@ -1,0 +1,17 @@
+--- a/net/minecraft/world/level/EntityGetter.java
++++ b/net/minecraft/world/level/EntityGetter.java
+@@ -110,9 +110,12 @@
+         double best = -1.0;
+         Player result = null;
++        double rangeSqr = range < 0.0 ? -1.0 : range * range;
++        List<? extends Player> players = this.players();
+ 
+-        for (Player player : this.players()) {
++        for (int i = 0; i < players.size(); i++) {
++            Player player = players.get(i);
+             if (predicate == null || predicate.test(player)) {
+                 double dist = player.distanceToSqr(x, y, z);
+-                if ((range < 0.0 || dist < range * range) && (best == -1.0 || dist < best)) {
++                if ((range < 0.0 || dist < rangeSqr) && (best == -1.0 || dist < best)) {
+                     best = dist;
+                     result = player;

@@ -1,0 +1,38 @@
+--- a/net/minecraft/advancements/triggers/InventoryChangeTrigger.java
++++ b/net/minecraft/advancements/triggers/InventoryChangeTrigger.java
+@@ -27,4 +27,12 @@
+ 
+     public void trigger(ServerPlayer player, Inventory inventory, ItemStack changedItem) {
++        if (org.ulyxspigot.ulyxspigot.UlyxConfig.isPerformanceDisableCriterionTrigger()) {
++            return;
++        }
++        var listeners = player.getAdvancements().getTriggerMapForType(this);
++        if (listeners == null || listeners.isEmpty()) {
++            return;
++        }
++
+         int slotsFull = 0;
+         int slotsEmpty = 0;
+@@ -43,9 +51,21 @@
+         }
+ 
+-        this.trigger(player, inventory, changedItem, slotsFull, slotsEmpty, slotsOccupied);
++        this.trigger(player, inventory, changedItem, slotsFull, slotsEmpty, slotsOccupied, listeners);
+     }
+ 
+     private void trigger(ServerPlayer player, Inventory inventory, ItemStack changedItem, int slotsFull, int slotsEmpty, int slotsOccupied) {
+         this.trigger(player, t -> t.matches(inventory, changedItem, slotsFull, slotsEmpty, slotsOccupied));
++    }
++
++    private void trigger(
++        ServerPlayer player,
++        Inventory inventory,
++        ItemStack changedItem,
++        int slotsFull,
++        int slotsEmpty,
++        int slotsOccupied,
++        java.util.Map<net.minecraft.server.PlayerAdvancements.TriggerInstanceKey, InventoryChangeTrigger.TriggerInstance> listeners
++    ) {
++        this.trigger(player, t -> t.matches(inventory, changedItem, slotsFull, slotsEmpty, slotsOccupied), listeners);
+     }
+ 

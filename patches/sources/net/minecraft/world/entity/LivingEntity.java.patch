@@ -88,14 +88,94 @@
 +        this.equipmentUpdatePending = true;
          this.locatorBarIcon = (Icon)input.read("locator_bar_icon", Icon.CODEC).orElseGet(Icon::new);
          this.currentImpulseContextResetGraceTime = input.getIntOr("current_impulse_context_reset_grace_time", 0);
-@@ -1547,5 +1571,5 @@
+@@ -1034,27 +1058,29 @@
+     protected void tickEffects() {
+         if (this.level() instanceof ServerLevel serverLevel) {
+-            Iterator<Holder<MobEffect>> iterator = this.activeEffects.keySet().iterator();
+-            this.tickingEffects = true;
+-
+-            try {
+-                while (iterator.hasNext()) {
+-                    Holder<MobEffect> mobEffect = iterator.next();
+-                    MobEffectInstance effect = this.activeEffects.get(mobEffect);
+-                    if (!effect.tickServer(serverLevel, this, () -> this.onEffectUpdated(effect, true, null))) {
+-                        EntityPotionEffectEvent event = CraftEventFactory.callEntityPotionEffectChangeEvent(
+-                            this, effect, null, org.bukkit.event.entity.EntityPotionEffectEvent.Cause.EXPIRATION
+-                        );
+-                        if (!event.isCancelled()) {
+-                            iterator.remove();
+-                            this.onEffectsRemoved(List.of(effect));
++            if (!this.activeEffects.isEmpty()) {
++                Iterator<Holder<MobEffect>> iterator = this.activeEffects.keySet().iterator();
++                this.tickingEffects = true;
++
++                try {
++                    while (iterator.hasNext()) {
++                        Holder<MobEffect> mobEffect = iterator.next();
++                        MobEffectInstance effect = this.activeEffects.get(mobEffect);
++                        if (!effect.tickServer(serverLevel, this, () -> this.onEffectUpdated(effect, true, null))) {
++                            EntityPotionEffectEvent event = CraftEventFactory.callEntityPotionEffectChangeEvent(
++                                this, effect, null, org.bukkit.event.entity.EntityPotionEffectEvent.Cause.EXPIRATION
++                            );
++                            if (!event.isCancelled()) {
++                                iterator.remove();
++                                this.onEffectsRemoved(List.of(effect));
++                            }
++                        } else if (effect.getDuration() % 600 == 0) {
++                            this.onEffectUpdated(effect, false, null);
+                         }
+-                    } else if (effect.getDuration() % 600 == 0) {
+-                        this.onEffectUpdated(effect, false, null);
+                     }
+-                }
+-            } catch (ConcurrentModificationException var6) {
+-            }
+-
+-            this.tickingEffects = false;
++                } catch (ConcurrentModificationException var6) {
++                }
++
++                this.tickingEffects = false;
++            }
+ 
+             Runnable task;
+@@ -1140,12 +1166,11 @@
+ 
+         if (targetingEntity != null) {
+-            ItemStack itemStack = this.getItemBySlot(EquipmentSlot.HEAD);
+-            if (targetingEntity.is(EntityTypes.SKELETON) && itemStack.is(Items.SKELETON_SKULL)) {
++            if (targetingEntity.is(EntityTypes.SKELETON) && this.getItemBySlot(EquipmentSlot.HEAD).is(Items.SKELETON_SKULL)) {
+                 visibilityPercent *= targetingEntity.level().purpurConfig.skeletonHeadVisibilityPercent;
+-            } else if (targetingEntity.is(EntityTypes.ZOMBIE) && itemStack.is(Items.ZOMBIE_HEAD)) {
++            } else if (targetingEntity.is(EntityTypes.ZOMBIE) && this.getItemBySlot(EquipmentSlot.HEAD).is(Items.ZOMBIE_HEAD)) {
+                 visibilityPercent *= targetingEntity.level().purpurConfig.zombieHeadVisibilityPercent;
+-            } else if ((targetingEntity.is(EntityTypes.PIGLIN) || targetingEntity.is(EntityTypes.PIGLIN_BRUTE)) && itemStack.is(Items.PIGLIN_HEAD)) {
++            } else if ((targetingEntity.is(EntityTypes.PIGLIN) || targetingEntity.is(EntityTypes.PIGLIN_BRUTE)) && this.getItemBySlot(EquipmentSlot.HEAD).is(Items.PIGLIN_HEAD)) {
+                 visibilityPercent *= targetingEntity.level().purpurConfig.piglinHeadVisibilityPercent;
+-            } else if (targetingEntity.is(EntityTypes.CREEPER) && itemStack.is(Items.CREEPER_HEAD)) {
++            } else if (targetingEntity.is(EntityTypes.CREEPER) && this.getItemBySlot(EquipmentSlot.HEAD).is(Items.CREEPER_HEAD)) {
+                 visibilityPercent *= targetingEntity.level().purpurConfig.creeperHeadVisibilityPercent;
+             }
+@@ -1231,9 +1256,9 @@
+ 
+     public boolean hasEffect(Holder<MobEffect> effect) {
+-        return this.activeEffects.containsKey(effect);
++        return !this.activeEffects.isEmpty() && this.activeEffects.containsKey(effect);
+     }
+ 
+     public @Nullable MobEffectInstance getEffect(Holder<MobEffect> effect) {
+-        return this.activeEffects.get(effect);
++        return this.activeEffects.isEmpty() ? null : this.activeEffects.get(effect);
+     }
+ 
+@@ -1547,5 +1572,5 @@
          float originalDamage = damage;
          ItemStack itemInUse = this.getUseItem();
 -        float damageBlocked = this.applyItemBlocking(level, source, damage, true);
 +        float damageBlocked = UlyxConfig.isCombatDisableShieldEffectiveness() ? 0.0F : this.applyItemBlocking(level, source, damage, true);
          boolean blocked = damageBlocked > 0.0F;
          if (Float.isNaN(damage) || Float.isInfinite(damage)) {
-@@ -1731,4 +1755,8 @@
+@@ -1731,4 +1756,8 @@
          }
  
 +        if (this.isLegacySwordBlocking()) {
@@ -104,7 +184,7 @@
 +
          ItemStack blockingWith = this.getItemBlockingWith();
          if (blockingWith == null) {
-@@ -1742,5 +1770,28 @@
+@@ -1742,5 +1771,28 @@
      }
  
 +    private boolean isLegacySwordBlocking() {
@@ -133,7 +213,7 @@
 +
          Vec3 sourcePosition = source.getSourcePosition();
          double angle;
-@@ -1754,19 +1805,26 @@
+@@ -1754,19 +1806,26 @@
          }
  
 -        BlocksAttacks blocksAttacks = (BlocksAttacks)this.getItemBlockingWith().get(DataComponents.BLOCKS_ATTACKS);
@@ -172,7 +252,7 @@
 +                    }
                  }
              }
-@@ -1792,8 +1850,18 @@
+@@ -1792,8 +1851,18 @@
          Entity sourceEntity = source.getEntity();
          if (sourceEntity instanceof Player playerSource) {
 -            this.setLastHurtByPlayer(playerSource, this.level().purpurConfig.mobLastHurtByPlayerTime);
@@ -193,7 +273,7 @@
 +                );
              } else {
                  this.lastHurtByPlayer = null;
-@@ -2157,5 +2225,16 @@
+@@ -2157,5 +2226,16 @@
          io.papermc.paper.event.entity.EntityKnockbackEvent.Cause eventCause
      ) {
 -        power *= 1.0 - this.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE);
@@ -211,7 +291,7 @@
 +        power *= 1.0 - knockbackResistance;
          Vec3 deltaMovement = this.getDeltaMovement();
  
-@@ -2496,10 +2575,26 @@
+@@ -2496,10 +2576,26 @@
          float hardHatModifier = ((Double)hardHat.apply((double)damage)).floatValue();
          damage += hardHatModifier;
 -        com.google.common.base.Function<Double, Double> blocking = mod -> !this.canBlockAttack(damagesource, mod.floatValue())
@@ -242,7 +322,7 @@
 +        };
          float armorModifier = ((Double)armor.apply((double)damage)).floatValue();
          damage += armorModifier;
-@@ -2518,5 +2613,13 @@
+@@ -2518,5 +2614,13 @@
          float resistanceModifier = ((Double)resistance.apply((double)damage)).floatValue();
          damage += resistanceModifier;
 -        com.google.common.base.Function<Double, Double> magic = mod -> -(mod - this.getDamageAfterMagicAbsorb(damagesource, mod.floatValue()));
@@ -257,7 +337,7 @@
 +        };
          float magicModifier = ((Double)magic.apply((double)damage)).floatValue();
          damage += magicModifier;
-@@ -3498,5 +3601,7 @@
+@@ -3498,5 +3602,7 @@
              }
  
 -            this.detectEquipmentUpdates();
@@ -266,7 +346,7 @@
 +            }
              if (this.tickCount % 20 == 0) {
                  this.getCombatTracker().recheckStatus();
-@@ -3619,5 +3724,11 @@
+@@ -3619,5 +3725,11 @@
      }
  
 +    private boolean isMobTickDue(int interval) {
@@ -278,7 +358,7 @@
 +        this.equipmentUpdatePending = false;
          Map<EquipmentSlot, ItemStack> changedItems = this.collectEquipmentChanges(this.lastEquipmentItems);
          if (changedItems != null) {
-@@ -3868,5 +3979,7 @@
+@@ -3868,5 +3980,7 @@
          }
  
 -        this.pushEntities();
@@ -287,7 +367,7 @@
 +        }
          profiler.pop();
          if (this.xo != this.getX() || this.yo != this.getY() || this.zo != this.getZ() || this.yRotO != this.getYRot() || this.xRotO != this.getXRot()) {
-@@ -3899,5 +4012,8 @@
+@@ -3899,5 +4013,8 @@
          }
  
 -        if (this.level() instanceof ServerLevel serverLevel && this.isSensitiveToWater() && this.isInWaterOrRain()) {
@@ -297,14 +377,14 @@
 +            && this.isInWaterOrRain()) {
              this.hurtServer(serverLevel, this.damageSources().drown(), 1.0F);
          }
-@@ -3996,5 +4112,5 @@
+@@ -3996,5 +4113,5 @@
  
      protected void pushEntities() {
 -        if (this.isPushable()) {
 +        if (!UlyxConfig.isBehaviorDisableEntityCollisions() && this.isPushable()) {
              Team team = this.getTeam();
              if (team == null || team.getCollisionRule() != CollisionRule.NEVER) {
-@@ -4139,7 +4255,29 @@
+@@ -4139,7 +4256,29 @@
          Vec3 from = new Vec3(this.getX(), this.getEyeY(), this.getZ());
          Vec3 to = new Vec3(target.getX(), eyeHeight, target.getZ());
 -        return !(to.distanceToSqr(from) > Mth.square(128.0))
@@ -335,5 +415,12 @@
 +        int minZ = Mth.floor(Math.min(from.z, to.z) - margin), maxZ = Mth.floor(Math.max(from.z, to.z) + margin);
 +        return (maxX - minX + 1) * (maxY - minY + 1) * (maxZ - minZ + 1) <= 12
 +            && this.isClearVolume(minX, minY, minZ, maxX, maxY, maxZ, true);
+     }
+ 
+@@ -4175,5 +4314,5 @@
+     @Override
+     public boolean canCollideWithBukkit(Entity entity) {
+-        return this.isPushable() && this.collides != this.collidableExemptions.contains(entity.getUUID());
++        return this.isPushable() && this.collides != (!this.collidableExemptions.isEmpty() && this.collidableExemptions.contains(entity.getUUID()));
      }
  

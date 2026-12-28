@@ -35,6 +35,11 @@ network:
   # Enables TCP Fast Open on the server listener socket.
   # Recommended value: false
   tcp-fast-open: false
+  # Uses Netty lazyExecute for non-flushed packets to reduce event-loop wakeups.
+  # Keep false if using ProtocolLib or plugins expecting immediate pipeline execution.
+  optimize-non-flush-packet-sending: false
+  # Opt-in safe ClientboundSetEntityMotionPacket filter suppressing redundant motion packets.
+  filter-useless-entity-motion-packets: false
 
 anti-xray:
   block-entities:
@@ -363,6 +368,10 @@ fixes:
   disableSavingFireworks: true
   # Locks the current operator list - prevents new ones from being added.
   lockOpSystem: false
+  # Caps retained CombatTracker entries to prevent unbounded memory growth (MC-301114).
+  mc-301114-combat-tracker-memory-leak: true
+  # Maximum number of entries retained per CombatTracker when the MC-301114 fix is enabled (minimum 16).
+  mc-301114-max-combat-entries: 1024
 
 
 limiters:
@@ -438,6 +447,10 @@ sounds:
 
 
 performance:
+  # Skip map item data updates when no custom CraftMapRenderer is registered.
+  skip-map-item-data-updates-without-craft-renderer: true
+  # Skip redundant entity move packets when quantized position and rotation deltas are zero.
+  reduce-useless-entity-move-packets: true
   # Slow distant idle animal updates; use the closest tracking player.
   adaptive-entity-tracking: false
   # Reduce goal searches for distant idle animals at >= 45 average MSPT.

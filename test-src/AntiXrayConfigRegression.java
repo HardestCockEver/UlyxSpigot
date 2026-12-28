@@ -401,6 +401,7 @@ public final class AntiXrayConfigRegression {
         field(LevelChunk.class, "level").set(chunk, level);
         field(ChunkAccess.class, "chunkPos").set(chunk, pos);
         field(ChunkAccess.class, "levelHeightAccessor").set(chunk, LevelHeightAccessor.create(minY, height));
+            field(LevelChunk.class, "minSection").setInt(chunk, minY >> 4);
         field(ChunkAccess.class, "sections").set(chunk, sections);
         field(ChunkAccess.class, "blockEntities").set(chunk, new LinkedHashMap<>());
         return chunk;

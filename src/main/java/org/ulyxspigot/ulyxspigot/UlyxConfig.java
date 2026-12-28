@@ -38,6 +38,7 @@ public final class UlyxConfig {
    private static final int CURRENT_CONFIG_VERSION = 2;
    private static final File CONFIG_FILE = new File("ulyxspigot", "ulyxspigot.yml");
    private static final Object LOAD_LOCK = new Object();
+   private static final Object CACHE_LOCK = new Object();
    private static volatile boolean loaded;
    private static volatile boolean asyncSystemsConfigured;
    private static YamlConfiguration config;
@@ -76,6 +77,8 @@ public final class UlyxConfig {
    private static boolean asyncWorldTickingEnabled = false;
    private static int asyncWorldTickingThreads = 0;
    private static boolean networkTcpFastOpen = false;
+   private static volatile boolean networkOptimizeNonFlushPacketSending = false;
+   private static volatile boolean networkFilterUselessEntityMotionPackets = false;
    private static volatile boolean antiXrayBlockEntitiesEnabled = false;
    private static List<String> antiXrayBlockEntitiesTypes = BlockEntityShield.DEFAULT_TYPES;
    private static volatile Set<String> antiXrayBlockEntitiesTypeKeys = normalizeRegistryKeys(BlockEntityShield.DEFAULT_TYPES);
@@ -181,6 +184,8 @@ public final class UlyxConfig {
    private static boolean fixesDisableSavingSnowballs = true;
    private static boolean fixesDisableSavingFireworks = true;
    private static boolean fixesLockOpSystem = false;
+   private static volatile boolean fixesMc301114CombatTrackerLeak = true;
+   private static volatile int fixesMc301114MaxCombatEntries = 1024;
    private static boolean limitersRedstoneEnabled = false;
    private static int limitersRedstoneMaxRedstonePerTick = 2000;
    private static int limitersRedstoneMaxPistonPerTick = 2000;
@@ -255,6 +260,8 @@ public final class UlyxConfig {
    public static volatile long chunkSendBudgetNanos;
    private static volatile boolean dirtyInventoryTracking;
    private static volatile long playerSaveBudgetNanos;
+   private static volatile boolean performanceSkipMapItemDataUpdates = true;
+   private static volatile boolean performanceReduceUselessEntityMovePackets = true;
 
    public static int idleHopperMaxTicks() { return idleHopperMaxTicks; }
    public static int idleFurnaceMaxTicks() { return idleFurnaceMaxTicks; }
@@ -268,6 +275,19 @@ public final class UlyxConfig {
    public static boolean isItemMergePrefilterEnabled() { return itemMergePrefilter; }
    public static boolean isSkipExhaustedMergeScansEnabled() { return skipExhaustedMergeScans; }
    public static boolean useFastPacketFilters() { return fastPacketFilters; }
+   public static boolean isPerformanceSkipMapItemDataUpdates() {
+      if (!loaded) {
+         ensureLoaded();
+      }
+      return performanceSkipMapItemDataUpdates;
+   }
+
+   public static boolean isPerformanceReduceUselessEntityMovePackets() {
+      if (!loaded) {
+         ensureLoaded();
+      }
+      return performanceReduceUselessEntityMovePackets;
+   }
    public static ParticlePolicy particlePolicy() { return particlePolicy; }
 
    public record MiningAlertsPolicy(
@@ -426,10 +446,13 @@ public final class UlyxConfig {
    private static int behaviorStructuresStrongholdMaxYLevel = 321;
    private static List<String> loadChunksEntities = List.of("EXAMPLE");
    private static Set<String> loadChunksEntitiesSet = Set.of();
+   private static volatile boolean hasLoadChunksEntities = false;
+   private static volatile Set<net.minecraft.world.entity.EntityType<?>> resolvedLoadChunksEntityTypes = null;
    private static List<String> waterSensitiveEntities = List.of("EXAMPLE");
    private static Set<String> waterSensitiveEntitiesSet = Set.of();
    private static List<String> entityUpdateInterval = List.of("PLAYER:2");
    private static Map<String, Integer> entityUpdateIntervalByType = Map.of();
+   private static volatile it.unimi.dsi.fastutil.objects.Reference2IntMap<net.minecraft.world.entity.EntityType<?>> resolvedEntityUpdateIntervals = null;
    private static boolean disableGrassLightChecks = true;
    private static boolean disableSnowLightChecks = true;
    private static boolean disableSpawnerLightChecks = true;
@@ -622,6 +645,8 @@ public final class UlyxConfig {
       asyncPacketSendingEnabled = getBoolean("asynchronous.packet-sending.enabled", false);
       asyncWorldTickingEnabled = getBoolean("performance.collect-world-mspt", asyncWorldTickingEnabled);
       networkTcpFastOpen = getBoolean("network.tcp-fast-open", networkTcpFastOpen);
+      networkOptimizeNonFlushPacketSending = getBoolean("network.optimize-non-flush-packet-sending", networkOptimizeNonFlushPacketSending);
+      networkFilterUselessEntityMotionPackets = getBoolean("network.filter-useless-entity-motion-packets", networkFilterUselessEntityMotionPackets);
       antiXrayBlockEntitiesEnabled = getBoolean("anti-xray.block-entities.enabled", false);
       antiXrayBlockEntitiesTypes = List.copyOf(getStringList("anti-xray.block-entities.types", BlockEntityShield.DEFAULT_TYPES));
       antiXrayBlockEntitiesTypeKeys = normalizeRegistryKeys(antiXrayBlockEntitiesTypes);
@@ -678,6 +703,8 @@ public final class UlyxConfig {
       fixesDisableSavingSnowballs = getBoolean("fixes.disableSavingSnowballs", fixesDisableSavingSnowballs);
       fixesDisableSavingFireworks = getBoolean("fixes.disableSavingFireworks", fixesDisableSavingFireworks);
       fixesLockOpSystem = getBoolean("fixes.lockOpSystem", fixesLockOpSystem);
+      fixesMc301114CombatTrackerLeak = getBoolean("fixes.mc-301114-combat-tracker-memory-leak", fixesMc301114CombatTrackerLeak);
+      fixesMc301114MaxCombatEntries = Math.max(16, getInt("fixes.mc-301114-max-combat-entries", fixesMc301114MaxCombatEntries));
       miningAlertsPolicy = new MiningAlertsPolicy(
          getBoolean("anti-xray.mining-alerts.enabled", false),
          getInt("anti-xray.mining-alerts.window-seconds", 300),
@@ -759,6 +786,12 @@ public final class UlyxConfig {
       blockInterval = Math.clamp(getInt("performance.ticking.world.ticksBetweenBlockTicking", 1), 1, 20);
       eventInterval = Math.clamp(getInt("performance.ticking.world.ticksBetweenBlockEvents", 1), 1, 20);
       gg.pufferfish.pufferfish.simd.ImagePalette.setEnabled(getBoolean("performance.map-palette-deduplication", false));
+      performanceSkipMapItemDataUpdates = getBoolean(
+         "performance.skip-map-item-data-updates-without-craft-renderer", performanceSkipMapItemDataUpdates
+      );
+      performanceReduceUselessEntityMovePackets = getBoolean(
+         "performance.reduce-useless-entity-move-packets", performanceReduceUselessEntityMovePackets
+      );
       itemMergePrefilter = getBoolean("performance.item-merge-prefilter", true);
       skipExhaustedMergeScans = getBoolean("performance.skip-exhausted-merge-scans", true);
       fastPacketFilters = getBoolean("performance.fast-packet-filters", true);
@@ -874,6 +907,11 @@ public final class UlyxConfig {
       loadChunksEntitiesSet = parseEntityTypeSet(loadChunksEntities, "load-chunks.entities");
       waterSensitiveEntitiesSet = parseEntityTypeSet(waterSensitiveEntities, "water-sensitive.entities");
       entityUpdateIntervalByType = parseEntityUpdateIntervals(entityUpdateInterval);
+      synchronized (CACHE_LOCK) {
+         hasLoadChunksEntities = hasActiveEntityEntries(loadChunksEntitiesSet);
+         resolvedLoadChunksEntityTypes = null;
+         resolvedEntityUpdateIntervals = null;
+      }
       disableGrassLightChecks = getBoolean("disableGrassLightChecks", disableGrassLightChecks);
       disableSnowLightChecks = getBoolean("disableSnowLightChecks", disableSnowLightChecks);
       disableSpawnerLightChecks = getBoolean("disableSpawnerLightChecks", disableSpawnerLightChecks);
@@ -1006,6 +1044,20 @@ public final class UlyxConfig {
    public static boolean isNetworkTcpFastOpen() {
       ensureLoaded();
       return networkTcpFastOpen;
+   }
+
+   public static boolean isNetworkOptimizeNonFlushPacketSending() {
+      if (!loaded) {
+         ensureLoaded();
+      }
+      return networkOptimizeNonFlushPacketSending;
+   }
+
+   public static boolean isNetworkFilterUselessEntityMotionPackets() {
+      if (!loaded) {
+         ensureLoaded();
+      }
+      return networkFilterUselessEntityMotionPackets;
    }
 
    public static boolean isExperimentalReducePlayerChunkSourceUpdates() {
@@ -1161,6 +1213,20 @@ public final class UlyxConfig {
    public static boolean isFixesLockOpSystem() {
       ensureLoaded();
       return fixesLockOpSystem;
+   }
+
+   public static boolean isFixesMc301114CombatTrackerLeak() {
+      if (!loaded) {
+         ensureLoaded();
+      }
+      return fixesMc301114CombatTrackerLeak;
+   }
+
+   public static int getFixesMc301114MaxCombatEntries() {
+      if (!loaded) {
+         ensureLoaded();
+      }
+      return fixesMc301114MaxCombatEntries;
    }
 
    public static boolean isLimitersRedstoneEnabled() {
@@ -1713,6 +1779,39 @@ public final class UlyxConfig {
       return entityUpdateInterval;
    }
 
+   public static boolean hasLoadChunksEntities() {
+      if (!loaded) {
+         ensureLoaded();
+      }
+      return hasLoadChunksEntities;
+   }
+
+   public static boolean isLoadChunksEntity(net.minecraft.world.entity.EntityType<?> type) {
+      if (!loaded) {
+         ensureLoaded();
+      }
+      if (!hasLoadChunksEntities || type == null) {
+         return false;
+      }
+      Set<net.minecraft.world.entity.EntityType<?>> cached = resolvedLoadChunksEntityTypes;
+      if (cached == null) {
+         synchronized (CACHE_LOCK) {
+            cached = resolvedLoadChunksEntityTypes;
+            if (cached == null) {
+               cached = resolveLoadChunksEntityTypes(loadChunksEntitiesSet);
+               if (cached != null) {
+                  resolvedLoadChunksEntityTypes = cached;
+               }
+            }
+         }
+      }
+      if (cached == null) {
+         net.minecraft.resources.Identifier key = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(type);
+         return matchesConfiguredEntityKey(key, loadChunksEntitiesSet);
+      }
+      return cached.contains(type);
+   }
+
    public static boolean isLoadChunksEntity(String entityType) {
       ensureLoaded();
       return entityType == null ? false : loadChunksEntitiesSet.contains(entityType.toUpperCase(Locale.ROOT));
@@ -1723,9 +1822,121 @@ public final class UlyxConfig {
       return entityType == null ? false : waterSensitiveEntitiesSet.contains(entityType.toUpperCase(Locale.ROOT));
    }
 
+   public static int getEntityUpdateIntervalFor(net.minecraft.world.entity.EntityType<?> type, int defaultInterval) {
+      if (!loaded) {
+         ensureLoaded();
+      }
+      if (type == null) {
+         return defaultInterval;
+      }
+      it.unimi.dsi.fastutil.objects.Reference2IntMap<net.minecraft.world.entity.EntityType<?>> cached = resolvedEntityUpdateIntervals;
+      if (cached == null) {
+         synchronized (CACHE_LOCK) {
+            cached = resolvedEntityUpdateIntervals;
+            if (cached == null) {
+               cached = resolveEntityUpdateIntervals(entityUpdateIntervalByType);
+               if (cached != null) {
+                  resolvedEntityUpdateIntervals = cached;
+               }
+            }
+         }
+      }
+      if (cached == null) {
+         net.minecraft.resources.Identifier key = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(type);
+         if (key == null) {
+            return defaultInterval;
+         }
+         Integer full = entityUpdateIntervalByType.get(key.toString().toUpperCase(Locale.ROOT));
+         if (full != null) {
+            return full.intValue();
+         }
+         return net.minecraft.resources.Identifier.DEFAULT_NAMESPACE.equals(key.getNamespace())
+            ? entityUpdateIntervalByType.getOrDefault(key.getPath().toUpperCase(Locale.ROOT), defaultInterval)
+            : defaultInterval;
+      }
+      int interval = cached.getInt(type);
+      return interval >= 1 ? interval : defaultInterval;
+   }
+
    public static int getEntityUpdateIntervalFor(String entityType, int defaultInterval) {
       ensureLoaded();
       return entityType == null ? defaultInterval : entityUpdateIntervalByType.getOrDefault(entityType.toUpperCase(Locale.ROOT), defaultInterval);
+   }
+
+   private static boolean matchesConfiguredEntityKey(net.minecraft.resources.Identifier key, Set<String> configured) {
+      if (key == null) {
+         return false;
+      }
+      if (configured.contains(key.toString().toUpperCase(Locale.ROOT))) {
+         return true;
+      }
+      return net.minecraft.resources.Identifier.DEFAULT_NAMESPACE.equals(key.getNamespace())
+         && configured.contains(key.getPath().toUpperCase(Locale.ROOT));
+   }
+
+   private static boolean hasActiveEntityEntries(Set<String> entries) {
+      if (entries == null || entries.isEmpty()) {
+         return false;
+      }
+      for (String entry : entries) {
+         if (entry != null && !entry.isBlank() && !"EXAMPLE".equalsIgnoreCase(entry)) {
+            return true;
+         }
+      }
+      return false;
+   }
+
+   private static Set<net.minecraft.world.entity.EntityType<?>> resolveLoadChunksEntityTypes(Set<String> configured) {
+      if (configured == null || configured.isEmpty()) {
+         return Set.of();
+      }
+      if (net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.size() == 0) {
+         return null;
+      }
+      it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet<net.minecraft.world.entity.EntityType<?>> resolved =
+         new it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet<>();
+      for (net.minecraft.world.entity.EntityType<?> entityType : net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE) {
+         net.minecraft.resources.Identifier key = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(entityType);
+         if (matchesConfiguredEntityKey(key, configured)) {
+            resolved.add(entityType);
+         }
+      }
+      if (resolved.isEmpty()) {
+         return Set.of();
+      }
+      resolved.trim();
+      return resolved;
+   }
+
+   private static it.unimi.dsi.fastutil.objects.Reference2IntMap<net.minecraft.world.entity.EntityType<?>> resolveEntityUpdateIntervals(
+      Map<String, Integer> configured
+   ) {
+      if (configured == null || configured.isEmpty()) {
+         it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap<net.minecraft.world.entity.EntityType<?>> empty =
+            new it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap<>(0);
+         empty.defaultReturnValue(-1);
+         return empty;
+      }
+      if (net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.size() == 0) {
+         return null;
+      }
+      it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap<net.minecraft.world.entity.EntityType<?>> resolved =
+         new it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap<>(configured.size());
+      resolved.defaultReturnValue(-1);
+      for (net.minecraft.world.entity.EntityType<?> entityType : net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE) {
+         net.minecraft.resources.Identifier key = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(entityType);
+         if (key != null) {
+            Integer interval = configured.get(key.toString().toUpperCase(Locale.ROOT));
+            if (interval == null && net.minecraft.resources.Identifier.DEFAULT_NAMESPACE.equals(key.getNamespace())) {
+               interval = configured.get(key.getPath().toUpperCase(Locale.ROOT));
+            }
+            if (interval != null) {
+               resolved.put(entityType, interval.intValue());
+            }
+         }
+      }
+      resolved.trim();
+      return resolved;
    }
 
    public static boolean isDisableGrassLightChecks() {

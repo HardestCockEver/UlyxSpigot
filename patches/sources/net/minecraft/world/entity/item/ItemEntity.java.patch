@@ -1,6 +1,6 @@
 --- a/net/minecraft/world/entity/item/ItemEntity.java
 +++ b/net/minecraft/world/entity/item/ItemEntity.java
-@@ -47,4 +47,7 @@
+@@ -49,4 +49,7 @@
  import org.bukkit.event.player.PlayerPickupItemEvent;
  import org.jspecify.annotations.Nullable;
 +import org.ulyxspigot.ulyxspigot.UlyxConfig;
@@ -8,13 +8,13 @@
 +import org.ulyxspigot.ulyxspigot.limiters.UlyxItemMergeLimiter;
  
  public class ItemEntity extends Entity implements TraceableEntity {
-@@ -149,4 +152,5 @@
+@@ -155,4 +158,5 @@
              this.discard(Cause.DESPAWN);
          } else {
 +            boolean firstTick = this.firstTick;
              super.tick();
              if (this.pickupDelay > 0 && this.pickupDelay != 32767) {
-@@ -169,5 +173,13 @@
+@@ -175,5 +179,13 @@
                  this.noPhysics = false;
              } else {
 -                this.noPhysics = !this.level().noCollision(this, this.getBoundingBox().deflate(1.0E-7));
@@ -29,7 +29,7 @@
 +                this.noPhysics = checkStuck && !this.level().noCollision(this, this.getBoundingBox().deflate(1.0E-7));
                  if (this.noPhysics) {
                      this.moveTowardsClosestSpace(this.getX(), (this.getBoundingBox().minY + this.getBoundingBox().maxY) / 2.0, this.getZ());
-@@ -200,6 +212,5 @@
+@@ -206,6 +218,5 @@
                  || Mth.floor(this.yo) != Mth.floor(this.getY())
                  || Mth.floor(this.zo) != Mth.floor(this.getZ());
 -            int rate = moved ? 2 : 40;
@@ -37,7 +37,7 @@
 +            if (!this.level().isClientSide() && UlyxConfig.itemMergeSchedule().due(moved, this.tickCount, this.getId()) && this.isMergable()) {
                  this.mergeWithNeighbours();
              }
-@@ -225,4 +236,14 @@
+@@ -231,4 +242,14 @@
                  this.discard(Cause.DESPAWN);
              }
 +
@@ -52,7 +52,7 @@
 +            }
          }
      }
-@@ -248,4 +269,8 @@
+@@ -254,4 +275,8 @@
      private void mergeWithNeighbours() {
          if (this.isMergable()) {
 +            if (UlyxConfig.isSkipExhaustedMergeScansEnabled() && !UlyxItemMergeLimiter.hasMergeBudget(this.level())) {
@@ -61,7 +61,7 @@
 +
              double radius = this.level().spigotConfig.itemMerge;
  
-@@ -256,13 +281,26 @@
+@@ -262,13 +287,31 @@
                      other -> other != this && other.isMergable()
                  )) {
 -                if (entity.isMergable()
@@ -72,7 +72,6 @@
 -                    this.tryToMerge(entity);
 -                    if (this.isRemoved()) {
 -                        break;
--                    }
 +                if (!entity.isMergable()) {
 +                    continue;
 +                }
@@ -83,7 +82,7 @@
 +                        && UlyxConfig.getLimitersItemMaxMergeAttemptsPerTick() < 0
 +                        && (!Objects.equals(this.target, entity.target) || !areMergable(this.getItem(), entity.getItem()))) {
 +                        continue;
-+                    }
+                     }
 +                    if (this.level().clipDirect(this.position(), entity.position(), CollisionContext.of(this)) == Type.BLOCK) {
 +                        continue;
 +                    }
@@ -95,9 +94,14 @@
 +                this.tryToMerge(entity);
 +                if (this.isRemoved()) {
 +                    break;
++                }
++
++                ItemStack ulyxItem = this.getItem();
++                if (ulyxItem.getCount() >= ulyxItem.getMaxStackSize()) {
++                    break;
                  }
              }
-@@ -407,4 +445,23 @@
+@@ -420,4 +463,23 @@
              int orgCount = itemStack.getCount();
              int canHold = player.getInventory().canHold(itemStack);
 +            if (UlyxDebug.itemEntitiesEnabled()) {
@@ -121,7 +125,7 @@
 +
              int remaining = orgCount - canHold;
              boolean flyAtPlayer = false;
-@@ -418,4 +475,14 @@
+@@ -431,4 +493,14 @@
                      if (flyAtPlayer) {
                          player.take(this, orgCount);
 +                    }
@@ -136,7 +140,7 @@
 +                        );
                      }
  
-@@ -438,4 +505,14 @@
+@@ -451,4 +523,14 @@
                      }
  
 +                    if (UlyxDebug.itemEntitiesEnabled()) {
@@ -151,7 +155,7 @@
 +
                      return;
                  }
-@@ -448,4 +525,8 @@
+@@ -461,4 +543,8 @@
                  if (entityEvent.isCancelled()) {
                      itemStack.setCount(orgCount);
 +                    if (UlyxDebug.itemEntitiesEnabled()) {
@@ -160,7 +164,7 @@
 +
                      return;
                  }
-@@ -461,4 +542,7 @@
+@@ -474,4 +560,7 @@
              } else if (this.pickupDelay == 0) {
                  this.pickupDelay = -1;
 +                if (UlyxDebug.itemEntitiesEnabled()) {
@@ -168,7 +172,7 @@
 +                }
              }
  
-@@ -471,4 +555,8 @@
+@@ -484,4 +573,8 @@
                      this.discard(Cause.PICKUP);
                      itemStack.setCount(orgCount);
 +                }

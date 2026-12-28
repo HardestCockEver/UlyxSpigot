@@ -1,17 +1,19 @@
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
-@@ -74,4 +74,5 @@
- import net.minecraft.core.particles.BlockParticleOption;
- import net.minecraft.core.particles.ParticleTypes;
-+import net.minecraft.core.registries.BuiltInRegistries;
- import net.minecraft.network.chat.CommonComponents;
- import net.minecraft.network.chat.Component;
-@@ -251,4 +252,5 @@
+@@ -251,4 +251,5 @@
  import org.jspecify.annotations.Nullable;
  import org.slf4j.Logger;
 +import org.ulyxspigot.ulyxspigot.UlyxConfig;
  
  public abstract class Entity
+@@ -313,5 +314,6 @@
+     private int id = 0;
+     public boolean blocksBuilding;
+-    public ImmutableList<Entity> passengers = ImmutableList.of();
++    public static final ImmutableList<Entity> EMPTY_PASSENGERS = ImmutableList.of();
++    public ImmutableList<Entity> passengers = EMPTY_PASSENGERS;
+     protected int boardingCooldown;
+     private @Nullable Entity vehicle;
 @@ -427,4 +429,7 @@
      private final int despawnTime;
      public int totalEntityAge;
@@ -20,26 +22,30 @@
 +    public int activatedPriority = 1;
      public final ActivationType activationType = ActivationType.activationTypeFor(this);
      public @Nullable Boolean immuneToFire = null;
-@@ -944,4 +949,11 @@
+@@ -549,5 +554,5 @@
+ 
+     public final boolean moonrise$hasAnyPlayerPassengers() {
+-        return this.passengers.isEmpty() ? false : this.getIndirectPassengersStream().anyMatch(entity -> entity instanceof Player);
++        return this.passengers == EMPTY_PASSENGERS ? false : this.getIndirectPassengersStream().anyMatch(entity -> entity instanceof Player);
+     }
+ 
+@@ -944,4 +949,8 @@
          }
  
-+        if (this.level() instanceof ServerLevel serverLevel) {
-+            String ulyxEntityTypeName = BuiltInRegistries.ENTITY_TYPE.getKey(this.getType()).getPath();
-+            if (UlyxConfig.isLoadChunksEntity(ulyxEntityTypeName)) {
-+                serverLevel.getChunkSource().addTicketWithRadius(TicketType.UNKNOWN, this.chunkPosition(), 1);
-+            }
++        if (UlyxConfig.hasLoadChunksEntities() && this.level() instanceof ServerLevel serverLevel && UlyxConfig.isLoadChunksEntity(this.getType())) {
++            serverLevel.getChunkSource().addTicketWithRadius(TicketType.UNKNOWN, this.chunkPosition(), 1);
 +        }
 +
          this.computeSpeed();
          this.inBlockState = null;
-@@ -958,5 +970,5 @@
+@@ -958,5 +967,5 @@
          }
  
 -        if (this.canSpawnSprintParticle()) {
 +        if (this.canSpawnSprintParticle() && !UlyxConfig.isParticlesDisableSprintParticles()) {
              this.spawnSprintParticle();
          }
-@@ -965,5 +977,17 @@
+@@ -965,5 +974,17 @@
          this.isInPowderSnow = false;
          this.wasEyeInWater = this.isEyeInFluid(FluidTags.WATER);
 -        this.updateFluidInteraction();
@@ -58,7 +64,7 @@
 +        }
          this.updateSwimming();
          if (this.level() instanceof ServerLevel serverLevel) {
-@@ -2184,4 +2208,56 @@
+@@ -2184,4 +2205,56 @@
      }
  
 +    private boolean betweenFluidChecks(int interval) {
@@ -115,7 +121,7 @@
 +
      protected boolean updateFluidInteraction() {
          this.fluidInteraction.update(this, !this.isPushedByFluid());
-@@ -2422,5 +2498,11 @@
+@@ -2422,5 +2495,11 @@
      public void push(Entity entity) {
          if (!this.isPassengerOfSameVehicle(entity) && !entity.noPhysics && !this.noPhysics) {
 -            if (this.level.paperConfig().collisions.onlyPlayersCollide && !(entity instanceof ServerPlayer) && !(this instanceof ServerPlayer)) {
@@ -128,7 +134,28 @@
 +                && !(this instanceof ServerPlayer)) {
                  return;
              }
-@@ -3525,9 +3607,25 @@
+@@ -3357,5 +3436,5 @@
+         }
+ 
+-        if (this.passengers.isEmpty()) {
++        if (this.passengers == EMPTY_PASSENGERS) {
+             this.passengers = ImmutableList.of(passenger);
+         } else {
+@@ -3417,5 +3496,5 @@
+ 
+         if (this.passengers.size() == 1 && this.passengers.get(0) == passenger) {
+-            this.passengers = ImmutableList.of();
++            this.passengers = EMPTY_PASSENGERS;
+         } else {
+             this.passengers = this.passengers.stream().filter(p -> p != passenger).collect(ImmutableList.toImmutableList());
+@@ -3427,5 +3506,5 @@
+ 
+     protected boolean canAddPassenger(Entity passenger) {
+-        return this.passengers.isEmpty();
++        return this.passengers == EMPTY_PASSENGERS;
+     }
+ 
+@@ -3525,9 +3604,25 @@
                      profiler.push("portal");
                      this.setPortalCooldown();
 -                    TeleportTransition teleportTransition = this.portalProcess.getPortalDestination(level, this);
@@ -159,10 +186,54 @@
 +                            }
                          }
                      }
-@@ -3811,5 +3909,5 @@
+@@ -3573,5 +3668,5 @@
+ 
+     public boolean isVehicle() {
+-        return !this.passengers.isEmpty();
++        return this.passengers != EMPTY_PASSENGERS;
+     }
+ 
+@@ -3811,5 +3906,5 @@
  
      protected static void sendBubbleColumnParticles(Level level, BlockPos pos) {
 -        if (level instanceof ServerLevel serverLevel) {
 +        if (level instanceof ServerLevel serverLevel && !UlyxConfig.isParticlesDisableBubbleColumnParticles()) {
              RandomSource random = level.getRandom();
+ 
+@@ -4598,5 +4693,5 @@
+ 
+     public @Nullable Entity getFirstPassenger() {
+-        return this.passengers.isEmpty() ? null : (Entity)this.passengers.get(0);
++        return this.passengers == EMPTY_PASSENGERS ? null : (Entity)this.passengers.get(0);
+     }
+ 
+@@ -4619,18 +4714,18 @@
+ 
+     private Stream<Entity> getIndirectPassengersStream() {
+-        return this.passengers.isEmpty() ? Stream.of() : this.passengers.stream().flatMap(Entity::getSelfAndPassengers);
++        return this.passengers == EMPTY_PASSENGERS ? Stream.of() : this.passengers.stream().flatMap(Entity::getSelfAndPassengers);
+     }
+ 
+     public Stream<Entity> getSelfAndPassengers() {
+-        return this.passengers.isEmpty() ? Stream.of(this) : Stream.concat(Stream.of(this), this.getIndirectPassengersStream());
++        return this.passengers == EMPTY_PASSENGERS ? Stream.of(this) : Stream.concat(Stream.of(this), this.getIndirectPassengersStream());
+     }
+ 
+     public Stream<Entity> getPassengersAndSelf() {
+-        return this.passengers.isEmpty() ? Stream.of(this) : Stream.concat(this.passengers.stream().flatMap(Entity::getPassengersAndSelf), Stream.of(this));
++        return this.passengers == EMPTY_PASSENGERS ? Stream.of(this) : Stream.concat(this.passengers.stream().flatMap(Entity::getPassengersAndSelf), Stream.of(this));
+     }
+ 
+     public Iterable<Entity> getIndirectPassengers() {
+         List<Entity> ret = new ArrayList<>();
+-        if (this.passengers.isEmpty()) {
++        if (this.passengers == EMPTY_PASSENGERS) {
+             return ret;
+         }
+@@ -4645,5 +4740,5 @@
+ 
+     public boolean hasExactlyOnePlayerPassenger() {
+-        return this.passengers.isEmpty() ? false : this.countPlayerPassengers() == 1;
++        return this.passengers == EMPTY_PASSENGERS ? false : this.countPlayerPassengers() == 1;
+     }
  

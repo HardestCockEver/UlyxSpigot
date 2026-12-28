@@ -1,0 +1,30 @@
+--- a/net/minecraft/network/Connection.java
++++ b/net/minecraft/network/Connection.java
+@@ -162,4 +162,5 @@
+     public boolean isPending = true;
+     public boolean queueImmunity;
++    private io.netty.channel.@Nullable SingleThreadEventLoop ulyx$eventLoop;
+     private static final int MAX_PER_TICK = GlobalConfiguration.get().misc.maxJoinsPerTick;
+     private static int joinAttemptsThisTick;
+@@ -193,4 +194,5 @@
+         super.channelActive(ctx);
+         this.channel = ctx.channel();
++        this.ulyx$eventLoop = this.channel.eventLoop() instanceof io.netty.channel.SingleThreadEventLoop single ? single : null;
+         this.address = this.channel.remoteAddress();
+         this.preparing = false;
+@@ -351,5 +353,5 @@
+ 
+     private static <T extends PacketListener> void genericsFtw(Packet<T> packet, PacketListener listener) {
+-        packet.handle(listener);
++        packet.handle((T)listener);
+     }
+ 
+@@ -535,4 +537,8 @@
+         if (this.channel.eventLoop().inEventLoop()) {
+             this.doSendPacket(packet, listener, flush);
++        } else if (!flush
++            && this.ulyx$eventLoop != null
++            && org.ulyxspigot.ulyxspigot.UlyxConfig.isNetworkOptimizeNonFlushPacketSending()) {
++            this.ulyx$eventLoop.lazyExecute(() -> this.doSendPacket(packet, listener, false));
+         } else {
+             this.channel.eventLoop().execute(() -> this.doSendPacket(packet, listener, flush));

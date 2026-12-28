@@ -1,0 +1,35 @@
+--- a/net/minecraft/world/damagesource/CombatTracker.java
++++ b/net/minecraft/world/damagesource/CombatTracker.java
+@@ -27,5 +27,5 @@
+         .withClickEvent(new OpenUrl(CommonLinks.INTENTIONAL_GAME_DESIGN_BUG))
+         .withHoverEvent(new ShowText(Component.literal("MCPE-28723")));
+-    public final List<CombatEntry> entries = new ArrayListDeque();
++    public final List<CombatEntry> entries;
+     public final LivingEntity mob;
+     public int lastDamageTime;
+@@ -39,4 +39,7 @@
+         this.mob = mob;
+         this.paperCombatTracker = new PaperCombatTrackerWrapper(this);
++        this.entries = org.ulyxspigot.ulyxspigot.UlyxConfig.isFixesMc301114CombatTrackerLeak()
++            ? new org.ulyxspigot.ulyxspigot.util.EvictingRingList<>(org.ulyxspigot.ulyxspigot.UlyxConfig.getFixesMc301114MaxCombatEntries())
++            : new ArrayListDeque<>();
+     }
+ 
+@@ -50,10 +53,12 @@
+     public void recordDamageAndCheckCombatState(CombatEntry entry) {
+         DamageSource source = entry.source();
+-        Disabled maxTrackingCombatEntries;
+-        if (!this.entries.isEmpty() && (maxTrackingCombatEntries = GlobalConfiguration.get().misc.maxTrackingCombatEntries).enabled()) {
+-            int maxEntries = maxTrackingCombatEntries.intValue();
++        if (!org.ulyxspigot.ulyxspigot.UlyxConfig.isFixesMc301114CombatTrackerLeak()) {
++            Disabled maxTrackingCombatEntries;
++            if (!this.entries.isEmpty() && (maxTrackingCombatEntries = GlobalConfiguration.get().misc.maxTrackingCombatEntries).enabled()) {
++                int maxEntries = maxTrackingCombatEntries.intValue();
+ 
+-            while (this.entries.size() > maxEntries) {
+-                this.entries.removeFirst();
++                while (this.entries.size() > maxEntries) {
++                    this.entries.removeFirst();
++                }
+             }
+         }

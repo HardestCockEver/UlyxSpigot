@@ -1,0 +1,69 @@
+--- a/net/minecraft/world/entity/vehicle/minecart/NewMinecartBehavior.java
++++ b/net/minecraft/world/entity/vehicle/minecart/NewMinecartBehavior.java
+@@ -521,4 +521,6 @@
+             List<Entity> entities = this.level().getEntities(this.minecart, hitbox, EntitySelector.pushableBy(this.minecart));
+             if (!entities.isEmpty()) {
++                boolean hasVehicleEntityCollisionEvent = VehicleEntityCollisionEvent.getHandlerList().getRegisteredListeners().length > 0;
++
+                 for (Entity entity : entities) {
+                     if (!(entity instanceof Player)
+@@ -527,13 +529,17 @@
+                         && !this.minecart.isVehicle()
+                         && !entity.isPassenger()) {
+-                        VehicleEntityCollisionEvent collisionEvent = new VehicleEntityCollisionEvent(
+-                            (Vehicle)this.minecart.getBukkitEntity(), entity.getBukkitEntity()
+-                        );
+-                        if (collisionEvent.callEvent()) {
+-                            boolean pickedUp = entity.startRiding(this.minecart);
+-                            if (pickedUp) {
+-                                return true;
++                        if (hasVehicleEntityCollisionEvent) {
++                            VehicleEntityCollisionEvent collisionEvent = new VehicleEntityCollisionEvent(
++                                (Vehicle)this.minecart.getBukkitEntity(), entity.getBukkitEntity()
++                            );
++                            if (!collisionEvent.callEvent()) {
++                                continue;
+                             }
+                         }
++
++                        boolean pickedUp = entity.startRiding(this.minecart);
++                        if (pickedUp) {
++                            return true;
++                        }
+                     }
+                 }
+@@ -546,4 +552,5 @@
+     public boolean pushEntities(AABB hitbox) {
+         boolean pushed = false;
++        boolean hasVehicleEntityCollisionEvent = VehicleEntityCollisionEvent.getHandlerList().getRegisteredListeners().length > 0;
+         if (this.minecart.isRideable()) {
+             List<Entity> entities = this.level().getEntities(this.minecart, hitbox, EntitySelector.pushableBy(this.minecart));
+@@ -555,5 +562,5 @@
+                         || this.minecart.isVehicle()
+                         || entity.isPassenger()) {
+-                        if (!this.minecart.isPassengerOfSameVehicle(entity)) {
++                        if (!this.minecart.isPassengerOfSameVehicle(entity) && hasVehicleEntityCollisionEvent) {
+                             VehicleEntityCollisionEvent collisionEvent = new VehicleEntityCollisionEvent(
+                                 (Vehicle)this.minecart.getBukkitEntity(), entity.getBukkitEntity()
+@@ -572,11 +579,15 @@
+             for (Entity entity : this.level().getEntities(this.minecart, hitbox)) {
+                 if (!this.minecart.hasPassenger(entity) && entity.isPushable() && entity instanceof AbstractMinecart) {
+-                    VehicleEntityCollisionEvent collisionEvent = new VehicleEntityCollisionEvent(
+-                        (Vehicle)this.minecart.getBukkitEntity(), entity.getBukkitEntity()
+-                    );
+-                    if (collisionEvent.callEvent()) {
+-                        entity.push(this.minecart);
+-                        pushed = true;
++                    if (hasVehicleEntityCollisionEvent) {
++                        VehicleEntityCollisionEvent collisionEvent = new VehicleEntityCollisionEvent(
++                            (Vehicle)this.minecart.getBukkitEntity(), entity.getBukkitEntity()
++                        );
++                        if (!collisionEvent.callEvent()) {
++                            continue;
++                        }
+                     }
++
++                    entity.push(this.minecart);
++                    pushed = true;
+                 }
+             }

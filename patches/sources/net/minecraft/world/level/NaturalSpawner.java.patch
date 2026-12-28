@@ -116,3 +116,50 @@
 -        return new NaturalSpawner.SpawnState(spawnableChunkCount, mobCounts, spawnPotential, localMobCapCalculator);
      }
  
+@@ -165,4 +220,8 @@
+         ProfilerFiller profiler = Profiler.get();
+         profiler.push("spawner");
++        ca.spottedleaf.moonrise.patches.chunk_system.scheduling.NewChunkHolder holder = level.paperConfig().entities.spawning.perPlayerMobSpawns
++            ? chunk.moonrise$getChunkHolder()
++            : null;
++        ca.spottedleaf.moonrise.patches.chunk_system.level.chunk.ChunkData chunkData = holder != null && holder.world == level ? holder.holderData : null;
+ 
+         for (MobCategory mobCategory : spawningCategories) {
+@@ -177,5 +236,5 @@
+ 
+                 int minDiff = Integer.MAX_VALUE;
+-                ReferenceList<ServerPlayer> inRange = level.moonrise$getNearbyPlayers().getPlayers(chunk.getPos(), NearbyMapType.TICK_VIEW_DISTANCE);
++                ReferenceList<ServerPlayer> inRange = getPlayersInTickRange(level, chunk, chunkData);
+                 if (inRange != null) {
+                     ServerPlayer[] backingSet = (ServerPlayer[])inRange.getRawDataUnchecked();
+@@ -207,4 +266,13 @@
+ 
+         profiler.pop();
++    }
++
++    private static @Nullable ReferenceList<ServerPlayer> getPlayersInTickRange(
++        ServerLevel level, LevelChunk chunk, ca.spottedleaf.moonrise.patches.chunk_system.level.chunk.@Nullable ChunkData chunkData
++    ) {
++        // Spawn callbacks can replace the tracker between categories.
++        ca.spottedleaf.moonrise.common.misc.NearbyPlayers.TrackedChunk tracked = chunkData == null ? null : chunkData.nearbyPlayers;
++        NearbyMapType range = NearbyMapType.TICK_VIEW_DISTANCE;
++        return tracked != null && !tracked.isEmpty() ? tracked.getPlayers(range) : level.moonrise$getNearbyPlayers().getPlayers(chunk.getPos(), range);
+     }
+ 
+@@ -374,9 +442,11 @@
+     ) {
+         EntityType<?> type = currentSpawnData.type();
+-        PreCreatureSpawnEvent event = new PreCreatureSpawnEvent(
+-            CraftLocation.toBukkit(pos, level), CraftEntityType.minecraftToBukkit(type), SpawnReason.NATURAL
+-        );
+-        if (!event.callEvent()) {
+-            return event.shouldAbortSpawn() ? NaturalSpawner.PreSpawnStatus.ABORT : NaturalSpawner.PreSpawnStatus.CANCELLED;
++        if (PreCreatureSpawnEvent.getHandlerList().getRegisteredListeners().length != 0) {
++            PreCreatureSpawnEvent event = new PreCreatureSpawnEvent(
++                CraftLocation.toBukkit(pos, level), CraftEntityType.minecraftToBukkit(type), SpawnReason.NATURAL
++            );
++            if (!event.callEvent()) {
++                return event.shouldAbortSpawn() ? NaturalSpawner.PreSpawnStatus.ABORT : NaturalSpawner.PreSpawnStatus.CANCELLED;
++            }
+         }
+ 

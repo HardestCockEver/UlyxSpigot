@@ -1,6 +1,6 @@
 --- a/net/minecraft/advancements/triggers/SimpleCriterionTrigger.java
 +++ b/net/minecraft/advancements/triggers/SimpleCriterionTrigger.java
-@@ -16,31 +16,34 @@
+@@ -16,31 +16,41 @@
  import net.minecraft.world.level.storage.loot.Validatable;
  import net.minecraft.world.level.storage.loot.ValidationContextSource;
 +import org.ulyxspigot.ulyxspigot.UlyxConfig;
@@ -15,9 +15,9 @@
 +        if (!UlyxConfig.isPerformanceDisableCriterionTrigger()) {
 +            PlayerAdvancements advancements = player.getAdvancements();
 +            Map<TriggerInstanceKey, T> listenersForType = advancements.getTriggerMapForType(this);
-+            if (listenersForType != null && !listenersForType.isEmpty()) {
-+                LootContext playerContext = null;
-+                List<TriggerInstanceKey> matchedConditions = null;
++            this.trigger(player, matcher, listenersForType);
++        }
++    }
  
 -            for (Entry<TriggerInstanceKey, T> entry : listenersForType.entrySet()) {
 -                T value = entry.getValue();
@@ -27,6 +27,13 @@
 -                        || predicate.get().matches(playerContext = playerContext == null ? EntityPredicate.createContext(player, player) : playerContext)) {
 -                        if (matchedConditions == null) {
 -                            matchedConditions = new ArrayList<>();
++    protected void trigger(ServerPlayer player, Predicate<T> matcher, @org.jspecify.annotations.Nullable Map<TriggerInstanceKey, T> listenersForType) {
++        if (!UlyxConfig.isPerformanceDisableCriterionTrigger()) {
++            PlayerAdvancements advancements = player.getAdvancements();
++            if (listenersForType != null && !listenersForType.isEmpty()) {
++                LootContext playerContext = null;
++                List<TriggerInstanceKey> matchedConditions = null;
++
 +                for (Entry<TriggerInstanceKey, T> entry : listenersForType.entrySet()) {
 +                    T value = entry.getValue();
 +                    if (matcher.test(value)) {
